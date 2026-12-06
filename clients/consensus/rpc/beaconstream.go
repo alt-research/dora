@@ -2,29 +2,140 @@ package rpc
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/donovanhide/eventsource"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/gloas"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
+	"github.com/ethpandaops/go-eth2-client/spec/pq"
 	"github.com/sirupsen/logrus"
 
 	"github.com/ethpandaops/dora/clients/consensus/rpc/eventstream"
 )
 
 const (
-	StreamBlockEvent     uint16 = 0x01
-	StreamHeadEvent      uint16 = 0x02
-	StreamFinalizedEvent uint16 = 0x04
+	StreamBlockEvent               uint16 = 0x01
+	StreamHeadEvent                uint16 = 0x02
+	StreamFinalizedEvent           uint16 = 0x04
+	StreamExecutionPayloadEvent    uint16 = 0x08
+	StreamExecutionPayloadBidEvent uint16 = 0x10
+	StreamInclusionListEvent       uint16 = 0x20
+	StreamFastConfirmationEvent    uint16 = 0x40
+	StreamExecutionProofEvent      uint16 = 0x80
+	StreamSingleAttestationEvent   uint16 = 0x100
 )
 
 type BeaconStreamEvent struct {
 	Event uint16
 	Data  interface{}
+}
+
+// FastConfirmationEvent is the payload of the fast_confirmation event stream topic.
+// Slot/Block identify the most recent fast confirmed (safe) block, CurrentSlot is the
+// wall-clock slot at which the fast confirmation rule was executed (optional, added
+// by ethereum/beacon-APIs#616).
+type FastConfirmationEvent struct {
+	Slot        phase0.Slot
+	Block       phase0.Root
+	CurrentSlot phase0.Slot
+}
+
+func (e *FastConfirmationEvent) UnmarshalJSON(input []byte) error {
+	var data struct {
+		Slot        string `json:"slot"`
+		Block       string `json:"block"`
+		CurrentSlot string `json:"current_slot"`
+	}
+
+	if err := json.Unmarshal(input, &data); err != nil {
+		return err
+	}
+
+	slot, err := strconv.ParseUint(data.Slot, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid value for slot: %w", err)
+	}
+
+	e.Slot = phase0.Slot(slot)
+
+	block, err := hex.DecodeString(strings.TrimPrefix(data.Block, "0x"))
+	if err != nil {
+		return fmt.Errorf("invalid value for block: %w", err)
+	}
+
+	if len(block) != len(e.Block) {
+		return fmt.Errorf("incorrect length %d for block", len(block))
+	}
+
+	copy(e.Block[:], block)
+
+	if data.CurrentSlot != "" {
+		currentSlot, err := strconv.ParseUint(data.CurrentSlot, 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid value for current_slot: %w", err)
+		}
+
+		e.CurrentSlot = phase0.Slot(currentSlot)
+	}
+
+	return nil
+}
+
+type SingleAttestationEvent struct {
+	Slot            phase0.Slot
+	AttesterIndex   phase0.ValidatorIndex
+	BeaconBlockRoot phase0.Root
+	Seen            time.Time
+}
+
+func (e *SingleAttestationEvent) UnmarshalJSON(input []byte) error {
+	var data struct {
+		AttesterIndex string `json:"attester_index"`
+		Data          struct {
+			Slot            string `json:"slot"`
+			BeaconBlockRoot string `json:"beacon_block_root"`
+		} `json:"data"`
+	}
+
+	if err := json.Unmarshal(input, &data); err != nil {
+		return err
+	}
+
+	attester, err := strconv.ParseUint(data.AttesterIndex, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid value for attester_index: %w", err)
+	}
+
+	e.AttesterIndex = phase0.ValidatorIndex(attester)
+
+	slot, err := strconv.ParseUint(data.Data.Slot, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid value for slot: %w", err)
+	}
+
+	e.Slot = phase0.Slot(slot)
+
+	root, err := hex.DecodeString(strings.TrimPrefix(data.Data.BeaconBlockRoot, "0x"))
+	if err != nil {
+		return fmt.Errorf("invalid value for beacon_block_root: %w", err)
+	}
+
+	if len(root) != len(e.BeaconBlockRoot) {
+		return fmt.Errorf("incorrect length %d for beacon_block_root", len(root))
+	}
+
+	copy(e.BeaconBlockRoot[:], root)
+
+	return nil
 }
 
 type BeaconStreamStatus struct {
@@ -33,15 +144,17 @@ type BeaconStreamStatus struct {
 }
 
 type BeaconStream struct {
-	ctx          context.Context
-	ctxCancel    context.CancelFunc
-	logger       logrus.FieldLogger
-	running      bool
-	events       uint16
-	client       *BeaconClient
-	ReadyChan    chan *BeaconStreamStatus
-	EventChan    chan *BeaconStreamEvent
-	lastHeadSeen time.Time
+	ctx              context.Context
+	ctxCancel        context.CancelFunc
+	logger           logrus.FieldLogger
+	running          bool
+	events           uint16
+	client           *BeaconClient
+	ReadyChan        chan *BeaconStreamStatus
+	EventChan        chan *BeaconStreamEvent
+	lastHeadSeen     time.Time
+	ancillaryLock    sync.Mutex
+	ancillaryStarted uint16
 }
 
 func (bc *BeaconClient) NewBlockStream(ctx context.Context, logger logrus.FieldLogger, events uint16) *BeaconStream {
@@ -71,49 +184,158 @@ func (bs *BeaconStream) startStream() {
 		bs.running = false
 	}()
 
-	stream := bs.subscribeStream(bs.client.endpoint, bs.events)
-	if stream != nil {
-		defer stream.Close()
+	basicEvents := bs.events & (StreamBlockEvent | StreamHeadEvent | StreamFinalizedEvent)
+	basicStream := bs.subscribeStream(bs.client.endpoint, basicEvents, false)
+	if basicStream == nil {
+		return
+	}
+	defer basicStream.Close()
 
-		for {
-			select {
-			case <-bs.ctx.Done():
-				return
-			case evt := <-stream.Events:
-				switch evt.Event() {
-				case "block":
-					bs.processBlockEvent(evt)
-				case "head":
-					bs.processHeadEvent(evt)
-				case "finalized_checkpoint":
-					bs.processFinalizedEvent(evt)
-				}
-			case <-stream.Ready:
-				bs.ReadyChan <- &BeaconStreamStatus{
-					Ready: true,
-				}
-			case err := <-stream.Errors:
-				if strings.Contains(err.Error(), "INTERNAL_ERROR; received from peer") {
-					// this seems to be a go bug, silently reconnect to the stream
-					time.Sleep(10 * time.Millisecond)
-					stream.RetryNow()
-				} else {
-					bs.logger.Warnf("beacon block stream error: %v", err)
-				}
+	bs.ensureAncillaryStreams(bs.events)
 
-				select {
-				case bs.ReadyChan <- &BeaconStreamStatus{
-					Ready: false,
-					Error: err,
-				}:
-				case <-bs.ctx.Done():
-				}
+	for {
+		select {
+		case <-bs.ctx.Done():
+			return
+		case evt := <-basicStream.Events:
+			switch evt.Event() {
+			case "block":
+				bs.processBlockEvent(evt)
+			case "head":
+				bs.processHeadEvent(evt)
+			case "finalized_checkpoint":
+				bs.processFinalizedEvent(evt)
 			}
+		case <-basicStream.Ready:
+			bs.ReadyChan <- &BeaconStreamStatus{
+				Ready: true,
+			}
+		case err := <-basicStream.Errors:
+			bs.handleStreamError(basicStream, err)
 		}
 	}
 }
 
-func (bs *BeaconStream) subscribeStream(endpoint string, events uint16) *eventstream.Stream {
+// UpdateEvents opens SSE requests for any new event bits without restarting
+// already-running streams. Additive only.
+func (bs *BeaconStream) UpdateEvents(events uint16) {
+	bs.ancillaryLock.Lock()
+	bs.events |= events
+	bs.ancillaryLock.Unlock()
+
+	bs.ensureAncillaryStreams(events)
+}
+
+func (bs *BeaconStream) ensureAncillaryStreams(events uint16) {
+	gloasEvents := events & (StreamExecutionPayloadEvent | StreamExecutionPayloadBidEvent)
+	bs.startAncillaryStream(gloasEvents)
+
+	hezeEvents := events & StreamInclusionListEvent
+	bs.startAncillaryStream(hezeEvents)
+
+	// fast confirmation is an optional node feature (not fork gated), so it gets its
+	// own stream that silently gives up if the node rejects the topic
+	fastConfirmationEvents := events & StreamFastConfirmationEvent
+	bs.startAncillaryStream(fastConfirmationEvents)
+
+	// the execution_proof topic is only known to nodes that collect EIP-8025 proofs,
+	// so it gets its own stream as well
+	proofEvents := events & StreamExecutionProofEvent
+	bs.startAncillaryStream(proofEvents)
+
+	attestationEvents := events & StreamSingleAttestationEvent
+	bs.startAncillaryStream(attestationEvents)
+}
+
+func (bs *BeaconStream) startAncillaryStream(events uint16) {
+	if events == 0 {
+		return
+	}
+
+	bs.ancillaryLock.Lock()
+	if bs.ancillaryStarted&events == events {
+		bs.ancillaryLock.Unlock()
+		return
+	}
+	bs.ancillaryStarted |= events
+	bs.ancillaryLock.Unlock()
+
+	go bs.runAncillaryStream(events)
+}
+
+func (bs *BeaconStream) runAncillaryStream(events uint16) {
+	// streams carrying only optional topics give up when the node rejects the topic
+	optional := events&^(StreamFastConfirmationEvent|StreamExecutionProofEvent|StreamSingleAttestationEvent) == 0
+
+	stream := bs.subscribeStream(bs.client.endpoint, events, optional)
+	if stream == nil {
+		return
+	}
+	defer stream.Close()
+
+	for {
+		select {
+		case <-bs.ctx.Done():
+			return
+		case evt := <-stream.Events:
+			switch evt.Event() {
+			case "execution_payload_available":
+				bs.processExecutionPayloadAvailableEvent(evt)
+			case "execution_payload_bid":
+				bs.processExecutionPayloadBidEvent(evt)
+			case "inclusion_list":
+				bs.processInclusionListEvent(evt)
+			case "fast_confirmation":
+				bs.processFastConfirmationEvent(evt)
+			case "execution_proof":
+				bs.processExecutionProofEvent(evt)
+			case "single_attestation":
+				bs.processSingleAttestationEvent(evt)
+			}
+		case <-stream.Ready:
+		case err := <-stream.Errors:
+			if optional && isUnsupportedTopicError(err) {
+				bs.logger.Debugf("optional beacon event stream not supported by node (events: 0x%x): %v", events, err)
+				return
+			}
+
+			time.Sleep(10 * time.Millisecond)
+			stream.RetryNow()
+		}
+	}
+}
+
+// isUnsupportedTopicError checks if the given stream error indicates that the node
+// rejected the event subscription (4xx response, eg. unsupported topics).
+func isUnsupportedTopicError(err error) bool {
+	var subErr eventstream.SubscriptionError
+	if errors.As(err, &subErr) {
+		return subErr.Code >= 400 && subErr.Code < 500
+	}
+
+	return false
+}
+
+// handleStreamError handles stream errors and forwards them to the ReadyChan.
+func (bs *BeaconStream) handleStreamError(stream *eventstream.Stream, err error) {
+	if strings.Contains(err.Error(), "INTERNAL_ERROR; received from peer") {
+		// this seems to be a go bug, silently reconnect to the stream
+		time.Sleep(10 * time.Millisecond)
+		stream.RetryNow()
+	} else {
+		bs.logger.Warnf("beacon block stream error: %v", err)
+	}
+
+	select {
+	case bs.ReadyChan <- &BeaconStreamStatus{
+		Ready: false,
+		Error: err,
+	}:
+	case <-bs.ctx.Done():
+	}
+}
+
+func (bs *BeaconStream) subscribeStream(endpoint string, events uint16, optional bool) *eventstream.Stream {
 	var topics strings.Builder
 
 	topicsCount := 0
@@ -148,6 +370,66 @@ func (bs *BeaconStream) subscribeStream(endpoint string, events uint16) *eventst
 		topicsCount++
 	}
 
+	if events&StreamExecutionPayloadEvent > 0 {
+		if topicsCount > 0 {
+			fmt.Fprintf(&topics, ",")
+		}
+
+		fmt.Fprintf(&topics, "execution_payload_available")
+
+		topicsCount++
+	}
+
+	if events&StreamExecutionPayloadBidEvent > 0 {
+		if topicsCount > 0 {
+			fmt.Fprintf(&topics, ",")
+		}
+
+		fmt.Fprintf(&topics, "execution_payload_bid")
+
+		topicsCount++
+	}
+
+	if events&StreamInclusionListEvent > 0 {
+		if topicsCount > 0 {
+			fmt.Fprintf(&topics, ",")
+		}
+
+		fmt.Fprintf(&topics, "inclusion_list")
+
+		topicsCount++
+	}
+
+	if events&StreamFastConfirmationEvent > 0 {
+		if topicsCount > 0 {
+			fmt.Fprintf(&topics, ",")
+		}
+
+		fmt.Fprintf(&topics, "fast_confirmation")
+
+		topicsCount++
+	}
+
+	if events&StreamExecutionProofEvent > 0 {
+		if topicsCount > 0 {
+			fmt.Fprintf(&topics, ",")
+		}
+
+		fmt.Fprintf(&topics, "execution_proof")
+
+		topicsCount++
+	}
+
+	if events&StreamSingleAttestationEvent > 0 {
+		if topicsCount > 0 {
+			fmt.Fprintf(&topics, ",")
+		}
+
+		fmt.Fprintf(&topics, "single_attestation")
+
+		topicsCount++
+	}
+
 	if topicsCount == 0 {
 		return nil
 	}
@@ -167,6 +449,11 @@ func (bs *BeaconStream) subscribeStream(endpoint string, events uint16) *eventst
 		}
 
 		if err != nil {
+			if optional && isUnsupportedTopicError(err) {
+				bs.logger.Debugf("optional beacon event stream %v not supported by node: %v", getRedactedURL(streamURL), err)
+				return nil
+			}
+
 			bs.logger.Warnf("Error while subscribing beacon event stream %v: %v", getRedactedURL(streamURL), err)
 			select {
 			case <-bs.ctx.Done():
@@ -179,7 +466,7 @@ func (bs *BeaconStream) subscribeStream(endpoint string, events uint16) *eventst
 	}
 }
 
-func (bs *BeaconStream) processBlockEvent(evt eventsource.Event) {
+func (bs *BeaconStream) processBlockEvent(evt eventstream.StreamEvent) {
 	var parsed v1.BlockEvent
 
 	err := json.Unmarshal([]byte(evt.Data()), &parsed)
@@ -194,7 +481,7 @@ func (bs *BeaconStream) processBlockEvent(evt eventsource.Event) {
 	}
 }
 
-func (bs *BeaconStream) processHeadEvent(evt eventsource.Event) {
+func (bs *BeaconStream) processHeadEvent(evt eventstream.StreamEvent) {
 	var parsed v1.HeadEvent
 
 	err := json.Unmarshal([]byte(evt.Data()), &parsed)
@@ -210,7 +497,7 @@ func (bs *BeaconStream) processHeadEvent(evt eventsource.Event) {
 	}
 }
 
-func (bs *BeaconStream) processFinalizedEvent(evt eventsource.Event) {
+func (bs *BeaconStream) processFinalizedEvent(evt eventstream.StreamEvent) {
 	var parsed v1.FinalizedCheckpointEvent
 
 	err := json.Unmarshal([]byte(evt.Data()), &parsed)
@@ -221,6 +508,103 @@ func (bs *BeaconStream) processFinalizedEvent(evt eventsource.Event) {
 
 	bs.EventChan <- &BeaconStreamEvent{
 		Event: StreamFinalizedEvent,
+		Data:  &parsed,
+	}
+}
+
+func (bs *BeaconStream) processExecutionPayloadAvailableEvent(evt eventstream.StreamEvent) {
+	var parsed v1.ExecutionPayloadAvailableEvent
+
+	err := json.Unmarshal([]byte(evt.Data()), &parsed)
+	if err != nil {
+		bs.logger.Warnf("beacon block stream failed to decode execution_payload event: %v", err)
+		return
+	}
+
+	bs.EventChan <- &BeaconStreamEvent{
+		Event: StreamExecutionPayloadEvent,
+		Data:  &parsed,
+	}
+}
+
+// parseExecutionPayloadBidEvent decodes an execution_payload_bid stream event.
+// Most clients wrap the event in a versioned envelope ({"version":"gloas","data":{...}}),
+// but Nimbus sends the bare SignedExecutionPayloadBid container. The envelope is
+// unwrapped when present, otherwise the raw payload is decoded directly.
+func parseExecutionPayloadBidEvent(data []byte) (*gloas.SignedExecutionPayloadBid, error) {
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(data, &envelope); err == nil && len(envelope.Data) > 0 && string(envelope.Data) != "null" {
+		data = envelope.Data
+	}
+
+	parsed := &gloas.SignedExecutionPayloadBid{}
+	if err := json.Unmarshal(data, parsed); err != nil {
+		xmssSigned := &pq.SignedExecutionPayloadBid{}
+		if pqErr := json.Unmarshal(data, xmssSigned); pqErr != nil {
+			return nil, err
+		}
+
+		return &gloas.SignedExecutionPayloadBid{Message: xmssSigned.Message}, nil
+	}
+	return parsed, nil
+}
+
+func (bs *BeaconStream) processExecutionPayloadBidEvent(evt eventstream.StreamEvent) {
+	parsed, err := parseExecutionPayloadBidEvent([]byte(evt.Data()))
+	if err != nil {
+		bs.logger.Warnf("beacon block stream failed to decode execution_payload_bid event: %v", err)
+		return
+	}
+
+	bs.EventChan <- &BeaconStreamEvent{
+		Event: StreamExecutionPayloadBidEvent,
+		Data:  parsed,
+	}
+}
+
+func (bs *BeaconStream) processFastConfirmationEvent(evt eventstream.StreamEvent) {
+	var parsed FastConfirmationEvent
+
+	err := json.Unmarshal([]byte(evt.Data()), &parsed)
+	if err != nil {
+		bs.logger.Warnf("beacon block stream failed to decode fast_confirmation event: %v", err)
+		return
+	}
+
+	bs.EventChan <- &BeaconStreamEvent{
+		Event: StreamFastConfirmationEvent,
+		Data:  &parsed,
+	}
+}
+
+func (bs *BeaconStream) processInclusionListEvent(evt eventstream.StreamEvent) {
+	var parsed v1.InclusionListEvent
+
+	err := json.Unmarshal([]byte(evt.Data()), &parsed)
+	if err != nil {
+		bs.logger.Warnf("beacon block stream failed to decode inclusion_list event: %v", err)
+		return
+	}
+
+	bs.EventChan <- &BeaconStreamEvent{
+		Event: StreamInclusionListEvent,
+		Data:  &parsed,
+	}
+}
+
+func (bs *BeaconStream) processSingleAttestationEvent(evt eventstream.StreamEvent) {
+	parsed := SingleAttestationEvent{Seen: time.Now()}
+
+	err := json.Unmarshal([]byte(evt.Data()), &parsed)
+	if err != nil {
+		bs.logger.Warnf("beacon block stream failed to decode single_attestation event: %v", err)
+		return
+	}
+
+	bs.EventChan <- &BeaconStreamEvent{
+		Event: StreamSingleAttestationEvent,
 		Data:  &parsed,
 	}
 }
@@ -236,4 +620,35 @@ func getRedactedURL(requrl string) string {
 	}
 
 	return logurl
+}
+
+func (bs *BeaconStream) processExecutionProofEvent(evt eventstream.StreamEvent) {
+	parsed, err := parseExecutionProofEvent([]byte(evt.Data()))
+	if err != nil {
+		bs.logger.Warnf("beacon block stream failed to decode execution_proof event: %v", err)
+		return
+	}
+
+	bs.EventChan <- &BeaconStreamEvent{
+		Event: StreamExecutionProofEvent,
+		Data:  parsed,
+	}
+}
+
+// parseExecutionProofEvent decodes the execution_proof event: a signed proof envelope,
+// wrapped in {"version", "data"} (https://github.com/ethereum/beacon-APIs/pull/665) or bare.
+func parseExecutionProofEvent(data []byte) (*ExecutionProof, error) {
+	var versioned struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(data, &versioned) == nil && len(versioned.Data) > 0 {
+		data = versioned.Data
+	}
+
+	var envelope executionProofEnvelope
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return nil, err
+	}
+
+	return decodeExecutionProofEnvelope(&envelope)
 }

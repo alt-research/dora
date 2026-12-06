@@ -7,15 +7,14 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
+	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types/models"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -51,6 +50,7 @@ func IncludedDeposits(w http.ResponseWriter, r *http.Request) {
 	var withOrphaned uint64
 	var address string
 	var withValid uint64
+	var credTypes []uint8
 
 	if urlArgs.Has("f") {
 		if urlArgs.Has("f.mini") {
@@ -80,6 +80,17 @@ func IncludedDeposits(w http.ResponseWriter, r *http.Request) {
 		if urlArgs.Has("f.valid") {
 			withValid, _ = strconv.ParseUint(urlArgs.Get("f.valid"), 10, 64)
 		}
+		if vals, ok := urlArgs["f.cred"]; ok {
+			seen := map[uint8]bool{}
+			for _, v := range vals {
+				t, err := strconv.ParseUint(v, 10, 8)
+				if err != nil || (t > 2 && t != 0xB0) || seen[uint8(t)] {
+					continue
+				}
+				seen[uint8(t)] = true
+				credTypes = append(credTypes, uint8(t))
+			}
+		}
 	} else {
 		withOrphaned = 1
 		withValid = 1
@@ -87,7 +98,7 @@ func IncludedDeposits(w http.ResponseWriter, r *http.Request) {
 	var pageError error
 	pageError = services.GlobalCallRateLimiter.CheckCallLimit(r, 2)
 	if pageError == nil {
-		data.Data, pageError = getFilteredIncludedDepositsPageData(pageIdx, pageSize, minIndex, maxIndex, publickey, vname, minAmount, maxAmount, uint8(withOrphaned), address, uint8(withValid))
+		data.Data, pageError = getFilteredIncludedDepositsPageData(pageIdx, pageSize, minIndex, maxIndex, publickey, vname, minAmount, maxAmount, uint8(withOrphaned), address, uint8(withValid), credTypes)
 	}
 	if pageError != nil {
 		handlePageError(w, r, pageError)
@@ -99,11 +110,13 @@ func IncludedDeposits(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func getFilteredIncludedDepositsPageData(pageIdx uint64, pageSize uint64, minIndex uint64, maxIndex uint64, publickey string, vname string, minAmount uint64, maxAmount uint64, withOrphaned uint8, address string, withValid uint8) (*models.IncludedDepositsPageData, error) {
+func getFilteredIncludedDepositsPageData(pageIdx uint64, pageSize uint64, minIndex uint64, maxIndex uint64, publickey string, vname string, minAmount uint64, maxAmount uint64, withOrphaned uint8, address string, withValid uint8, credTypes []uint8) (*models.IncludedDepositsPageData, error) {
 	pageData := &models.IncludedDepositsPageData{}
-	pageCacheKey := fmt.Sprintf("included_deposits:%v:%v:%v:%v:%v:%v:%v:%v:%v:%v:%v", pageIdx, pageSize, minIndex, maxIndex, publickey, vname, minAmount, maxAmount, withOrphaned, address, withValid)
+	pageCacheKey := fmt.Sprintf("included_deposits:%v:%v:%v:%v:%v:%v:%v:%v:%v:%v:%v:%v", pageIdx, pageSize, minIndex, maxIndex, publickey, vname, minAmount, maxAmount, withOrphaned, address, withValid, credTypes)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
-		return buildFilteredIncludedDepositsPageData(pageCall.CallCtx, pageIdx, pageSize, minIndex, maxIndex, publickey, vname, minAmount, maxAmount, withOrphaned, address, withValid)
+		pageData, cacheTimeout := buildFilteredIncludedDepositsPageData(pageCall.CallCtx, pageIdx, pageSize, minIndex, maxIndex, publickey, vname, minAmount, maxAmount, withOrphaned, address, withValid, credTypes)
+		pageCall.CacheTimeout = cacheTimeout
+		return pageData
 	})
 	if pageErr == nil && pageRes != nil {
 		resData, resOk := pageRes.(*models.IncludedDepositsPageData)
@@ -115,7 +128,7 @@ func getFilteredIncludedDepositsPageData(pageIdx uint64, pageSize uint64, minInd
 	return pageData, pageErr
 }
 
-func buildFilteredIncludedDepositsPageData(ctx context.Context, pageIdx uint64, pageSize uint64, minIndex uint64, maxIndex uint64, publickey string, vname string, minAmount uint64, maxAmount uint64, withOrphaned uint8, address string, withValid uint8) *models.IncludedDepositsPageData {
+func buildFilteredIncludedDepositsPageData(ctx context.Context, pageIdx uint64, pageSize uint64, minIndex uint64, maxIndex uint64, publickey string, vname string, minAmount uint64, maxAmount uint64, withOrphaned uint8, address string, withValid uint8, credTypes []uint8) (*models.IncludedDepositsPageData, time.Duration) {
 	filterArgs := url.Values{}
 	if minIndex != 0 {
 		filterArgs.Add("f.mini", fmt.Sprintf("%v", minIndex))
@@ -144,6 +157,9 @@ func buildFilteredIncludedDepositsPageData(ctx context.Context, pageIdx uint64, 
 	if withValid != 0 {
 		filterArgs.Add("f.valid", fmt.Sprintf("%v", withValid))
 	}
+	for _, t := range credTypes {
+		filterArgs.Add("f.cred", fmt.Sprintf("%v", t))
+	}
 
 	pageData := &models.IncludedDepositsPageData{
 		FilterMinIndex:      minIndex,
@@ -155,10 +171,14 @@ func buildFilteredIncludedDepositsPageData(ctx context.Context, pageIdx uint64, 
 		FilterWithOrphaned:  withOrphaned,
 		FilterAddress:       address,
 		FilterWithValid:     withValid,
+		FilterCredTypes:     credTypes,
 	}
-	logrus.Debugf("included_deposits page called: %v:%v [%v,%v,%v,%v,%v,%v]", pageIdx, pageSize, minIndex, maxIndex, publickey, vname, minAmount, maxAmount)
+	cacheTimeout := 5 * time.Minute
+	logrus.Debugf("included_deposits page called: %v:%v [%v,%v,%v,%v,%v,%v,%v]", pageIdx, pageSize, minIndex, maxIndex, publickey, vname, minAmount, maxAmount, credTypes)
 	if pageIdx == 1 {
 		pageData.IsDefaultPage = true
+	} else {
+		cacheTimeout = 15 * time.Minute
 	}
 
 	if pageSize > 100 {
@@ -177,15 +197,16 @@ func buildFilteredIncludedDepositsPageData(ctx context.Context, pageIdx uint64, 
 	// Update to use new filter structure
 	depositFilter := &services.CombinedDepositRequestFilter{
 		Filter: &dbtypes.DepositTxFilter{
-			MinIndex:      minIndex,
-			MaxIndex:      maxIndex,
-			PublicKey:     common.FromHex(publickey),
-			ValidatorName: vname,
-			MinAmount:     minAmount,
-			MaxAmount:     maxAmount,
-			WithOrphaned:  withOrphaned,
-			Address:       common.FromHex(address),
-			WithValid:     withValid,
+			MinIndex:            minIndex,
+			MaxIndex:            maxIndex,
+			PublicKey:           common.FromHex(publickey),
+			ValidatorName:       vname,
+			MinAmount:           minAmount,
+			MaxAmount:           maxAmount,
+			WithOrphaned:        withOrphaned,
+			Address:             common.FromHex(address),
+			WithValid:           withValid,
+			WithdrawalCredTypes: credTypes,
 		},
 	}
 
@@ -195,15 +216,19 @@ func buildFilteredIncludedDepositsPageData(ctx context.Context, pageIdx uint64, 
 	chainState := services.GlobalBeaconService.GetChainState()
 
 	for _, deposit := range dbDeposits {
+		wdCreds := deposit.WithdrawalCredentials()
+		isBuilder := len(wdCreds) > 0 && wdCreds[0] == 0xB0
+
 		depositData := &models.IncludedDepositsPageDataDeposit{
 			PublicKey:             deposit.PublicKey(),
-			Withdrawalcredentials: deposit.WithdrawalCredentials(),
+			Withdrawalcredentials: wdCreds,
 			Amount:                deposit.Amount(),
 			Time:                  chainState.SlotToTime(phase0.Slot(deposit.Request.SlotNumber)),
 			SlotNumber:            deposit.Request.SlotNumber,
 			SlotRoot:              deposit.Request.SlotRoot,
 			Orphaned:              deposit.RequestOrphaned,
 			DepositorAddress:      deposit.SourceAddress(),
+			IsBuilder:             isBuilder,
 		}
 
 		if deposit.Request != nil {
@@ -223,38 +248,27 @@ func buildFilteredIncludedDepositsPageData(ctx context.Context, pageIdx uint64, 
 		}
 
 		// Add validator status
-		if validatorIdx, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(phase0.BLSPubKey(deposit.PublicKey())); !found {
-			depositData.ValidatorStatus = "Deposited"
-			depositData.ValidatorExists = false
-		} else {
+		owner := resolveDepositPubkeyOwner(phase0.BLSPubKey(deposit.PublicKey()))
+		switch {
+		case owner.Validator != nil:
 			depositData.ValidatorExists = true
-			depositData.ValidatorIndex = uint64(validatorIdx)
-			depositData.ValidatorName = services.GlobalBeaconService.GetValidatorName(uint64(validatorIdx))
-
-			validator := services.GlobalBeaconService.GetValidatorByIndex(validatorIdx, false)
-			if strings.HasPrefix(validator.Status.String(), "pending") {
-				depositData.ValidatorStatus = "Pending"
-			} else if validator.Status == v1.ValidatorStateActiveOngoing {
-				depositData.ValidatorStatus = "Active"
-				depositData.ShowUpcheck = true
-			} else if validator.Status == v1.ValidatorStateActiveExiting {
-				depositData.ValidatorStatus = "Exiting"
-				depositData.ShowUpcheck = true
-			} else if validator.Status == v1.ValidatorStateActiveSlashed {
-				depositData.ValidatorStatus = "Slashed"
-				depositData.ShowUpcheck = true
-			} else if validator.Status == v1.ValidatorStateExitedUnslashed {
-				depositData.ValidatorStatus = "Exited"
-			} else if validator.Status == v1.ValidatorStateExitedSlashed {
-				depositData.ValidatorStatus = "Slashed"
-			} else {
-				depositData.ValidatorStatus = validator.Status.String()
-			}
+			depositData.ValidatorIndex = uint64(owner.ValidatorIndex)
+			depositData.ProjectedIndex = owner.IsProjected
+			depositData.IsBuilder = false
+			depositData.ValidatorName = services.GlobalBeaconService.GetValidatorNameAt(uint64(owner.ValidatorIndex), phase0.Slot(deposit.Request.SlotNumber))
+			depositData.ValidatorStatus, depositData.ShowUpcheck = depositValidatorStatus(owner.Validator)
 
 			if depositData.ShowUpcheck {
-				depositData.UpcheckActivity = uint8(services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3))
+				depositData.UpcheckActivity = uint8(services.GlobalBeaconService.GetValidatorLiveness(owner.Validator.Index, 3))
 				depositData.UpcheckMaximum = uint8(3)
 			}
+		case owner.Builder != nil:
+			depositData.IsBuilder = true
+			depositData.ValidatorExists = true
+			depositData.ValidatorIndex = uint64(owner.BuilderIndex)
+			depositData.ValidatorStatus = depositBuilderStatus(owner.Builder, chainState.CurrentEpoch())
+		default:
+			depositData.ValidatorStatus = "Deposited"
 		}
 
 		// Add transaction details if available
@@ -278,6 +292,15 @@ func buildFilteredIncludedDepositsPageData(ctx context.Context, pageIdx uint64, 
 	}
 	pageData.DepositCount = uint64(len(pageData.Deposits))
 
+	ensAddrs := make([][]byte, 0, len(pageData.Deposits))
+	for _, deposit := range pageData.Deposits {
+		ensAddrs = append(ensAddrs, deposit.DepositorAddress)
+		if deposit.TransactionDetails != nil {
+			ensAddrs = appendEnsHexAddrs(ensAddrs, deposit.TransactionDetails.TxOrigin, deposit.TransactionDetails.TxTarget)
+		}
+	}
+	pageData.SetEnsNames(resolveEnsNames(ctx, ensAddrs))
+
 	if pageData.DepositCount > 0 {
 		pageData.FirstIndex = pageData.Deposits[0].Index
 		pageData.LastIndex = pageData.Deposits[pageData.DepositCount-1].Index
@@ -293,18 +316,18 @@ func buildFilteredIncludedDepositsPageData(ctx context.Context, pageIdx uint64, 
 	}
 
 	// Populate UrlParams for page jump functionality
-	pageData.UrlParams = make(map[string]string)
+	pageData.UrlParams = make([]models.UrlParam, 0)
 	for key, values := range filterArgs {
 		if len(values) > 0 {
-			pageData.UrlParams[key] = values[0]
+			pageData.UrlParams = append(pageData.UrlParams, models.UrlParam{Key: key, Value: values[0]})
 		}
 	}
-	pageData.UrlParams["c"] = fmt.Sprintf("%v", pageData.PageSize)
+	pageData.UrlParams = append(pageData.UrlParams, models.UrlParam{Key: "c", Value: fmt.Sprintf("%v", pageData.PageSize)})
 
 	pageData.FirstPageLink = fmt.Sprintf("/validators/included_deposits?f&%v&c=%v", filterArgs.Encode(), pageData.PageSize)
 	pageData.PrevPageLink = fmt.Sprintf("/validators/included_deposits?f&%v&c=%v&p=%v", filterArgs.Encode(), pageData.PageSize, pageData.PrevPageIndex)
 	pageData.NextPageLink = fmt.Sprintf("/validators/included_deposits?f&%v&c=%v&p=%v", filterArgs.Encode(), pageData.PageSize, pageData.NextPageIndex)
 	pageData.LastPageLink = fmt.Sprintf("/validators/included_deposits?f&%v&c=%v&p=%v", filterArgs.Encode(), pageData.PageSize, pageData.LastPageIndex)
 
-	return pageData
+	return pageData, cacheTimeout
 }

@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/clients/consensus"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 )
 
 const seedSize = int8(32)
@@ -222,7 +222,7 @@ func GetAttesterDuties(spec *consensus.ChainSpec, state *BeaconState, epoch phas
 	seed := GetSeed(spec, state, epoch, spec.DomainBeaconAttester)
 
 	validatorCount := state.GetActiveCount()
-	committeesPerSlot := SlotCommitteeCount(spec, validatorCount)
+	committeesPerSlot := SlotCommitteeCount(spec, epoch, validatorCount)
 	committeesCount := committeesPerSlot * spec.SlotsPerEpoch
 
 	// Save the shuffled indices in cache, this is only needed once per epoch or once per new committee index.
@@ -262,17 +262,8 @@ func GetAttesterDuties(spec *consensus.ChainSpec, state *BeaconState, epoch phas
 	return attesterDuties, nil
 }
 
-func SlotCommitteeCount(spec *consensus.ChainSpec, activeValidatorCount uint64) uint64 {
-	var committeesPerSlot = activeValidatorCount / spec.SlotsPerEpoch / spec.TargetCommitteeSize
-
-	if committeesPerSlot > spec.MaxCommitteesPerSlot {
-		return spec.MaxCommitteesPerSlot
-	}
-	if committeesPerSlot == 0 {
-		return 1
-	}
-
-	return committeesPerSlot
+func SlotCommitteeCount(spec *consensus.ChainSpec, epoch phase0.Epoch, activeValidatorCount uint64) uint64 {
+	return spec.CommitteeCountPerSlot(epoch, activeValidatorCount)
 }
 
 func ShuffleList(spec *consensus.ChainSpec, input []ActiveIndiceIndex, seed [32]byte) ([]ActiveIndiceIndex, error) {
@@ -356,4 +347,109 @@ func swapOrNot(buf []byte, byteV byte, i ActiveIndiceIndex, input []ActiveIndice
 		input[i], input[j] = input[j], input[i]
 	}
 	return byteV, source
+}
+
+// GetPtcDuties returns the Payload Timeliness Committee (PTC) members for a given slot.
+// The PTC is selected from the concatenated attestation committees for the slot using
+// balance-weighted selection without shuffling.
+func GetPtcDuties(
+	spec *consensus.ChainSpec,
+	state *BeaconState,
+	attesterDuties [][]ActiveIndiceIndex,
+	slot phase0.Slot,
+) ([]ActiveIndiceIndex, error) {
+	if spec.PtcSize == 0 {
+		return nil, nil
+	}
+
+	epoch := phase0.Epoch(slot / phase0.Slot(spec.SlotsPerEpoch))
+
+	// Derive PTC seed: hash(get_seed(state, epoch, DOMAIN_PTC_ATTESTER) + uint_to_bytes(slot))
+	seedData := []byte{}
+	seedHash := GetSeed(spec, state, epoch, spec.DomainPtcAttester)
+	seedData = append(seedData, seedHash[:]...)
+	seedData = append(seedData, UintToBytes(uint64(slot))...)
+	seed := Hash(seedData)
+
+	// Concatenate all committee indices for the slot (in order)
+	indices := make([]ActiveIndiceIndex, 0)
+	for _, committee := range attesterDuties {
+		indices = append(indices, committee...)
+	}
+
+	if len(indices) == 0 {
+		return nil, errors.New("empty committee indices")
+	}
+
+	// Balance-weighted selection without shuffling (shuffle_indices=false)
+	// Uses same acceptance logic as GetProposerIndex (Electra-style 16-bit random values)
+	maxRandomValue := uint64(1<<16 - 1)
+	total := uint64(len(indices))
+	selected := make([]ActiveIndiceIndex, 0, spec.PtcSize)
+
+	for i := uint64(0); uint64(len(selected)) < spec.PtcSize; i++ {
+		// No shuffling - traverse indices in order
+		nextIndex := i % total
+		candidateIndex := indices[nextIndex]
+
+		// Balance-weighted acceptance check (same as proposer selection)
+		b := append(seed[:], UintToBytes(i/16)...)
+		offset := (i % 16) * 2
+		hash := Hash(b)
+		randomValue := BytesToUint(hash[offset : offset+2])
+
+		effectiveBal := uint64(state.GetEffectiveBalance(candidateIndex))
+
+		if effectiveBal*maxRandomValue >= spec.MaxEffectiveBalanceElectra*randomValue {
+			selected = append(selected, candidateIndex)
+		}
+	}
+
+	return selected, nil
+}
+
+// GetAggregatorDuties returns the aggregation committee of a beacon committee on a pq network:
+// up to aggregatorsPerCommittee members sampled by effective balance without duplicates.
+func GetAggregatorDuties(
+	spec *consensus.ChainSpec,
+	state *BeaconState,
+	committee []ActiveIndiceIndex,
+	slot phase0.Slot,
+	committeeIndex uint64,
+) []ActiveIndiceIndex {
+	const aggregatorsPerCommittee = 4
+
+	epoch := phase0.Epoch(slot / phase0.Slot(spec.SlotsPerEpoch))
+	epochSeed := GetSeed(spec, state, epoch, spec.DomainSelectionProof)
+
+	seedData := append([]byte{}, epochSeed[:]...)
+	seedData = append(seedData, UintToBytes(uint64(slot))...)
+	seedData = append(seedData, UintToBytes(committeeIndex)...)
+	seed := Hash(seedData)
+
+	candidates := append([]ActiveIndiceIndex(nil), committee...)
+	aggregators := make([]ActiveIndiceIndex, 0, aggregatorsPerCommittee)
+	maxRandomValue := uint64(1<<16 - 1)
+
+	for len(aggregators) < aggregatorsPerCommittee && len(candidates) > 0 {
+		roundSeed := Hash(append(append([]byte{}, seed[:]...), UintToBytes(uint64(len(aggregators)))...))
+		total := uint64(len(candidates))
+		selected := -1
+
+		for i := uint64(0); selected < 0; i++ {
+			hash := Hash(append(append([]byte{}, roundSeed[:]...), UintToBytes(i/16)...))
+			offset := (i % 16) * 2
+			randomValue := BytesToUint(hash[offset : offset+2])
+			next := i % total
+
+			if uint64(state.GetEffectiveBalance(candidates[next]))*maxRandomValue >= spec.MaxEffectiveBalanceElectra*randomValue {
+				selected = int(next)
+			}
+		}
+
+		aggregators = append(aggregators, candidates[selected])
+		candidates = append(candidates[:selected], candidates[selected+1:]...)
+	}
+
+	return aggregators
 }

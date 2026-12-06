@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethpandaops/dora/dbtypes"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -19,7 +19,7 @@ func TestHezeInclusionViewSurvivesRestart(t *testing.T) {
 	t.Cleanup(func() { ReaderDb, writerDb, DbEngine = oldReader, oldWriter, oldEngine })
 	open := func() *sqlx.DB {
 		t.Helper()
-		conn, err := sqlx.Connect("sqlite", path)
+		conn, err := sqlx.Connect("sqlite3", path)
 		if err != nil {
 			t.Fatal(err)
 		}

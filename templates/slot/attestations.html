@@ -12,8 +12,27 @@
         <div class="col-md-2">
           <span data-bs-toggle="tooltip" data-bs-placement="top" title="Slot number to which the validator is attesting">Slot:</span>
         </div>
-        <div class="col-md-10">
+        <div class="col-md-4">
           <a data-bind="attr: {href: '/slot/' + slot}, text: slot"></a>
+        </div>
+        <div class="col-md-2">
+          {{ html "<!-- ko if: payload_status !== null -->" }}
+          <span data-bs-toggle="tooltip" data-bs-placement="top" title="Indicates whether the attesting validators have received the execution payload for this block (Gloas+)">Payload Status:</span>
+          {{ html "<!-- /ko -->" }}
+        </div>
+        <div class="col-md-4">
+          {{ html "<!-- ko if: payload_status === 1 -->" }}
+          <span class="badge bg-success" data-bs-toggle="tooltip" data-bs-placement="top" title="The attesting validators have received the execution payload">FULL</span>
+          {{ html "<!-- /ko -->" }}
+          {{ html "<!-- ko if: payload_status === 0 && beacon_block_slot === slot -->" }}
+          <span class="badge bg-info" data-bs-toggle="tooltip" data-bs-placement="top" title="Attestation made before the execution payload was observed for the head slot">PENDING</span>
+          {{ html "<!-- /ko -->" }}
+          {{ html "<!-- ko if: payload_status === 0 && beacon_block_slot !== slot -->" }}
+          <span class="badge bg-warning" data-bs-toggle="tooltip" data-bs-placement="top" title="The attesting validators have not received the execution payload">EMPTY</span>
+          {{ html "<!-- /ko -->" }}
+          {{ html "<!-- ko if: payload_status !== null && payload_status !== 0 && payload_status !== 1 -->" }}
+          <span class="badge bg-secondary" data-bs-toggle="tooltip" data-bs-placement="top" title="Unknown payload status">UNKNOWN</span>
+          {{ html "<!-- /ko -->" }}
         </div>
       </div>
       <div class="row border-bottom p-1 mx-0">
@@ -47,7 +66,14 @@
           <div data-bind="html: formattedAggregationBits"></div>
         </div>
       </div>
-      {{ html "<!-- ko if: validators.length > 0 -->" }}
+      {{ html "<!-- ko if: loading -->" }}
+      <div class="row border-bottom p-1 mx-0">
+        <div class="col-md-12 text-center text-muted py-2">
+          <i class="fas fa-spinner fa-spin me-1"></i> Loading committee duties...
+        </div>
+      </div>
+      {{ html "<!-- /ko -->" }}
+      {{ html "<!-- ko if: validators().length > 0 -->" }}
       <div class="row border-bottom p-1 mx-0">
         <div class="col-md-2">
           <span data-bs-toggle="tooltip" data-bs-placement="top" title="Validators in this committee - green icons are attesting, red icons are not attesting">Validators:</span>
@@ -112,11 +138,21 @@
   {{ html "<!-- /ko -->" }}
 </div>
 
-<script src="/js/knockout.min.js"></script>
+<script src="/js/knockout.min.js?v={{ assetVersion }}"></script>
 <script type="text/javascript">
-  var specValues = JSON.parse({{ includeJSON .Block.SpecValues false }});
-  var validatorNames = JSON.parse({{ includeJSON .Block.ValidatorNames false }});
+  var specValues = {
+    slots_per_epoch: {{ .Block.SlotsPerEpoch }},
+    target_committee_size: {{ .Block.TargetCommitteeSize }},
+    max_committees_per_slot: {{ .Block.MaxCommitteesPerSlot }},
+  };
+  var validatorNames = {};
+  JSON.parse({{ includeJSON .Block.ValidatorNames false }}).forEach(function(name) {
+    validatorNames[name.k] = name.v;
+  });
   var attestationsData = JSON.parse({{ includeJSON .Block.Attestations false }});
+  // Duties are resolved on this page block's fork (canonical or orphaned) by
+  // passing its root as fork context; the committee slot stays the attestation's.
+  var pageBlockRoot = "0x{{ printf "%x" .Block.BlockRoot }}";
 
   function base64ToBytes(base64) {
     const binString = atob(base64);
@@ -175,16 +211,39 @@
     self.target_epoch = data.target_epoch;
     self.target_root = base64ToBytes(data.target_root);
     self.signature = base64ToBytes(data.signature);
-    self.validators = data.validators;
-    self.included_validators = data.included_validators;
+    // Committee membership is lazy-loaded on first expand (see fetchValidators).
+    self.validators = ko.observableArray(data.validators || []);
+    self.payload_status = data.payload_status !== undefined ? data.payload_status : null;
 
     self.showDetails = ko.observable(false);
+    self.loading = ko.observable(false);
+    self.validatorsLoaded = ko.observable(self.validators().length > 0);
+
+    self.fetchValidators = function() {
+      if (self.validatorsLoaded() || self.loading() || !self.committee_index.length) {
+        return;
+      }
+      self.loading(true);
+      fetch('/slot/' + self.slot + '/duties?committees=' + self.committee_index.join(',') + '&block_root=' + pageBlockRoot)
+        .then(function(resp) { return resp.json(); })
+        .then(function(data) {
+          if (data.names) {
+            data.names.forEach(function(n) { validatorNames[n.index] = n.name; });
+          }
+          self.validators(data.validators || []);
+          self.validatorsLoaded(true);
+          self.loading(false);
+          setTimeout(function() { explorer.initControls(); }, 100);
+        })
+        .catch(function() { self.loading(false); });
+    };
 
     self.toggleDetails = function() {
       var isOpen = self.showDetails();
       self.showDetails(!isOpen);
 
       if (!isOpen) {
+        self.fetchValidators();
         setTimeout(function() {
           explorer.initControls();
         }, 100);
@@ -225,14 +284,15 @@
     // Compute ordered validators with attestation status
     self.orderedValidators = ko.computed(function() {
       var ordered = [];
+      var validators = self.validators();
 
-      for (var i = 0; i < self.validators.length; i++) {
+      for (var i = 0; i < validators.length; i++) {
         var byteIndex = Math.floor(i / 8);
         var bitIndex = i % 8;
         var isAttesting = (self.aggregation_bits[byteIndex] & (1 << bitIndex)) !== 0;
 
         ordered.push({
-          validator: self.validators[i],
+          validator: validators[i],
           isAttesting: isAttesting,
           position: i
         });
@@ -243,6 +303,7 @@
     // Format aggregation bits with validator info
     self.formattedAggregationBits = ko.computed(function() {
       var bits = self.aggregation_bits;
+      var validators = self.validators();
       var html = '<pre class="text-bitfield text-monospace text-break" style="font-size:1rem;">';
       var perLine = 8;
 
@@ -253,9 +314,9 @@
       for (var y = 0; y < bits.length; y += perLine) {
         var start = y * 8;
         var end = (y + perLine) * 8;
-        if (self.validators.length > 0 && end >= self.validators.length) {
-          end = self.validators.length;
-        } else if (self.validators.length === 0 && end >= bits.length * 8) {
+        if (validators.length > 0 && end >= validators.length) {
+          end = validators.length;
+        } else if (validators.length === 0 && end >= bits.length * 8) {
           end = bits.length * 8;
         }
 
@@ -276,7 +337,7 @@
             html += ' ';
           }
 
-          var validator = self.validators[x];
+          var validator = validators[x];
           if (validator !== undefined) {
             var name = validatorNames[validator];
             if (name) {

@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"strings"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/services"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -46,6 +46,7 @@ type APIDepositQueueInfo struct {
 	ValidatorStatus       string `json:"validator_status"`
 	Amount                uint64 `json:"amount"`
 	WithdrawalCredentials string `json:"withdrawal_credentials"`
+	Postponed             bool   `json:"postponed"`
 	TxHash                string `json:"tx_hash,omitempty"`
 	TxOrigin              string `json:"tx_origin,omitempty"`
 	TxTarget              string `json:"tx_target,omitempty"`
@@ -225,7 +226,13 @@ func APIDepositsQueueV1(w http.ResponseWriter, r *http.Request) {
 
 				for _, item := range selectedEntries {
 					queueEntry := item.entry
-					estimatedTime := chainState.EpochToTime(queueEntry.EpochEstimate).Unix()
+
+					// EpochEstimate is the churn-based epoch for normal deposits and the
+					// validator's withdrawable epoch for postponed ones; 0 means unknown.
+					estimatedTime := int64(0)
+					if queueEntry.EpochEstimate > 0 {
+						estimatedTime = chainState.EpochToTime(queueEntry.EpochEstimate).Unix()
+					}
 
 					depositInfo := &APIDepositQueueInfo{
 						QueuePosition:         queueEntry.QueuePos,
@@ -233,6 +240,7 @@ func APIDepositsQueueV1(w http.ResponseWriter, r *http.Request) {
 						PublicKey:             fmt.Sprintf("0x%x", queueEntry.PendingDeposit.Pubkey[:]),
 						WithdrawalCredentials: fmt.Sprintf("0x%x", queueEntry.PendingDeposit.WithdrawalCredentials[:]),
 						Amount:                uint64(queueEntry.PendingDeposit.Amount),
+						Postponed:             queueEntry.Postponed,
 					}
 
 					// Set transaction details if available
@@ -252,39 +260,43 @@ func APIDepositsQueueV1(w http.ResponseWriter, r *http.Request) {
 						}
 					}
 
-					// Get validator information
+					// Get validator information. The index is only reported when the entry it
+					// points at can actually be loaded — GetValidatorIndexByPubkey also resolves
+					// validators that are merely projected from this very queue, and an index
+					// whose projection has gone away must not be reported as a real validator.
 					validatorIndex, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(phase0.BLSPubKey(queueEntry.PendingDeposit.Pubkey[:]))
-					if !found {
+					validator := (*v1.Validator)(nil)
+					if found {
+						validator = services.GlobalBeaconService.GetValidatorByIndex(validatorIndex, false)
+					}
+
+					if validator == nil {
 						depositInfo.ValidatorIndex = -1
 						depositInfo.ValidatorStatus = "Deposited"
 					} else {
 						depositInfo.ValidatorIndex = int64(validatorIndex)
 						depositInfo.ValidatorName = services.GlobalBeaconService.GetValidatorName(uint64(validatorIndex))
 
-						// Get validator status and liveness
-						validator := services.GlobalBeaconService.GetValidatorByIndex(phase0.ValidatorIndex(validatorIndex), false)
-						if validator != nil {
-							if strings.HasPrefix(validator.Status.String(), "pending") {
-								depositInfo.ValidatorStatus = "Pending"
-							} else if validator.Status == v1.ValidatorStateActiveOngoing {
-								depositInfo.ValidatorStatus = "Active"
-								depositInfo.ValidatorLiveness = uint8(services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3))
-								depositInfo.ValidatorLivenessMax = 3
-							} else if validator.Status == v1.ValidatorStateActiveExiting {
-								depositInfo.ValidatorStatus = "Exiting"
-								depositInfo.ValidatorLiveness = uint8(services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3))
-								depositInfo.ValidatorLivenessMax = 3
-							} else if validator.Status == v1.ValidatorStateActiveSlashed {
-								depositInfo.ValidatorStatus = "Slashed"
-								depositInfo.ValidatorLiveness = uint8(services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3))
-								depositInfo.ValidatorLivenessMax = 3
-							} else if validator.Status == v1.ValidatorStateExitedUnslashed {
-								depositInfo.ValidatorStatus = "Exited"
-							} else if validator.Status == v1.ValidatorStateExitedSlashed {
-								depositInfo.ValidatorStatus = "Slashed"
-							} else {
-								depositInfo.ValidatorStatus = validator.Status.String()
-							}
+						if strings.HasPrefix(validator.Status.String(), "pending") {
+							depositInfo.ValidatorStatus = "Pending"
+						} else if validator.Status == v1.ValidatorStateActiveOngoing {
+							depositInfo.ValidatorStatus = "Active"
+							depositInfo.ValidatorLiveness = uint8(services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3))
+							depositInfo.ValidatorLivenessMax = 3
+						} else if validator.Status == v1.ValidatorStateActiveExiting {
+							depositInfo.ValidatorStatus = "Exiting"
+							depositInfo.ValidatorLiveness = uint8(services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3))
+							depositInfo.ValidatorLivenessMax = 3
+						} else if validator.Status == v1.ValidatorStateActiveSlashed {
+							depositInfo.ValidatorStatus = "Slashed"
+							depositInfo.ValidatorLiveness = uint8(services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3))
+							depositInfo.ValidatorLivenessMax = 3
+						} else if validator.Status == v1.ValidatorStateExitedUnslashed {
+							depositInfo.ValidatorStatus = "Exited"
+						} else if validator.Status == v1.ValidatorStateExitedSlashed {
+							depositInfo.ValidatorStatus = "Slashed"
+						} else {
+							depositInfo.ValidatorStatus = validator.Status.String()
 						}
 					}
 

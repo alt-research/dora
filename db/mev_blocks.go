@@ -67,16 +67,17 @@ func UpdateMevBlockByEpoch(ctx context.Context, tx *sqlx.Tx, epoch uint64, slots
 	var sql strings.Builder
 	var sqlArgs strings.Builder
 
-	args := []any{
-		epoch * slotsPerEpoch,
-		((epoch + 1) * slotsPerEpoch) - 1,
-	}
+	// sqlite binds $N by the order each placeholder first appears, not by the
+	// number, so they must appear in ascending order. The hash list (inside the
+	// CASE) is emitted before the slot range, so number the hashes first and put
+	// the slot range at the end.
+	args := make([]any, 0, len(canonicalHashes)+2)
 
 	for i, hash := range canonicalHashes {
 		if sqlArgs.Len() > 0 {
 			fmt.Fprint(&sqlArgs, ",")
 		}
-		fmt.Fprintf(&sqlArgs, "$%v", (i + 3))
+		fmt.Fprintf(&sqlArgs, "$%v", (i + 1))
 		args = append(args, hash)
 	}
 
@@ -91,13 +92,15 @@ func UpdateMevBlockByEpoch(ctx context.Context, tx *sqlx.Tx, epoch uint64, slots
 			") THEN 1 ",
 		)
 	}
-	fmt.Fprint(&sql,
-		"WHEN proposed = 0 THEN 0 ",
-		"ELSE 2 ",
-		"END",
-		") ",
-		"WHERE slot_number >= $1 AND slot_number <= $2",
+	fmt.Fprintf(&sql,
+		"WHEN proposed = 0 THEN 0 "+
+			"ELSE 2 "+
+			"END"+
+			") "+
+			"WHERE slot_number >= $%v AND slot_number <= $%v",
+		len(canonicalHashes)+1, len(canonicalHashes)+2,
 	)
+	args = append(args, epoch*slotsPerEpoch, ((epoch+1)*slotsPerEpoch)-1)
 
 	_, err := tx.ExecContext(ctx, sql.String(), args...)
 	if err != nil {
@@ -142,22 +145,22 @@ func GetMevBlocksByBlockHashes(ctx context.Context, blockHashes [][]byte) map[st
 
 	// Create a query with multiple parameters
 	queryArgs := make([]interface{}, len(blockHashes))
-	placeholders := make([]string, len(blockHashes))
 
 	for i, hash := range blockHashes {
 		queryArgs[i] = hash
-		placeholders[i] = fmt.Sprintf("$%d", i+1)
 	}
 
-	query := fmt.Sprintf(`
+	var sql strings.Builder
+	fmt.Fprint(&sql, `
 	SELECT
 		slot_number, block_hash, block_number, builder_pubkey, proposer_index, proposed, seenby_relays, fee_recipient, tx_count, gas_used, block_value, block_value_gwei
 	FROM mev_blocks
-	WHERE block_hash IN (%s)
-	`, strings.Join(placeholders, ", "))
+	WHERE block_hash IN (`)
+	appendDollarPlaceholders(&sql, 1, len(blockHashes), ", ")
+	fmt.Fprint(&sql, ")")
 
 	mevBlocks := []*dbtypes.MevBlock{}
-	err := ReaderDb.SelectContext(ctx, &mevBlocks, query, queryArgs...)
+	err := ReaderDb.SelectContext(ctx, &mevBlocks, sql.String(), queryArgs...)
 	if err != nil {
 		logger.Errorf("Error while fetching MEV blocks by hashes: %v", err)
 		return map[string]*dbtypes.MevBlock{}
@@ -166,7 +169,7 @@ func GetMevBlocksByBlockHashes(ctx context.Context, blockHashes [][]byte) map[st
 	// Convert to map for easy lookup
 	result := make(map[string]*dbtypes.MevBlock, len(mevBlocks))
 	for _, block := range mevBlocks {
-		result[fmt.Sprintf("%x", block.BlockHash)] = block
+		result[byteSliceMapKey(block.BlockHash)] = block
 	}
 
 	return result
@@ -176,9 +179,6 @@ func GetMevBlocksFiltered(ctx context.Context, offset uint64, limit uint32, filt
 	var sql strings.Builder
 	args := []any{}
 	fmt.Fprint(&sql, `
-	WITH cte AS (
-		SELECT
-			slot_number, block_hash, block_number, builder_pubkey, proposer_index, proposed, seenby_relays, fee_recipient, tx_count, gas_used, block_value, block_value_gwei
 		FROM mev_blocks
 	`)
 
@@ -239,43 +239,31 @@ func GetMevBlocksFiltered(ctx context.Context, offset uint64, limit uint32, filt
 		filterOp = "AND"
 	}
 	if filter.ProposerName != "" {
-		args = append(args, "%"+filter.ProposerName+"%")
-		fmt.Fprintf(&sql, " %v ", filterOp)
-		fmt.Fprintf(&sql, EngineQuery(map[dbtypes.DBEngineType]string{
-			dbtypes.DBEnginePgsql:  ` validator_names.name ilike $%v `,
-			dbtypes.DBEngineSqlite: ` validator_names.name LIKE $%v `,
-		}), len(args))
-
+		var namePredicate string
+		namePredicate, args = AppendValidatorNameHistoryFilter(args, "mev_blocks.proposer_index", "mev_blocks.slot_number", "",
+			"validator_names.name", "%"+filter.ProposerName+"%", false)
+		fmt.Fprintf(&sql, " %v %v ", filterOp, namePredicate)
 		filterOp = "AND"
 	}
 
+	fromClause := sql.String()
+	filterArgs := len(args)
+
+	// The page is fetched on its own so the ordering can be served from the slot_number index;
+	// the count runs separately via countFilteredRows.
+	sql.Reset()
 	args = append(args, limit)
-	fmt.Fprintf(&sql, `) 
-	SELECT 
-		count(*) AS slot_number,
-		null AS block_hash,
-		0 AS block_number, 
-		null AS builder_pubkey,
-		0 AS proposer_index,
-		0 AS proposed,
-		0 AS seenby_relays,
-		null AS fee_recipient,
-		0 AS tx_count,
-		0 AS gas_used,
-		null AS block_value,
-		0 AS block_value_gwei
-	FROM cte
-	UNION ALL SELECT * FROM (
-	SELECT * FROM cte
-	ORDER BY slot_number DESC
-	LIMIT $%v 
-	`, len(args))
+	fmt.Fprintf(&sql, `
+	SELECT
+		slot_number, block_hash, block_number, builder_pubkey, proposer_index, proposed, seenby_relays, fee_recipient, tx_count, gas_used, block_value, block_value_gwei
+	%v
+	ORDER BY slot_number DESC NULLS LAST
+	LIMIT $%v`, fromClause, len(args))
 
 	if offset > 0 {
 		args = append(args, offset)
-		fmt.Fprintf(&sql, " OFFSET $%v ", len(args))
+		fmt.Fprintf(&sql, " OFFSET $%v", len(args))
 	}
-	fmt.Fprintf(&sql, ") AS t1")
 
 	mevBlocks := []*dbtypes.MevBlock{}
 	err := ReaderDb.SelectContext(ctx, &mevBlocks, sql.String(), args...)
@@ -284,5 +272,11 @@ func GetMevBlocksFiltered(ctx context.Context, offset uint64, limit uint32, filt
 		return nil, 0, err
 	}
 
-	return mevBlocks[1:], mevBlocks[0].SlotNumber, nil
+	count, err := countFilteredRows(ctx, fromClause, args[:filterArgs], offset, len(mevBlocks), limit)
+	if err != nil {
+		logger.Errorf("Error while counting filtered mev blocks: %v", err)
+		return nil, 0, err
+	}
+
+	return mevBlocks, count, nil
 }

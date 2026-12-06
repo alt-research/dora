@@ -1,3 +1,7 @@
 [submodule "go-eth2-client"]
 	path = go-eth2-client
 	url = https://github.com/fyInALT/go-eth2-client.git
+[submodule "pq-go-eth2-client"]
+	path = pq-go-eth2-client
+	url = https://github.com/fyInALT/go-eth2-client.git
+	branch = codex/pq-current-layout

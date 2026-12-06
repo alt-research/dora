@@ -33,6 +33,11 @@ func FormatETHFromGweiShort(gwei uint64) string {
 	return fmt.Sprintf("%.4f", float64(gwei)/math.Pow10(9))
 }
 
+func FormatETHFromGweiP(gwei uint64, precision int) string {
+	f := fmt.Sprintf("%%.%df ETH", precision)
+	return fmt.Sprintf(f, float64(gwei)/math.Pow10(9))
+}
+
 func FormatFullEthFromGwei(gwei uint64) string {
 	return fmt.Sprintf("%v ETH", uint64(float64(gwei)/math.Pow10(9)))
 }
@@ -49,14 +54,62 @@ func FormatFloat(num float64, precision int) string {
 	return string(r)
 }
 
-// FormatTokenAmount formats a token amount with full precision, trimming trailing zeros
+// FormatTokenAmount formats a token amount with intelligent decimal trimming
+// (keeps significant digits for tiny values, thousands separators for large
+// ones) so values stay readable in dense tables.
 func FormatTokenAmount(amount float64, symbol string) string {
-	// Format with high precision and trim trailing zeros
-	formatted := strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.18f", amount), "0"), ".")
+	var formatted string
+	if amount == 0 {
+		formatted = "0"
+	} else {
+		decimals := intelligentDecimals(amount)
+		p := message.NewPrinter(language.English)
+		s := p.Sprintf(fmt.Sprintf("%%.%df", decimals), amount)
+		if decimals > 0 {
+			s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+		}
+		formatted = s
+	}
 	if symbol != "" {
 		return formatted + " " + symbol
 	}
 	return formatted
+}
+
+// intelligentDecimals returns how many decimal places to keep for a value so
+// that small values still show ~3 significant digits while normal values keep
+// at most 6 decimals. Returns 0 for whole numbers.
+func intelligentDecimals(value float64) int {
+	if value == 0 {
+		return 0
+	}
+	if value < 0 {
+		value = -value
+	}
+	fullStr := fmt.Sprintf("%.18f", value)
+	dotIdx := strings.Index(fullStr, ".")
+	if dotIdx == -1 {
+		return 0
+	}
+	decPart := fullStr[dotIdx+1:]
+	firstNonZero := -1
+	for i, c := range decPart {
+		if c != '0' {
+			firstNonZero = i
+			break
+		}
+	}
+	if firstNonZero == -1 {
+		return 0
+	}
+	decimalsToKeep := 6
+	if significantEnd := firstNonZero + 3; significantEnd > decimalsToKeep {
+		decimalsToKeep = significantEnd
+	}
+	if decimalsToKeep > len(decPart) {
+		decimalsToKeep = len(decPart)
+	}
+	return decimalsToKeep
 }
 
 func FormatBaseFee(weiValue uint64) template.HTML {
@@ -457,6 +510,49 @@ func FormatEthBlockHashLink(blockHash []byte) template.HTML {
 	return template.HTML(caption)
 }
 
+// ensAddrHook returns the class + data-address attributes used by the client-side ENS
+// name swap (static/js/explorer.js). The address is emitted lowercased so JS lookups
+// against the page's ENS map are case-insensitive; href/clipboard stay raw hex.
+func ensAddrHook(fullAddr string) string {
+	return fmt.Sprintf(`class="ens-addr" data-address="%s"`, strings.ToLower(fullAddr))
+}
+
+// FormatEthAddressLinkBase returns the href prefix that client-side rendered
+// address links put in front of the 0x-address so they point where
+// FormatEthAddressLink links to. Empty when addresses are not linked at all.
+func FormatEthAddressLinkBase() string {
+	if Config.ExecutionIndexer.Enabled {
+		return "/address/"
+	}
+
+	if Config.Frontend.EthExplorerLink != "" {
+		link, err := url.JoinPath(Config.Frontend.EthExplorerLink, "address")
+		if err == nil {
+			return link + "/"
+		}
+	}
+
+	return ""
+}
+
+// FormatEthTransactionLinkBase returns the href prefix that client-side rendered
+// transaction links put in front of the 0x-hash so they point where
+// FormatEthTransactionLink links to. Empty when transactions are not linked at all.
+func FormatEthTransactionLinkBase() string {
+	if Config.ExecutionIndexer.Enabled {
+		return "/tx/"
+	}
+
+	if Config.Frontend.EthExplorerLink != "" {
+		link, err := url.JoinPath(Config.Frontend.EthExplorerLink, "tx")
+		if err == nil {
+			return link + "/"
+		}
+	}
+
+	return ""
+}
+
 func FormatEthAddressLink(address []byte) template.HTML {
 	if len(address) == 0 {
 		return template.HTML("")
@@ -468,20 +564,20 @@ func FormatEthAddressLink(address []byte) template.HTML {
 
 	// Use local link when execution indexer is enabled
 	if Config.ExecutionIndexer.Enabled {
-		return template.HTML(fmt.Sprintf(`<a href="/address/%s" data-bs-toggle="tooltip" title="%s">%s</a>`,
-			fullAddr, fullAddr, shortAddr))
+		return template.HTML(fmt.Sprintf(`<a %s href="/address/%s" data-bs-toggle="tooltip" title="%s">%s</a>`,
+			ensAddrHook(fullAddr), fullAddr, fullAddr, shortAddr))
 	}
 
 	// Fall back to external explorer link
 	if Config.Frontend.EthExplorerLink != "" {
 		link, err := url.JoinPath(Config.Frontend.EthExplorerLink, "address", fullAddr)
 		if err == nil {
-			return template.HTML(fmt.Sprintf(`<a href="%v" data-bs-toggle="tooltip" title="%s">%v</a>`,
-				link, fullAddr, shortAddr))
+			return template.HTML(fmt.Sprintf(`<a %s href="%v" data-bs-toggle="tooltip" title="%s">%v</a>`,
+				ensAddrHook(fullAddr), link, fullAddr, shortAddr))
 		}
 	}
 
-	return template.HTML(fmt.Sprintf(`<span data-bs-toggle="tooltip" title="%s">%s</span>`, fullAddr, shortAddr))
+	return template.HTML(fmt.Sprintf(`<span %s data-bs-toggle="tooltip" title="%s">%s</span>`, ensAddrHook(fullAddr), fullAddr, shortAddr))
 }
 
 func FormatEthTransactionLink(hash []byte, width uint64) template.HTML {
@@ -572,20 +668,20 @@ func FormatEthAddressShortLink(address []byte, isContract bool, byteCount ...int
 
 	// Use local link when execution indexer is enabled
 	if Config.ExecutionIndexer.Enabled {
-		result += fmt.Sprintf(`<a href="/address/%s" data-bs-toggle="tooltip" title="%s">%s</a>`,
-			fullAddr, fullAddr, shortAddr)
+		result += fmt.Sprintf(`<a %s href="/address/%s" data-bs-toggle="tooltip" title="%s">%s</a>`,
+			ensAddrHook(fullAddr), fullAddr, fullAddr, shortAddr)
 	} else if Config.Frontend.EthExplorerLink != "" {
 		// Fall back to external explorer link
 		link, err := url.JoinPath(Config.Frontend.EthExplorerLink, "address", fullAddr)
 		if err == nil {
-			result += fmt.Sprintf(`<a href="%v" data-bs-toggle="tooltip" title="%s">%v</a>`,
-				link, fullAddr, shortAddr)
+			result += fmt.Sprintf(`<a %s href="%v" data-bs-toggle="tooltip" title="%s">%v</a>`,
+				ensAddrHook(fullAddr), link, fullAddr, shortAddr)
 		} else {
-			result += fmt.Sprintf(`<span data-bs-toggle="tooltip" title="%s">%s</span>`, fullAddr, shortAddr)
+			result += fmt.Sprintf(`<span %s data-bs-toggle="tooltip" title="%s">%s</span>`, ensAddrHook(fullAddr), fullAddr, shortAddr)
 		}
 	} else {
 		// No link available
-		result += fmt.Sprintf(`<span data-bs-toggle="tooltip" title="%s">%s</span>`, fullAddr, shortAddr)
+		result += fmt.Sprintf(`<span %s data-bs-toggle="tooltip" title="%s">%s</span>`, ensAddrHook(fullAddr), fullAddr, shortAddr)
 	}
 
 	return template.HTML(result)
@@ -737,14 +833,14 @@ func FormatEthAddressFullLink(address []byte) template.HTML {
 
 	// Use local link when execution indexer is enabled
 	if Config.ExecutionIndexer.Enabled {
-		return template.HTML(fmt.Sprintf(`<a href="/address/%s">%s</a>`, fullAddr, fullAddr))
+		return template.HTML(fmt.Sprintf(`<a %s href="/address/%s">%s</a>`, ensAddrHook(fullAddr), fullAddr, fullAddr))
 	}
 
 	// Fall back to external explorer link
 	if Config.Frontend.EthExplorerLink != "" {
 		link, err := url.JoinPath(Config.Frontend.EthExplorerLink, "address", fullAddr)
 		if err == nil {
-			return template.HTML(fmt.Sprintf(`<a href="%v">%v</a>`, link, fullAddr))
+			return template.HTML(fmt.Sprintf(`<a %s href="%v">%v</a>`, ensAddrHook(fullAddr), link, fullAddr))
 		}
 	}
 
@@ -782,22 +878,22 @@ func FormatContractCreationLink(fromAddr []byte, nonce uint64) template.HTML {
 
 	// Use local link when execution indexer is enabled
 	if Config.ExecutionIndexer.Enabled {
-		return template.HTML(fmt.Sprintf(`%s<a href="/address/%s" data-bs-toggle="tooltip" title="%s">%s</a>`,
-			icon, fullAddr, fullAddr, shortAddr))
+		return template.HTML(fmt.Sprintf(`%s<a %s href="/address/%s" data-bs-toggle="tooltip" title="%s">%s</a>`,
+			icon, ensAddrHook(fullAddr), fullAddr, fullAddr, shortAddr))
 	}
 
 	// Fall back to external explorer link
 	if Config.Frontend.EthExplorerLink != "" {
 		link, err := url.JoinPath(Config.Frontend.EthExplorerLink, "address", fullAddr)
 		if err == nil {
-			return template.HTML(fmt.Sprintf(`%s<a href="%v" data-bs-toggle="tooltip" title="%s">%v</a>`,
-				icon, link, fullAddr, shortAddr))
+			return template.HTML(fmt.Sprintf(`%s<a %s href="%v" data-bs-toggle="tooltip" title="%s">%v</a>`,
+				icon, ensAddrHook(fullAddr), link, fullAddr, shortAddr))
 		}
 	}
 
 	// No link available
-	return template.HTML(fmt.Sprintf(`%s<span data-bs-toggle="tooltip" title="%s">%s</span>`,
-		icon, fullAddr, shortAddr))
+	return template.HTML(fmt.Sprintf(`%s<span %s data-bs-toggle="tooltip" title="%s">%s</span>`,
+		icon, ensAddrHook(fullAddr), fullAddr, shortAddr))
 }
 
 func FormatValidator(index uint64, name string) template.HTML {
@@ -827,11 +923,109 @@ func formatValidator(index uint64, name string, icon string, withIndex bool) tem
 	return template.HTML(fmt.Sprintf("<span class=\"validator-label validator-index\"><i class=\"fas %v\"></i> <a href=\"/validator/%v\">%v</a></span>", icon, index, index))
 }
 
+// FormatProposerWithBuildSource renders a proposer label whose leading icon
+// reflects the payload build source on Gloas+ blocks: a house for self-built
+// payloads and a hard-hat (linking to the builder) for builder-built payloads.
+// Pre-Gloas blocks (hasBuilder == false) fall back to the default validator icon.
+//
+// Scheduled/missing slots (status == 0) and unknown proposers have no
+// determinable build source and are rendered without any leading icon.
+func FormatProposerWithBuildSource(status uint8, index uint64, name string, hasBuilder bool, builderIndex uint64, builderName string) template.HTML {
+	if status == 0 || index == math.MaxInt64 {
+		if index == math.MaxInt64 {
+			return template.HTML(`<span class="validator-label validator-index">unknown</span>`)
+		}
+		if name != "" {
+			return template.HTML(fmt.Sprintf(`<span class="validator-label validator-name"><a href="/validator/%v">%v</a></span>`, index, html.EscapeString(name)))
+		}
+		return template.HTML(fmt.Sprintf(`<span class="validator-label validator-index"><a href="/validator/%v">%v</a></span>`, index, index))
+	}
+
+	if !hasBuilder {
+		return FormatValidator(index, name)
+	}
+
+	var iconHTML string
+	if builderIndex == math.MaxUint64 {
+		// self-built payload
+		iconHTML = `<i class="fas fa-house mr-2" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="Self-built payload"></i>`
+	} else {
+		// builder-built payload - the icon links to the builder details page and
+		// names the builder in the tooltip when the buildoor inventory knows it
+		iconHTML = fmt.Sprintf(`<a href="/builder/%v" class="builder-source-link" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="Builder-built payload by %v"><i class="fas fa-hard-hat mr-2"></i></a>`, builderIndex, html.EscapeString(builderTooltipLabel(builderIndex, builderName)))
+	}
+
+	nameLabel := fmt.Sprintf("%v", index)
+	labelClass := "validator-index"
+	if name != "" {
+		nameLabel = html.EscapeString(name)
+		labelClass = "validator-name"
+	}
+	return template.HTML(fmt.Sprintf(`<span class="validator-label %v">%v <a href="/validator/%v">%v</a></span>`, labelClass, iconHTML, index, nameLabel))
+}
+
+// builderTooltipLabel renders "name (index)" when the builder has a known name and
+// "builder <index>" otherwise.
+func builderTooltipLabel(index uint64, name string) string {
+	if name != "" {
+		return fmt.Sprintf("%v (%v)", name, index)
+	}
+	return fmt.Sprintf("builder %v", index)
+}
+
 func FormatValidatorNameWithIndex(index uint64, name string) template.HTML {
 	if name != "" {
 		return template.HTML(fmt.Sprintf("<span class=\"validator-label validator-name\">%v (%v)</span>", html.EscapeString(name), index))
 	}
 	return template.HTML(fmt.Sprintf("<span class=\"validator-label validator-index\">%v</span>", index))
+}
+
+func FormatBuilder(index uint64, name string) template.HTML {
+	return formatBuilder(index, name, "", "fa-hard-hat mr-2", false)
+}
+
+// FormatInactiveBuilder renders a builder whose index has been reused by a different builder
+// (EIP-8282). Since the index no longer identifies this pubkey, it links to the details page by
+// pubkey instead of by index.
+func FormatInactiveBuilder(pubkey []byte) template.HTML {
+	return template.HTML(fmt.Sprintf("<span class=\"builder-label builder-index\"><i class=\"fas fa-hard-hat mr-2\"></i> <a href=\"/builder/0x%x\" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" data-bs-title=\"This builder's index was reused by a different builder\">(inactive)</a></span>", pubkey))
+}
+
+func FormatBuilderWithIndex(index uint64, name string) template.HTML {
+	return formatBuilder(index, name, "", "fa-hard-hat mr-2", true)
+}
+
+func FormatBuilderWithURL(index uint64, name string, externalURL string) template.HTML {
+	return formatBuilder(index, name, externalURL, "fa-hard-hat mr-2", false)
+}
+
+func FormatBuilderWithIndexAndURL(index uint64, name string, externalURL string) template.HTML {
+	return formatBuilder(index, name, externalURL, "fa-hard-hat mr-2", true)
+}
+
+func formatBuilder(index uint64, name string, externalURL string, icon string, withIndex bool) template.HTML {
+	if index == math.MaxUint64 {
+		// self-built blocks have no builder; use the house icon (matches the proposer build-source icon)
+		return template.HTML("<span class=\"builder-label builder-index\"><i class=\"fas fa-house mr-2\"></i> Self-built</span>")
+	}
+
+	// The label always links to the builder details page. When the buildoor inventory knows the
+	// instance's API URL it is shown on hover only, never printed inline or linked to.
+	tooltip := ""
+	if externalURL != "" {
+		tooltip = fmt.Sprintf(" data-bs-toggle=\"tooltip\" data-bs-placement=\"top\" data-bs-title=\"%v\"", html.EscapeString(externalURL))
+	}
+
+	if name != "" {
+		var nameLabel string
+		if withIndex {
+			nameLabel = fmt.Sprintf("%v (%v)", html.EscapeString(name), index)
+		} else {
+			nameLabel = html.EscapeString(name)
+		}
+		return template.HTML(fmt.Sprintf("<span class=\"builder-label builder-name\"><i class=\"fas %v\"></i> <a href=\"/builder/%v\"%v>%v</a></span>", icon, index, tooltip, nameLabel))
+	}
+	return template.HTML(fmt.Sprintf("<span class=\"builder-label builder-index\"><i class=\"fas %v\"></i> <a href=\"/builder/%v\"%v>%v</a></span>", icon, index, tooltip, index))
 }
 
 func FormatRecentTimeShort(ts time.Time) template.HTML {
@@ -856,8 +1050,91 @@ func FormatRecentTimeShort(ts time.Time) template.HTML {
 	}
 }
 
+// FormatArrivalMs renders a block arrival time colorized by speed. The
+// thresholds and colors are duplicated in timeColor() in
+// templates/slot/arrival.html, which colors the same values client side;
+// change both together.
+func FormatArrivalMs(ms uint32) template.HTML {
+	color := "#f46a6a"
+
+	switch {
+	case ms < 1000:
+		color = "#34c38f"
+	case ms < 2000:
+		color = "#7bc96f"
+	case ms < 3000:
+		color = "#f1b44c"
+	case ms < 4000:
+		color = "#f0824c"
+	}
+
+	value := fmt.Sprintf("%dms", ms)
+	if ms >= 1000 {
+		value = fmt.Sprintf("%.2fs", float64(ms)/1000)
+	}
+
+	return template.HTML(fmt.Sprintf("<span style=%q>%s</span>", "color: "+color, value))
+}
+
 func FormatGraffiti(graffiti []byte) template.HTML {
 	return template.HTML(fmt.Sprintf("<span class=\"graffiti-label\" data-graffiti=\"%#x\">%s</span>", graffiti, html.EscapeString(string(graffiti))))
+}
+
+// FormatSlotStatusTooltip returns "Block: <X>, Payload: <Y>" for the
+// status pill on slot list views. Accepts the raw enum codes used in
+// dbtypes.SlotStatus / dbtypes.PayloadStatus; widened to any so the
+// same template helper can be called from models that store status as
+// uint8 (filtered views) or uint64 (index page).
+func FormatSlotStatusTooltip(blockStatus, payloadStatus any) string {
+	asInt := func(v any) int64 {
+		switch x := v.(type) {
+		case uint8:
+			return int64(x)
+		case uint16:
+			return int64(x)
+		case uint32:
+			return int64(x)
+		case uint64:
+			return int64(x)
+		case int8:
+			return int64(x)
+		case int16:
+			return int64(x)
+		case int32:
+			return int64(x)
+		case int64:
+			return x
+		case int:
+			return int64(x)
+		}
+		return -1
+	}
+
+	var bs string
+	switch asInt(blockStatus) {
+	case 0:
+		bs = "Missed"
+	case 1:
+		bs = "Canonical"
+	case 2:
+		bs = "Orphaned"
+	default:
+		bs = "Unknown"
+	}
+
+	var ps string
+	switch asInt(payloadStatus) {
+	case 0:
+		ps = "Missing"
+	case 1:
+		ps = "Revealed"
+	case 2:
+		ps = "Orphaned"
+	default:
+		ps = "Unknown"
+	}
+
+	return "Block: " + bs + "<br>Payload: " + ps
 }
 
 func formatWithdrawalHash(hash []byte) template.HTML {
@@ -866,6 +1143,8 @@ func formatWithdrawalHash(hash []byte) template.HTML {
 		colorClass = "text-success"
 	} else if hash[0] == 0x02 {
 		colorClass = "text-info"
+	} else if hash[0] == 0xB0 {
+		colorClass = "text-primary"
 	} else {
 		colorClass = "text-warning"
 	}
@@ -878,8 +1157,8 @@ func FormatWithdawalCredentials(hash []byte) template.HTML {
 		return "INVALID CREDENTIALS"
 	}
 
-	// For 0x01 or 0x02 credentials, link to the address
-	if hash[0] == 0x01 || hash[0] == 0x02 {
+	// For 0x01, 0x02 or 0xB0 credentials, link to the address
+	if hash[0] == 0x01 || hash[0] == 0x02 || hash[0] == 0xB0 {
 		addr := fmt.Sprintf("0x%x", hash[12:])
 
 		// Use local link when execution indexer is enabled
@@ -943,4 +1222,55 @@ func formatAlertNumber(displayText string, value float64, yellowThreshold float6
 	default:
 		return template.HTML(displayText)
 	}
+}
+
+// IsSystemContract checks if an address is a known system contract
+func IsSystemContract(address []byte, systemContracts []*types.SystemContract) bool {
+	addressStr := common.BytesToAddress(address).Hex()
+	for _, sc := range systemContracts {
+		if sc.Address == addressStr {
+			return true
+		}
+	}
+	return false
+}
+
+// GetSystemContractName returns the name of a system contract if it exists
+func GetSystemContractName(address []byte, systemContracts []*types.SystemContract) string {
+	addressStr := common.BytesToAddress(address).Hex()
+	for _, sc := range systemContracts {
+		if sc.Address == addressStr {
+			return sc.Name
+		}
+	}
+	return ""
+}
+
+// CalculateBalanceDiff calculates the difference between two balance byte arrays and returns formatted result
+func CalculateBalanceDiff(current []byte, previous []byte) template.HTML {
+	currentBig := new(big.Int).SetBytes(current)
+	previousBig := new(big.Int).SetBytes(previous)
+
+	diff := new(big.Int).Sub(currentBig, previousBig)
+
+	if diff.Sign() == 0 {
+		return template.HTML("")
+	}
+
+	isPositive := diff.Sign() > 0
+	absDiff := new(big.Int).Abs(diff)
+	formattedDiff := FormatAmount(absDiff, "ETH", 18)
+
+	var class string
+	var sign string
+	if isPositive {
+		class = "positive"
+		sign = "+"
+	} else {
+		class = "negative"
+		sign = "-"
+	}
+
+	return template.HTML(fmt.Sprintf(`<span class="bal-balance-diff %s">(%s%s)</span>`,
+		class, sign, formattedDiff))
 }

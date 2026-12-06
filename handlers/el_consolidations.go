@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethpandaops/dora/clients/consensus"
 	"github.com/ethpandaops/dora/dbtypes"
@@ -15,6 +15,7 @@ import (
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types/models"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -107,7 +108,9 @@ func getFilteredElConsolidationsPageData(pageIdx uint64, pageSize uint64, minSlo
 	pageData := &models.ElConsolidationsPageData{}
 	pageCacheKey := fmt.Sprintf("el_consolidations:%v:%v:%v:%v:%v:%v:%v:%v:%v:%v:%v:%v:%v", pageIdx, pageSize, minSlot, maxSlot, sourceAddr, minSrcIndex, maxSrcIndex, srcVName, minTgtIndex, maxTgtIndex, tgtVName, withOrphaned, pubkey)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
-		return buildFilteredElConsolidationsPageData(pageCall.CallCtx, pageIdx, pageSize, minSlot, maxSlot, sourceAddr, minSrcIndex, maxSrcIndex, srcVName, minTgtIndex, maxTgtIndex, tgtVName, withOrphaned, pubkey)
+		pageData, cacheTimeout := buildFilteredElConsolidationsPageData(pageCall.CallCtx, pageIdx, pageSize, minSlot, maxSlot, sourceAddr, minSrcIndex, maxSrcIndex, srcVName, minTgtIndex, maxTgtIndex, tgtVName, withOrphaned, pubkey)
+		pageCall.CacheTimeout = cacheTimeout
+		return pageData
 	})
 	if pageErr == nil && pageRes != nil {
 		resData, resOk := pageRes.(*models.ElConsolidationsPageData)
@@ -119,7 +122,7 @@ func getFilteredElConsolidationsPageData(pageIdx uint64, pageSize uint64, minSlo
 	return pageData, pageErr
 }
 
-func buildFilteredElConsolidationsPageData(ctx context.Context, pageIdx uint64, pageSize uint64, minSlot uint64, maxSlot uint64, sourceAddr string, minSrcIndex uint64, maxSrcIndex uint64, srcVName string, minTgtIndex uint64, maxTgtIndex uint64, tgtVName string, withOrphaned uint8, pubkey string) *models.ElConsolidationsPageData {
+func buildFilteredElConsolidationsPageData(ctx context.Context, pageIdx uint64, pageSize uint64, minSlot uint64, maxSlot uint64, sourceAddr string, minSrcIndex uint64, maxSrcIndex uint64, srcVName string, minTgtIndex uint64, maxTgtIndex uint64, tgtVName string, withOrphaned uint8, pubkey string) (*models.ElConsolidationsPageData, time.Duration) {
 	filterArgs := url.Values{}
 	if minSlot != 0 {
 		filterArgs.Add("f.mins", fmt.Sprintf("%v", minSlot))
@@ -168,11 +171,13 @@ func buildFilteredElConsolidationsPageData(ctx context.Context, pageIdx uint64, 
 		FilterWithOrphaned:     withOrphaned,
 		FilterPublicKey:        pubkey,
 	}
+	cacheTimeout := 5 * time.Minute
 	logrus.Debugf("el_consolidations page called: %v:%v [%v,%v,%v,%v,%v,%v,%v,%v]", pageIdx, pageSize, minSlot, maxSlot, minSrcIndex, maxSrcIndex, srcVName, minTgtIndex, maxTgtIndex, tgtVName)
 	if pageIdx == 1 {
 		pageData.IsDefaultPage = true
+	} else {
+		cacheTimeout = 15 * time.Minute
 	}
-
 	if pageSize > 100 {
 		pageSize = 100
 	}
@@ -217,13 +222,13 @@ func buildFilteredElConsolidationsPageData(ctx context.Context, pageIdx uint64, 
 
 		if sourceIndex := consolidation.SourceIndex(); sourceIndex != nil {
 			elConsolidationData.SourceValidatorIndex = *sourceIndex
-			elConsolidationData.SourceValidatorName = services.GlobalBeaconService.GetValidatorName(*sourceIndex)
+			elConsolidationData.SourceValidatorName = consolidation.ResolveSourceName(services.GlobalBeaconService)
 			elConsolidationData.SourceValidatorValid = true
 		}
 
 		if targetIndex := consolidation.TargetIndex(); targetIndex != nil {
 			elConsolidationData.TargetValidatorIndex = *targetIndex
-			elConsolidationData.TargetValidatorName = services.GlobalBeaconService.GetValidatorName(*targetIndex)
+			elConsolidationData.TargetValidatorName = consolidation.ResolveTargetName(services.GlobalBeaconService)
 			elConsolidationData.TargetValidatorValid = true
 		}
 
@@ -234,7 +239,7 @@ func buildFilteredElConsolidationsPageData(ctx context.Context, pageIdx uint64, 
 			elConsolidationData.Time = chainState.SlotToTime(phase0.Slot(request.SlotNumber))
 			elConsolidationData.Status = uint64(1)
 			elConsolidationData.Result = request.Result
-			elConsolidationData.ResultMessage = getConsolidationResultMessage(request.Result, chainState.GetSpecs())
+			elConsolidationData.ResultMessage = getConsolidationResultMessage(request.Result, chainState, chainState.EpochOfSlot(phase0.Slot(request.SlotNumber)))
 			if consolidation.RequestOrphaned {
 				elConsolidationData.Status = uint64(2)
 			}
@@ -271,6 +276,15 @@ func buildFilteredElConsolidationsPageData(ctx context.Context, pageIdx uint64, 
 
 	pageData.RequestCount = uint64(len(pageData.ElRequests))
 
+	ensAddrs := make([][]byte, 0, len(pageData.ElRequests))
+	for _, elConsolidation := range pageData.ElRequests {
+		ensAddrs = append(ensAddrs, elConsolidation.SourceAddr)
+		if elConsolidation.TransactionDetails != nil {
+			ensAddrs = appendEnsHexAddrs(ensAddrs, elConsolidation.TransactionDetails.TxOrigin, elConsolidation.TransactionDetails.TxTarget)
+		}
+	}
+	pageData.SetEnsNames(resolveEnsNames(ctx, ensAddrs))
+
 	if pageData.RequestCount > 0 {
 		pageData.FirstIndex = pageData.ElRequests[0].SlotNumber
 		pageData.LastIndex = pageData.ElRequests[pageData.RequestCount-1].SlotNumber
@@ -287,30 +301,32 @@ func buildFilteredElConsolidationsPageData(ctx context.Context, pageIdx uint64, 
 	}
 
 	// Populate UrlParams for page jump functionality
-	pageData.UrlParams = make(map[string]string)
+	pageData.UrlParams = make([]models.UrlParam, 0)
 	for key, values := range filterArgs {
 		if len(values) > 0 {
-			pageData.UrlParams[key] = values[0]
+			pageData.UrlParams = append(pageData.UrlParams, models.UrlParam{Key: key, Value: values[0]})
 		}
 	}
-	pageData.UrlParams["c"] = fmt.Sprintf("%v", pageData.PageSize)
+	pageData.UrlParams = append(pageData.UrlParams, models.UrlParam{Key: "c", Value: fmt.Sprintf("%v", pageData.PageSize)})
 
 	pageData.FirstPageLink = fmt.Sprintf("/validators/el_consolidations?f&%v&c=%v", filterArgs.Encode(), pageData.PageSize)
 	pageData.PrevPageLink = fmt.Sprintf("/validators/el_consolidations?f&%v&c=%v&p=%v", filterArgs.Encode(), pageData.PageSize, pageData.PrevPageIndex)
 	pageData.NextPageLink = fmt.Sprintf("/validators/el_consolidations?f&%v&c=%v&p=%v", filterArgs.Encode(), pageData.PageSize, pageData.NextPageIndex)
 	pageData.LastPageLink = fmt.Sprintf("/validators/el_consolidations?f&%v&c=%v&p=%v", filterArgs.Encode(), pageData.PageSize, pageData.LastPageIndex)
 
-	return pageData
+	return pageData, cacheTimeout
 }
 
-func getConsolidationResultMessage(result uint8, specs *consensus.ChainSpec) string {
+func getConsolidationResultMessage(result uint8, chainState *consensus.ChainState, epoch phase0.Epoch) string {
+	specs := chainState.GetSpecs()
+
 	switch result {
 	case dbtypes.ConsolidationRequestResultUnknown:
 		return "Unknown result"
 	case dbtypes.ConsolidationRequestResultSuccess:
 		return "Success"
 	case dbtypes.ConsolidationRequestResultTotalBalanceTooLow:
-		requiredBalance := getConsolidationRequiredBalance(specs)
+		requiredBalance := getConsolidationRequiredBalance(chainState, epoch)
 		return fmt.Sprintf("Error: Total active balance too low (required: %v ETH)", requiredBalance/beacon.EtherGweiFactor)
 	case dbtypes.ConsolidationRequestResultQueueFull:
 		return "Error: Consolidation queue is full"
@@ -339,32 +355,27 @@ func getConsolidationResultMessage(result uint8, specs *consensus.ChainSpec) str
 	}
 }
 
-func getConsolidationRequiredBalance(chainSpec *consensus.ChainSpec) phase0.Gwei {
-	// (c) claude-3.5-sonnet
-	// We need: consolidationChurnLimit > chainSpec.MinActivationBalance
-	// Where: consolidationChurnLimit = balanceChurnLimit - activationExitChurnLimit
-	// And: balanceChurnLimit = max(totalActiveBalance/ChurnLimitQuotient, MinPerEpochChurnLimitElectra)
-	// And: activationExitChurnLimit = min(balanceChurnLimit, MaxPerEpochActivationExitChurnLimit)
+func getConsolidationRequiredBalance(chainState *consensus.ChainState, epoch phase0.Epoch) phase0.Gwei {
+	chainSpec := chainState.GetSpecs()
 
-	// Work backwards:
-	// 1. balanceChurnLimit - activationExitChurnLimit > MinActivationBalance
-	// 2. balanceChurnLimit - min(balanceChurnLimit, MaxPerEpochActivationExitChurnLimit) > MinActivationBalance
-	// 3. For the minimum valid totalActiveBalance, these will be equal:
-	//    balanceChurnLimit - MaxPerEpochActivationExitChurnLimit = MinActivationBalance
-	// 4. Therefore: balanceChurnLimit = MinActivationBalance + MaxPerEpochActivationExitChurnLimit
+	// The consolidation churn limit is a multiple of EffectiveBalanceIncrement and must be
+	// greater than MinActivationBalance, so the smallest churn limit that passes the check is
+	// MinActivationBalance rounded up to the next increment.
+	requiredConsolidationChurnLimit := chainSpec.MinActivationBalance + chainSpec.EffectiveBalanceIncrement
+	requiredConsolidationChurnLimit -= requiredConsolidationChurnLimit % chainSpec.EffectiveBalanceIncrement
 
-	requiredBalanceChurnLimit := chainSpec.MinActivationBalance + chainSpec.MaxPerEpochActivationExitChurnLimit
-
-	// Round up to next increment
-	if requiredBalanceChurnLimit%chainSpec.EffectiveBalanceIncrement != 0 {
-		requiredBalanceChurnLimit += chainSpec.EffectiveBalanceIncrement - (requiredBalanceChurnLimit % chainSpec.EffectiveBalanceIncrement)
+	// Since Gloas the consolidation churn limit is derived from the total active balance via
+	// CONSOLIDATION_CHURN_LIMIT_QUOTIENT:
+	// consolidationChurnLimit = totalActiveBalance / ConsolidationChurnLimitQuotient
+	if chainState.IsEip7732Enabled(epoch) && chainSpec.ConsolidationChurnLimitQuotient > 0 {
+		return phase0.Gwei(requiredConsolidationChurnLimit * chainSpec.ConsolidationChurnLimitQuotient)
 	}
 
-	// Now solve for totalActiveBalance:
+	// Before Gloas the consolidation churn limit is what's left of the balance churn limit after
+	// subtracting the activation/exit churn limit:
+	// consolidationChurnLimit = balanceChurnLimit - min(balanceChurnLimit, MaxPerEpochActivationExitChurnLimit)
 	// balanceChurnLimit = max(totalActiveBalance/ChurnLimitQuotient, MinPerEpochChurnLimitElectra)
-	// Therefore: totalActiveBalance = balanceChurnLimit * ChurnLimitQuotient
-
-	// But first ensure we meet the minimum churn limit
+	requiredBalanceChurnLimit := requiredConsolidationChurnLimit + chainSpec.MaxPerEpochActivationExitChurnLimit
 	if requiredBalanceChurnLimit < chainSpec.MinPerEpochChurnLimitElectra {
 		requiredBalanceChurnLimit = chainSpec.MinPerEpochChurnLimitElectra
 	}

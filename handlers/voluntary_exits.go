@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"strings"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types/models"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -69,6 +69,7 @@ func VoluntaryExits(w http.ResponseWriter, r *http.Request) {
 	} else {
 		withOrphaned = 1
 	}
+
 	var pageError error
 	pageError = services.GlobalCallRateLimiter.CheckCallLimit(r, 2)
 	if pageError == nil {
@@ -164,10 +165,11 @@ func buildFilteredVoluntaryExitsPageData(ctx context.Context, pageIdx uint64, pa
 			SlotRoot:        voluntaryExit.SlotRoot,
 			Time:            chainState.SlotToTime(phase0.Slot(voluntaryExit.SlotNumber)),
 			Orphaned:        voluntaryExit.Orphaned,
-			ValidatorIndex:  voluntaryExit.ValidatorIndex,
-			ValidatorName:   services.GlobalBeaconService.GetValidatorName(voluntaryExit.ValidatorIndex),
 			ValidatorStatus: "",
 		}
+
+		voluntaryExitData.ValidatorIndex = voluntaryExit.ValidatorIndex
+		voluntaryExitData.ValidatorName = services.GlobalBeaconService.GetValidatorNameAt(voluntaryExit.ValidatorIndex, phase0.Slot(voluntaryExit.SlotNumber))
 
 		validator := services.GlobalBeaconService.GetValidatorByIndex(phase0.ValidatorIndex(voluntaryExit.ValidatorIndex), false)
 		if validator == nil {
@@ -220,13 +222,19 @@ func buildFilteredVoluntaryExitsPageData(ctx context.Context, pageIdx uint64, pa
 	}
 
 	// Populate UrlParams for page jump functionality
-	pageData.UrlParams = make(map[string]string)
+	pageData.UrlParams = make([]models.UrlParam, 0)
 	for key, values := range filterArgs {
 		if len(values) > 0 {
-			pageData.UrlParams[key] = values[0]
+			pageData.UrlParams = append(pageData.UrlParams, models.UrlParam{
+				Key:   key,
+				Value: values[0],
+			})
 		}
 	}
-	pageData.UrlParams["c"] = fmt.Sprintf("%v", pageData.PageSize)
+	pageData.UrlParams = append(pageData.UrlParams, models.UrlParam{
+		Key:   "c",
+		Value: fmt.Sprintf("%v", pageData.PageSize),
+	})
 
 	pageData.FirstPageLink = fmt.Sprintf("/validators/voluntary_exits?f&%v&c=%v", filterArgs.Encode(), pageData.PageSize)
 	pageData.PrevPageLink = fmt.Sprintf("/validators/voluntary_exits?f&%v&c=%v&p=%v", filterArgs.Encode(), pageData.PageSize, pageData.PrevPageIndex)

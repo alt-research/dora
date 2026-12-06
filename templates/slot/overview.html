@@ -65,12 +65,14 @@
             {{ if .Future }}
               <span class="badge rounded-pill text-bg-secondary" style="font-size: 12px; font-weight: 500;">Scheduled</span>
             {{ else }}
-              <span class="badge rounded-pill text-bg-warning" style="font-size: 12px; font-weight: 500;">Missed</span>
+              <span class="badge rounded-pill text-bg-warning" style="font-size: 12px; font-weight: 500;">Missed</span>{{ formatUpgradeMarker .UpgradeLink .UpgradeTitle .UpgradeIcon }}
             {{ end }}
           {{ else if eq .Status 1 }}
             <span class="badge rounded-pill text-bg-success" style="font-size: 12px; font-weight: 500;">Proposed</span>
           {{ else if eq .Status 2 }}
-            <span class="badge rounded-pill text-bg-info" style="font-size: 12px; font-weight: 500;">Missed (Orphaned)</span>
+            <span class="badge rounded-pill text-bg-info" style="font-size: 12px; font-weight: 500;">Missed (Orphaned)</span>{{ formatUpgradeMarker .UpgradeLink .UpgradeTitle .UpgradeIcon }}
+          {{ else if eq .Status 3 }}
+            <span class="badge rounded-pill text-bg-secondary" style="font-size: 12px; font-weight: 500;" data-bs-toggle="tooltip" data-bs-placement="bottom" data-bs-title="A canonical block was proposed for this slot, but its contents are currently unavailable from any connected client or the block store.">Proposed <i class="fas fa-question-circle ms-1"></i> Data Unavailable</span>
           {{ end }}
 
           {{ if .EpochFinalized }}
@@ -139,6 +141,45 @@
         </div>
       {{ end }}
       {{ if ne .Slot 0 }}
+        {{ if .Block.PQ }}
+        <div class="row border-bottom p-2 mx-0">
+          <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="The proposer's leanXMSS signature over the block">XMSS Signature:</span></div>
+          <div class="col-md-10">
+            {{ len .Block.PQ.Signature }} bytes, leaf <span class="text-monospace">{{ .Block.PQ.SignatureLeafIndex }}</span>
+            {{ $hex := printf "%x" .Block.PQ.Signature }}
+            <span class="text-monospace">0x{{ printf "%x" (slice .Block.PQ.Signature 0 8) }}…{{ printf "%x" (slice .Block.PQ.Signature (sub (len .Block.PQ.Signature) 8) (len .Block.PQ.Signature)) }}</span>
+            <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="0x{{ $hex }}"></i>
+            <a class="text-muted p-1" role="button" data-bs-toggle="collapse" data-bs-target="#pqSignatureFull" aria-expanded="false" aria-controls="pqSignatureFull" title="Show full value"><i class="fa fa-chevron-down"></i></a>
+            <div class="collapse text-monospace text-break small mt-1" id="pqSignatureFull">0x{{ $hex }}</div>
+          </div>
+        </div>
+        <div class="row border-bottom p-2 mx-0">
+          <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="RANDAO entropy contribution: the leaf of the proposer's VRF tree for this slot">RANDAO Reveal (VRF leaf):</span></div>
+          <div class="col-md-10 text-monospace text-break">
+            0x{{ printf "%x" .Block.PQ.VRFLeaf }}
+            <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="0x{{ printf "%x" .Block.PQ.VRFLeaf }}"></i>
+          </div>
+        </div>
+        <div class="row border-bottom p-2 mx-0">
+          <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="The revealed VRF leaf followed by its Merkle branch to the proposer's VRF root">VRF Proof:</span></div>
+          <div class="col-md-10">
+            {{ len .Block.PQ.VRFProof }} bytes
+            {{ $hex := printf "%x" .Block.PQ.VRFProof }}
+            <span class="text-monospace">0x{{ printf "%x" (slice .Block.PQ.VRFProof 0 8) }}…{{ printf "%x" (slice .Block.PQ.VRFProof (sub (len .Block.PQ.VRFProof) 8) (len .Block.PQ.VRFProof)) }}</span>
+            <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="0x{{ $hex }}"></i>
+            <a class="text-muted p-1" role="button" data-bs-toggle="collapse" data-bs-target="#pqVrfProofFull" aria-expanded="false" aria-controls="pqVrfProofFull" title="Show full value"><i class="fa fa-chevron-down"></i></a>
+            <div class="collapse text-monospace text-break small mt-1" id="pqVrfProofFull">0x{{ $hex }}</div>
+          </div>
+        </div>
+        <div class="row border-bottom p-2 mx-0">
+          <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Proof of the leanXMSS signatures of all attestations in this block">Attestation Proof:</span></div>
+          <div class="col-md-10">{{ formatAddCommas .Block.PQ.AttestationProofSize }} bytes</div>
+        </div>
+        <div class="row border-bottom p-2 mx-0">
+          <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Preregistration and voluntary exit requests of the parent execution payload">PQ Requests:</span></div>
+          <div class="col-md-10">{{ .Block.PQ.ValidatorPreregistrationsCount }} validator preregistrations, {{ .Block.PQ.BuilderPreregistrationsCount }} builder preregistrations, {{ .Block.PQ.ExecutionVoluntaryExitsCount }} voluntary exits</div>
+        </div>
+        {{ else }}
         <div class="row border-bottom p-2 mx-0">
           <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="The BLS signature obtained by using the BeaconState, BeaconBlock and private key">Signature:</span></div>
           <div class="col-md-10 text-monospace text-break">
@@ -153,6 +194,7 @@
             <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="0x{{ printf "%x" .Block.RandaoReveal }}"></i>
           </div>
         </div>
+        {{ end }}
         <div class="row border-bottom p-2 mx-0">
           <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="32 byte long message included by the block proposer">Graffiti:</span></div>
           <div class="col-md-10 d-flex justify-between flex-wrap">
@@ -160,6 +202,7 @@
             
           </div>
         </div>
+        {{ if .Block.HasEth1Data }}
         <div class="row border-bottom p-2 mx-0">
           <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Received Eth Block headers and Deposit data">Eth Data:</span></div>
           <div class="col-md-10">
@@ -180,6 +223,7 @@
             </div>
           </div>
         </div>
+        {{ end }}
         {{ if .Block.SyncAggregateSignature }}
           <div class="row border-bottom p-2 mx-0">
             <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Sync Aggregate (Altair Light-Client support)">Sync Aggregate:</span></div>
@@ -204,15 +248,29 @@
           </div>
         {{ end }}
 
-        {{ if .Block.ExecutionData }}
+
+        {{ if .Block.PayloadHeader }}
           {{ $block := .Block }}
-          {{ with .Block.ExecutionData }}
+          {{ with .Block.PayloadHeader }}
             <div class="row border-bottom p-2 mx-0">
-              <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Received Eth Block headers and Deposit data">Execution Payload:</span></div>
+              <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Received Eth Block headers and Deposit data">Payload Header:</span></div>
               <div class="col-md-10">
+
                 <div class="row py-1">
-                  <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Block Number, the height, not the slot">Block Number:</span></div>
-                  <div class="col-md-10 text-monospace text-break">{{ ethBlockLink .BlockNumber }}</div>
+                  <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Block Number, the height, not the slot">Payload Status:</span></div>
+                  <div class="col-md-10 text-monospace text-break">
+                    {{ if $block.PayloadDataUnavailable }}
+                      <span class="badge rounded-pill text-bg-secondary" data-bs-toggle="tooltip" data-bs-placement="bottom" data-bs-title="The execution payload envelope could not be loaded from any connected client or the block store. It may exist but is currently unavailable.">Data Unavailable</span>
+                    {{ else if eq .PayloadStatus 0 }}
+                      <span class="badge rounded-pill text-bg-warning">Missing</span>
+                    {{ else if eq .PayloadStatus 1 }}
+                      <span class="badge rounded-pill text-bg-success">Revealed</span>
+                    {{ else if eq .PayloadStatus 2 }}
+                      <span class="badge rounded-pill text-bg-info">Orphaned</span>
+                    {{ else }}
+                      <span class="badge rounded-pill text-bg-dark">Unknown</span>
+                    {{ end }}
+                  </div>
                 </div>
 
                 <div class="row py-1">
@@ -226,10 +284,109 @@
                 <div class="row py-1">
                   <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Parent Execution Block Hash">Parent Hash:</span></div>
                   <div class="col-md-10 text-monospace text-break">
-                    0x{{ printf "%x" .ParentHash }}
-                    <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="0x{{ printf "%x" .ParentHash }}"></i>
+                    {{ ethBlockHashLink .ParentBlockHash }}
+                    <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="0x{{ printf "%x" .ParentBlockHash }}"></i>
                   </div>
                 </div>
+
+                <div class="row py-1">
+                  <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="The builder who created this execution payload">Builder:</span></div>
+                  <div class="col-md-10 text-monospace text-break">
+                    {{ formatBuilderWithIndexAndURL .BuilderIndex .BuilderName .BuilderURL }}
+                  </div>
+                </div>
+
+                <div class="row py-1">
+                  <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Parent Execution Block Hash">Block Value:</span></div>
+                  <div class="col-md-10 text-monospace text-break">
+                    {{ formatEthFromGwei .Value }}
+                  </div>
+                </div>
+
+                <div class="row py-1">
+                  <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Parent Execution Block Hash">Gas Limit:</span></div>
+                  <div class="col-md-10 text-monospace text-break">
+                    {{ .GasLimit }}
+                  </div>
+                </div>
+
+                <div class="row py-1">
+                  <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Blob KZG Commitments included in the payload bid">Blob KZG Commitments:</span></div>
+                  <div class="col-md-10 text-monospace text-break">
+                    {{ len .BlobKZGCommitments }} blob{{ if ne (len .BlobKZGCommitments) 1 }}s{{ end }}
+                    {{ if .BlobKZGCommitments }}
+                      <a class="ms-2 text-decoration-none" data-bs-toggle="collapse" href="#blobKzgCommitmentsList" role="button" aria-expanded="false" aria-controls="blobKzgCommitmentsList">
+                        <i class="fa fa-chevron-down"></i> Show commitments
+                      </a>
+                      <div class="collapse mt-1" id="blobKzgCommitmentsList">
+                        {{ range $i, $c := .BlobKZGCommitments }}
+                          <div class="small py-1{{ if $i }} border-top{{ end }}">
+                            <span class="text-muted">{{ $i }}:</span>
+                            0x{{ printf "%x" $c }}
+                            <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="0x{{ printf "%x" $c }}"></i>
+                          </div>
+                        {{ end }}
+                      </div>
+                    {{ end }}
+                  </div>
+                </div>
+              </div>
+            </div>
+          {{ end }}
+        {{ end }}
+        {{ if .Block.BuilderPayment }}
+          {{ with .Block.BuilderPayment }}
+          <div class="row border-bottom p-2 mx-0">
+            <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Same-slot attester vote support versus the 60% per-slot quorum. For builder-built blocks, the builder&#39;s (delayed) payment settles only when the quorum is reached.">Payload Vote Quorum:</span></div>
+            <div class="col-md-10">
+              <div>
+                {{ formatFloat .Percent 2 }}%
+                <small class="text-muted ml-2">({{ formatEthAddCommasFromGwei .Weight }} ETH of {{ formatEthAddCommasFromGwei .Base }} ETH per-slot base)</small>
+              </div>
+              <div class="d-flex align-items-center flex-wrap" style="max-width: 700px;">
+                <div class="position-relative" style="width: 400px; max-width: 100%;">
+                  <div class="progress" style="height: 14px;">
+                    <div class="progress-bar {{ if .MetQuorum }}bg-success{{ else }}bg-warning{{ end }}" role="progressbar" style="width: {{ if gt .Percent 100.0 }}100{{ else }}{{ formatFloat .Percent 2 }}{{ end }}%;"></div>
+                  </div>
+                  <div class="position-absolute" style="top: -3px; bottom: -3px; left: {{ .Quorum }}%; width: 2px; background-color: #dc3545;" title="60% quorum threshold"></div>
+                </div>
+                <span class="ms-3">
+                  {{ if .MetQuorum }}<span class="badge rounded-pill text-bg-success">Quorum met</span>{{ else }}<span class="badge rounded-pill text-bg-warning">Below quorum</span>{{ end }}
+                  {{ if and .MetQuorum .PayloadNotIncluded }}<span class="badge rounded-pill text-bg-danger" data-bs-toggle="tooltip" data-bs-placement="top" title="The payload was not included (missed or orphaned), but the vote quorum was reached — the builder&#39;s bid of {{ formatEthAddCommasFromGwei .BidValue }} ETH is still charged and withdrawn from the builder in epoch {{ .WithdrawalEpoch }}.">bid charged, payload not included</span>{{ end }}
+                </span>
+              </div>
+            </div>
+          </div>
+          {{ end }}
+        {{ end }}
+        {{ if .Block.ExecutionData }}
+          {{ $block := .Block }}
+          {{ with .Block.ExecutionData }}
+            <div class="row border-bottom p-2 mx-0">
+              <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Received Eth Block headers and Deposit data">Execution Payload:</span></div>
+              <div class="col-md-10">
+                <div class="row py-1">
+                  <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Block Number, the height, not the slot">Block Number:</span></div>
+                  <div class="col-md-10 text-monospace text-break">{{ ethBlockLink .BlockNumber }}</div>
+                </div>
+
+                {{ if not $block.PayloadHeader }}
+                  <div class="row py-1">
+                    <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="The Execution Block Hash">Block Hash:</span></div>
+                    <div class="col-md-10 text-monospace text-break">
+                      {{ ethBlockHashLink .BlockHash }}
+                      <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="0x{{ printf "%x" .BlockHash }}"></i>
+                    </div>
+                  </div>
+
+                  <div class="row py-1">
+                    <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Parent Execution Block Hash">Parent Hash:</span></div>
+                    <div class="col-md-10 text-monospace text-break">
+                      0x{{ printf "%x" .ParentHash }}
+                      <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="0x{{ printf "%x" .ParentHash }}"></i>
+                    </div>
+                  </div>
+                {{ end }}
 
                 {{ if .StateRoot }}
                   <div class="row py-1">
@@ -281,10 +438,28 @@
                   </div>
                 </div>
 
+                {{ if .BlockGasDelta }}
                 <div class="row py-1">
-                  <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Gas Limit">Gas Limit:</span></div>
-                  <div class="col-md-10 text-monospace text-break">{{ formatAddCommas .GasLimit }}</div>
+                  <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="EIP-7778 (Amsterdam): block.gasUsed = max(Σ regular, Σ state) instead of Σ receipt.gasUsed. Receipts include regular + state gas (EIP-8037) minus EIP-3529 refunds. The delta reveals how the 2D gas model shifts gas accounting: positive means the block header under-counts relative to receipts (refunds not reflected); negative means state gas inflated receipts beyond what the block header counts.">Block Gas Delta:</span></div>
+                  <div class="col-md-10 text-monospace">
+                    {{ if .BlockGasDeltaExcess }}
+                      <span class="text-success">+{{ formatAddCommas .BlockGasDelta }}</span>
+                      <span class="badge bg-info ms-2" data-bs-toggle="tooltip" title="block.gasUsed &gt; Σ receipt.gasUsed — regular gas dominates the block dimension. The gap equals gas refunds (EIP-3529) when no state gas is present, or refunds minus state gas in mixed blocks. Means senders were charged more in receipts than the block header reports.">EIP-7778 ▲</span>
+                    {{ else }}
+                      <span class="text-warning">−{{ formatAddCommas .BlockGasDelta }}</span>
+                      <span class="badge bg-warning text-dark ms-2" data-bs-toggle="tooltip" title="block.gasUsed &lt; Σ receipt.gasUsed — state gas (EIP-8037) dominates the block dimension. Receipts sum higher than block.gasUsed because receipts include both regular + state gas per tx, but the block header only reports max(regular, state).">EIP-7778 ▼</span>
+                    {{ end }}
+                    <small class="text-muted ms-2">(receipts sum: {{ formatAddCommas .SumTxGasUsed }})</small>
+                  </div>
                 </div>
+                {{ end }}
+
+                {{ if not $block.PayloadHeader }}
+                  <div class="row py-1">
+                    <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Gas Limit">Gas Limit:</span></div>
+                    <div class="col-md-10 text-monospace text-break">{{ formatAddCommas .GasLimit }}</div>
+                  </div>
+                {{ end }}
 
                 <div class="row py-1">
                   <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Base fee per gas">Base fee per gas:</span></div>
@@ -363,6 +538,38 @@
                   </div>
                 {{ end }}
 
+                {{ if .BlockAccessListHash }}
+                  <div class="row py-1">
+                    <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Block Access List Hash (EIP-7928)">BAL Hash:</span></div>
+                    <div class="col-md-10 text-monospace text-break">
+                      <span class="text-truncate">0x{{ printf "%x" .BlockAccessListHash }}</span>
+                    </div>
+                  </div>
+                {{ end }}
+
+                {{ if .BALSummary }}
+                <div class="row py-1">
+                  <div class="col-md-2">
+                    <span data-bs-toggle="tooltip" data-bs-placement="top" title="Block Access List state-access aggregates. Storage writes and cold reads reflect EIP-8038 repricing units.">BAL Stats:</span>
+                  </div>
+                  <div class="col-md-10">
+                    <span class="text-monospace me-3" data-bs-toggle="tooltip" title="{{ .BALSummary.UniqueAddresses }} unique accounts touched">
+                      {{ formatAddCommas .BALSummary.UniqueAddresses }} accts
+                    </span>
+                    <span class="text-monospace me-3" data-bs-toggle="tooltip" title="Distinct storage slots written (EIP-8038 cold-write cost per unique key)">
+                      {{ formatAddCommas .BALSummary.StorageSlotWrites }} slot writes
+                      {{ if gt .BALSummary.StorageWriteOps .BALSummary.StorageSlotWrites }}<small class="text-muted">({{ formatAddCommas .BALSummary.StorageWriteOps }} ops)</small>{{ end }}
+                    </span>
+                    <span class="text-monospace me-3" data-bs-toggle="tooltip" title="Cold storage reads (EIP-8038 COLD_STORAGE_ACCESS=2100)">
+                      {{ formatAddCommas .BALSummary.ColdStorageReads }} cold reads
+                    </span>
+                    {{ if gt .BALSummary.BalanceChanges 0 }}<span class="text-monospace me-3 text-muted">{{ formatAddCommas .BALSummary.BalanceChanges }} bal changes</span>{{ end }}
+                    {{ if gt .BALSummary.CodeChanges 0 }}<span class="text-monospace me-3 text-muted">{{ formatAddCommas .BALSummary.CodeChanges }} code changes</span>{{ end }}
+                    {{ if gt .BALSummary.NonceChanges 0 }}<span class="text-monospace me-3 text-muted">{{ formatAddCommas .BALSummary.NonceChanges }} nonce changes</span>{{ end }}
+                  </div>
+                </div>
+                {{ end }}
+
                 <div class="row py-1">
                   <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Transactions">Transactions:</span></div>
                   <div class="col-md-10 text-monospace text-break">{{ $block.TransactionsCount }}</div>
@@ -387,14 +594,42 @@
             </div>
           {{ end }}
         {{ end }}
+        {{ with .Block.Sizes }}
+          {{ if .BeaconBlock }}
+          <div class="row border-bottom p-2 mx-0">
+            <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="SSZ size of the gossiped SignedBeaconBlock, against the gossip MAX_PAYLOAD_SIZE">Block Size:</span></div>
+            <div class="col-md-10"><span class="{{ if gt .BeaconBlockPct 90.0 }}text-warning{{ end }}">{{ formatAddCommas .BeaconBlock }} B</span> <small class="text-muted ml-2">({{ formatByteAmount .BeaconBlock }}, {{ formatFloat .BeaconBlockPct 2 }}% of {{ formatByteAmount .GossipLimit }})</small></div>
+          </div>
+          {{ end }}
+          {{ if .Envelope }}
+          <div class="row border-bottom p-2 mx-0">
+            <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="SSZ size of the gossiped SignedExecutionPayloadEnvelope (payload incl. transactions and BAL, execution requests, signature), against the gossip MAX_PAYLOAD_SIZE">Payload Envelope Size:</span></div>
+            <div class="col-md-10"><span class="{{ if gt .EnvelopePct 90.0 }}text-warning{{ end }}">{{ formatAddCommas .Envelope }} B</span> <small class="text-muted ml-2">({{ formatByteAmount .Envelope }}, {{ formatFloat .EnvelopePct 2 }}% of {{ formatByteAmount .GossipLimit }})</small></div>
+          </div>
+          {{ end }}
+          {{ if .RlpBlock }}
+          <div class="row border-bottom p-2 mx-0">
+            <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="EIP-7934 block size: len(rlp(header, transactions, ommers, withdrawals)), against MAX_RLP_BLOCK_SIZE (8 MiB); the block access list is not counted">EL Block Size (RLP):</span></div>
+            <div class="col-md-10"><span class="{{ if gt .RlpBlockPct 90.0 }}text-warning{{ end }}">{{ if not .RlpBlockExact }}<span data-bs-toggle="tooltip" title="The reconstructed EL header does not hash to the block hash (e.g. the BAL is unavailable), so the header could not be verified">≈</span> {{ end }}{{ formatAddCommas .RlpBlock }} B</span> <small class="text-muted ml-2">({{ formatByteAmount .RlpBlock }}, {{ formatFloat .RlpBlockPct 2 }}% of 8 MiB)</small></div>
+          </div>
+          {{ end }}
+          {{ if .BAL }}
+          <div class="row border-bottom p-2 mx-0">
+            <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Size of the raw RLP-encoded EIP-7928 block access list; part of the payload envelope, not of the EIP-7934 block size">BAL Size:</span></div>
+            <div class="col-md-10">{{ formatAddCommas .BAL }} B <small class="text-muted ml-2">({{ formatByteAmount .BAL }})</small></div>
+          </div>
+          {{ end }}
+        {{ end }}
         <div class="row border-bottom p-2 mx-0">
           <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Amount of attestations included in this block by the block proposer">Attestations:</span></div>
           <div class="col-md-10"><b>{{ formatAddCommas .Block.AttestationsCount }}</b></div>
         </div>
+        {{ if not .Block.PQ }}
         <div class="row border-bottom p-2 mx-0">
           <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Amount of voluntary Exits which have been included in this block by the block proposer">Voluntary Exits:</span></div>
           <div class="col-md-10"><b>{{ formatAddCommas .Block.VoluntaryExitsCount }}</b></div>
         </div>
+        {{ end }}
         <div class="row border-bottom p-2 mx-0">
           <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Amount of slashings which have been included in this block by the block proposer">Slashings:</span></div>
           <div class="col-md-10"><b>{{ .Block.AttesterSlashingsCount }}</b> attester & <b>{{ .Block.ProposerSlashingsCount }}</b> proposer slashings</div>

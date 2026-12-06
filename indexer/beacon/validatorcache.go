@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"hash/crc64"
 	"math"
-	"runtime/debug"
 	"sync"
 	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
+	"github.com/ethpandaops/dora/utils"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -37,7 +37,22 @@ type validatorCache struct {
 	lastFinalized            phase0.Epoch      // last finalized epoch
 	lastFinalizedActiveCount uint64
 	triggerDbUpdate          chan bool
+
+	// projectedPubkeys maps the pubkeys of the validators projected from the pending_deposits
+	// queue to their estimated index. It is replaced wholesale on every set update, so a
+	// projection that disappears (or moves) can never leave a stale mapping behind — unlike
+	// the persistent pubkeyCache, which projections must never be written to.
+	projectedPubkeys map[phase0.BLSPubKey]phase0.ValidatorIndex
 }
+
+// validatorEntryProjected marks an entry whose finalValidator is a placeholder for a validator
+// the chain has not created yet, derived from the pending_deposits queue. Such entries
+// deliberately carry no diffs, must never be promoted by setFinalizedEpoch and must never reach
+// the validators table: their index is an estimate that shifts as the queue drains.
+//
+// The flag rides in the padding after statusFlags rather than in a second validator pointer -
+// the cache holds one entry per validator, so an extra word costs megabytes on a large chain.
+const validatorEntryProjected uint8 = 1 << 0
 
 // validatorEntry represents a single validator's state in the cache
 type validatorEntry struct {
@@ -46,6 +61,26 @@ type validatorEntry struct {
 	finalValidator *phase0.Validator
 	activeData     *ValidatorData
 	statusFlags    uint16
+	entryFlags     uint8
+}
+
+// isProjected reports whether finalValidator holds a projection rather than a finalized
+// on-chain validator.
+func (e *validatorEntry) isProjected() bool {
+	return e.entryFlags&validatorEntryProjected != 0
+}
+
+// latestPubkey returns the pubkey of the most recently known state for this entry
+// (finalized value if present, otherwise the newest diff). Returns false if the entry
+// has no known validator value yet.
+func (e *validatorEntry) latestPubkey() (phase0.BLSPubKey, bool) {
+	if n := len(e.validatorDiffs); n > 0 {
+		return e.validatorDiffs[n-1].validator.PublicKey, true
+	}
+	if e.finalValidator != nil {
+		return e.finalValidator.PublicKey, true
+	}
+	return phase0.BLSPubKey{}, false
 }
 
 // ValidatorData contains the essential validator state information for active validators
@@ -84,8 +119,13 @@ func (v *ValidatorData) EffectiveBalance() phase0.Gwei {
 // Parameters:
 //   - slot: The slot number for this update
 //   - dependentRoot: The dependent root hash for this update
-//   - validators: Full validator set for this epoch
-func (cache *validatorCache) updateValidatorSet(slot phase0.Slot, dependentRoot phase0.Root, validators []*phase0.Validator) {
+//   - validators: Full validator set for this epoch, optionally extended with
+//     validators projected from the pending_deposits queue (those carry a zero
+//     effective balance and unset activation-eligibility epoch)
+//   - realCount: number of entries in validators that are actually on chain; everything
+//     from this index on is a projection and is cached separately (never diffed, never
+//     finalized, never persisted, never written to the pubkey cache)
+func (cache *validatorCache) updateValidatorSet(slot phase0.Slot, dependentRoot phase0.Root, validators []*phase0.Validator, realCount int) {
 	chainState := cache.indexer.consensusPool.GetChainState()
 	epoch := chainState.EpochOfSlot(slot)
 	currentEpoch := chainState.CurrentEpoch()
@@ -130,13 +170,46 @@ func (cache *validatorCache) updateValidatorSet(slot phase0.Slot, dependentRoot 
 		} else {
 			cache.valsetCache = cache.valsetCache[:len(validators)]
 		}
+	} else if len(cache.valsetCache) > len(validators) {
+		// The validator set shrank. Real validators only ever grow, so every entry beyond
+		// the new length is a projected (pending-deposit) validator that is no longer
+		// projected — e.g. builder deposits that get onboarded as builders at the Gloas
+		// fork, or a projection that simply produced fewer entries than a previous one.
+		// Drop the excess so stale projected validators don't linger in the set (and point
+		// past the balances array); their pubkey mappings live in projectedPubkeys, which
+		// is replaced below, so nothing dangles.
+		for i := len(validators); i < len(cache.valsetCache); i++ {
+			cache.valsetCache[i] = nil
+		}
+		cache.valsetCache = cache.valsetCache[:len(validators)]
 	}
+
+	// Rebuilt from scratch on every update: a projected index is an estimate that shifts as
+	// the queue ahead of it drains, so a mapping must never outlive the update that made it.
+	projectedPubkeys := make(map[phase0.BLSPubKey]phase0.ValidatorIndex, len(validators)-min(realCount, len(validators)))
 
 	isParentMap := map[phase0.Root]bool{}
 	isAheadMap := map[phase0.Root]bool{}
 	updatedCount := uint64(0)
 
 	for i := range validators {
+		if i >= realCount {
+			// Projected validator: cached for display only, kept out of the diff/finalization
+			// machinery entirely.
+			cachedValidator := cache.valsetCache[i]
+			if cachedValidator == nil {
+				cachedValidator = &validatorEntry{}
+				cache.valsetCache[i] = cachedValidator
+			}
+
+			cachedValidator.finalValidator = validators[i]
+			cachedValidator.entryFlags |= validatorEntryProjected
+			cachedValidator.statusFlags = GetValidatorStatusFlags(validators[i])
+			projectedPubkeys[validators[i].PublicKey] = phase0.ValidatorIndex(i)
+
+			continue
+		}
+
 		var parentChecksum uint64
 		var parentValidator *phase0.Validator
 		parentEpoch := phase0.Epoch(0)
@@ -152,8 +225,29 @@ func (cache *validatorCache) updateValidatorSet(slot phase0.Slot, dependentRoot 
 
 			cache.indexer.pubkeyCache.Add(validators[i].PublicKey, phase0.ValidatorIndex(i))
 		} else {
+			if cachedValidator.isProjected() {
+				// The chain caught up with a projection: this index is now occupied by a real
+				// validator, so the placeholder goes away (and with it the checksum derived from
+				// it, which must not be mistaken for a finalized parent state) and the pubkey
+				// becomes a permanent mapping. Losing that mapping here would leave the validator
+				// unresolvable by pubkey until the next restart, so the failure is worth reporting.
+				cachedValidator.entryFlags &^= validatorEntryProjected
+				cachedValidator.finalValidator = nil
+				cachedValidator.finalChecksum = 0
+				if err := cache.indexer.pubkeyCache.Add(validators[i].PublicKey, phase0.ValidatorIndex(i)); err != nil {
+					cache.indexer.logger.WithError(err).Warnf("could not add pubkey cache entry for validator %v", i)
+				}
+			}
+
 			parentValidator = cachedValidator.finalValidator
 			parentChecksum = cachedValidator.finalChecksum
+
+			// Reconcile the pubkey→index map when the pubkey occupying this index changes.
+			// Real validators never change pubkey, so this only guards against a cache entry
+			// left over from an earlier, differently-shaped set.
+			if existingPubkey, ok := cachedValidator.latestPubkey(); ok && existingPubkey != validators[i].PublicKey {
+				cache.indexer.pubkeyCache.Add(validators[i].PublicKey, phase0.ValidatorIndex(i))
+			}
 		}
 
 		deleteKeys := []int{}
@@ -266,6 +360,8 @@ func (cache *validatorCache) updateValidatorSet(slot phase0.Slot, dependentRoot 
 		}
 	}
 
+	cache.projectedPubkeys = projectedPubkeys
+
 	if updatedCount > 0 {
 		select {
 		case cache.triggerDbUpdate <- true:
@@ -332,6 +428,17 @@ func (cache *validatorCache) getValidatorSetSize() uint64 {
 	return uint64(len(cache.valsetCache))
 }
 
+// getProjectedIndexByPubkey resolves a pubkey to the index its validator is projected to
+// get once the chain processes its pending deposit.
+func (cache *validatorCache) getProjectedIndexByPubkey(pubkey phase0.BLSPubKey) (phase0.ValidatorIndex, bool) {
+	cache.cacheMutex.RLock()
+	defer cache.cacheMutex.RUnlock()
+
+	index, found := cache.projectedPubkeys[pubkey]
+
+	return index, found
+}
+
 // getValidatorFlags returns the status flags for a specific validator
 // Returns 0 if validator index is invalid or not found
 func (cache *validatorCache) getValidatorFlags(validatorIndex phase0.ValidatorIndex) uint16 {
@@ -345,8 +452,9 @@ func (cache *validatorCache) getValidatorFlags(validatorIndex phase0.ValidatorIn
 	return cache.valsetCache[validatorIndex].statusFlags
 }
 
-// setFinalizedEpoch sets the last finalized epoch and updates the validator set
-func (cache *validatorCache) setFinalizedEpoch(epoch phase0.Epoch, nextEpochDependentRoot phase0.Root) {
+// setFinalizedEpoch sets the last finalized epoch and updates the validator set.
+// dependentRoot is the dependent root of the finalized epoch (last block of the parent epoch).
+func (cache *validatorCache) setFinalizedEpoch(epoch phase0.Epoch, dependentRoot phase0.Root) {
 	cache.cacheMutex.Lock()
 	defer cache.cacheMutex.Unlock()
 
@@ -359,9 +467,15 @@ func (cache *validatorCache) setFinalizedEpoch(epoch phase0.Epoch, nextEpochDepe
 			continue
 		}
 
+		if cachedValidator.isProjected() {
+			// A projection has no on-chain state to finalize; promoting a diff onto it would
+			// turn the placeholder into a row persistValidators writes to the db.
+			continue
+		}
+
 		// Find the finalized validator state
 		for _, diff := range cachedValidator.validatorDiffs {
-			if diff.dependentRoot == nextEpochDependentRoot {
+			if diff.dependentRoot == dependentRoot {
 				cachedValidator.finalValidator = diff.validator
 				cachedValidator.finalChecksum = calculateValidatorChecksum(diff.validator)
 				cachedValidator.statusFlags = GetValidatorStatusFlags(diff.validator)
@@ -398,6 +512,9 @@ func (cache *validatorCache) setFinalizedEpoch(epoch phase0.Epoch, nextEpochDepe
 
 	cache.lastFinalizedActiveCount = activeCount
 
+	cache.indexer.logger.Infof("finalized validator set for epoch %v (dependent root: %v, updated: %v, total: %v)",
+		epoch, dependentRoot.String(), updatedCount, len(cache.valsetCache))
+
 	if updatedCount > 0 {
 		select {
 		case cache.triggerDbUpdate <- true:
@@ -426,6 +543,26 @@ func (cache *validatorCache) streamValidatorSetForRoot(blockRoot phase0.Root, on
 
 	for index, cachedValidator := range cache.valsetCache {
 		if cachedValidator == nil {
+			continue
+		}
+
+		if cachedValidator.isProjected() {
+			projected := cachedValidator.finalValidator
+			// Projected entries carry no diffs and no finalized state; stream the placeholder
+			// itself so the validator set stays contiguous.
+			projectedData := &ValidatorData{
+				ActivationEligibilityEpoch: projected.ActivationEligibilityEpoch,
+				ActivationEpoch:            projected.ActivationEpoch,
+				ExitEpoch:                  projected.ExitEpoch,
+				EffectiveBalanceEth:        uint32(projected.EffectiveBalance / EtherGweiFactor),
+			}
+			if onlyActive && (epoch != nil && (projectedData.ActivationEpoch > *epoch || projectedData.ExitEpoch < *epoch)) {
+				continue
+			}
+			if err := cb(phase0.ValidatorIndex(index), GetValidatorStatusFlags(projected), projectedData, projected); err != nil {
+				return err
+			}
+
 			continue
 		}
 
@@ -607,6 +744,12 @@ func (cache *validatorCache) getValidatorByIndexAndRoot(index phase0.ValidatorIn
 		return nil
 	}
 
+	if cachedValidator.isProjected() {
+		// copied like the cached values below, so callers can't mutate the cache entry
+		projectedCopy := *cachedValidator.finalValidator
+		return &projectedCopy
+	}
+
 	validator := cachedValidator.finalValidator
 	validatorEpoch := cache.lastFinalized
 
@@ -688,10 +831,18 @@ func (cache *validatorCache) prepopulateFromDB() (uint64, error) {
 	activeCount := uint64(0)
 	restoreCount := uint64(0)
 
-	// Load validators in batches
+	// Projected validators were persisted by earlier versions (setFinalizedEpoch promoted their
+	// cache diffs like any other). Restoring them would recreate a validator that does not exist
+	// on chain and re-register its pubkey in the persistent cache, so they are dropped here and
+	// removed from the db instead.
+	staleProjections := make([]uint64, 0)
+	staleProjectionPubkeys := make([]phase0.BLSPubKey, 0)
+
+	// Load validators in batches. The range query is inclusive on both ends, so the end index
+	// must stop one short of the next batch's start.
 	batchSize := uint64(10000)
 	for start := uint64(0); start <= maxIndex; start += batchSize {
-		end := start + batchSize
+		end := start + batchSize - 1
 		if end > maxIndex {
 			end = maxIndex
 		}
@@ -700,6 +851,13 @@ func (cache *validatorCache) prepopulateFromDB() (uint64, error) {
 		for _, dbVal := range validators {
 			// Convert db validator to phase0.Validator
 			val := UnwrapDbValidator(dbVal)
+			if IsProjectedValidator(val) {
+				staleProjections = append(staleProjections, dbVal.ValidatorIndex)
+				staleProjectionPubkeys = append(staleProjectionPubkeys, val.PublicKey)
+
+				continue
+			}
+
 			valEntry := &validatorEntry{
 				finalChecksum: calculateValidatorChecksum(val),
 			}
@@ -727,20 +885,32 @@ func (cache *validatorCache) prepopulateFromDB() (uint64, error) {
 
 	cache.lastFinalizedActiveCount = activeCount
 
+	if len(staleProjections) > 0 {
+		for _, pubkey := range staleProjectionPubkeys {
+			if err := cache.indexer.pubkeyCache.Remove(pubkey); err != nil {
+				cache.indexer.logger.WithError(err).Warnf("could not drop pubkey cache entry of stale projected validator")
+			}
+		}
+
+		err := db.RunDBTransaction(func(tx *sqlx.Tx) error {
+			return db.DeleteValidators(cache.indexer.ctx, tx, staleProjections)
+		})
+		if err != nil {
+			cache.indexer.logger.WithError(err).Errorf("error deleting %v stale projected validators from db", len(staleProjections))
+		} else {
+			cache.indexer.logger.Infof("dropped %v stale projected validators from db (indexes %v-%v)", len(staleProjections), staleProjections[0], staleProjections[len(staleProjections)-1])
+		}
+	}
+
 	return restoreCount, nil
 }
 
 // runPersistLoop handles the background persistence of validator states to the database
 // Runs in a separate goroutine and recovers from panics
 func (cache *validatorCache) runPersistLoop() {
-	defer func() {
-		if err := recover(); err != nil {
-			cache.indexer.logger.WithError(err.(error)).Errorf("uncaught panic in indexer.beacon.validatorCache.runPersistLoop subroutine: %v, stack: %v", err, string(debug.Stack()))
-			time.Sleep(10 * time.Second)
-
-			go cache.runPersistLoop()
-		}
-	}()
+	defer utils.HandleSubroutinePanic("indexer.beacon.validatorCache.runPersistLoop", func() {
+		cache.runPersistLoop()
+	})
 
 	for range cache.triggerDbUpdate {
 		time.Sleep(2 * time.Second)
@@ -778,7 +948,7 @@ func (cache *validatorCache) persistValidators(tx *sqlx.Tx) (bool, error) {
 	hasMore := false
 
 	for index, entry := range cache.valsetCache {
-		if entry == nil || entry.finalValidator == nil {
+		if entry == nil || entry.finalValidator == nil || entry.isProjected() {
 			continue
 		}
 
@@ -798,6 +968,7 @@ func (cache *validatorCache) persistValidators(tx *sqlx.Tx) (bool, error) {
 			ActivationEpoch:            db.ConvertUint64ToInt64(uint64(entry.finalValidator.ActivationEpoch)),
 			ExitEpoch:                  db.ConvertUint64ToInt64(uint64(entry.finalValidator.ExitEpoch)),
 			WithdrawableEpoch:          db.ConvertUint64ToInt64(uint64(entry.finalValidator.WithdrawableEpoch)),
+			CredType:                   withdrawalCredType(entry.finalValidator.WithdrawalCredentials),
 		}
 
 		batch = append(batch, dbVal)

@@ -5,8 +5,9 @@ import (
 	"sync"
 	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/gloas"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 
 	"github.com/ethpandaops/dora/clients/consensus/rpc"
@@ -23,37 +24,47 @@ type ClientConfig struct {
 }
 
 type Client struct {
-	pool                    *Pool
-	clientIdx               uint16
-	endpointConfig          *ClientConfig
-	clientCtx               context.Context
-	clientCtxCancel         context.CancelFunc
-	rpcClient               *rpc.BeaconClient
-	logger                  *logrus.Entry
-	isOnline                bool
-	isSyncing               bool
-	isOptimistic            bool
-	versionStr              string
-	nodeIdentity            *rpc.NodeIdentity
-	clientType              ClientType
-	lastEvent               time.Time
-	retryCounter            uint64
-	lastError               error
-	headMutex               sync.RWMutex
-	headRoot                phase0.Root
-	headSlot                phase0.Slot
-	justifiedRoot           phase0.Root
-	justifiedEpoch          phase0.Epoch
-	finalizedRoot           phase0.Root
-	finalizedEpoch          phase0.Epoch
-	lastFinalityUpdateEpoch phase0.Epoch
-	lastMetadataUpdateEpoch phase0.Epoch
-	lastMetadataUpdateTime  time.Time
-	lastSyncUpdateEpoch     phase0.Epoch
-	peers                   []*v1.Peer
-	streamDispatcher        utils.Dispatcher[*rpc.BeaconStreamEvent]
-	checkpointDispatcher    utils.Dispatcher[*v1.Finality]
+	pool                          *Pool
+	clientIdx                     uint16
+	endpointConfig                *ClientConfig
+	clientCtx                     context.Context
+	clientCtxCancel               context.CancelFunc
+	rpcClient                     *rpc.BeaconClient
+	logger                        *logrus.Entry
+	isOnline                      bool
+	isSyncing                     bool
+	isOptimistic                  bool
+	versionStr                    string
+	nodeIdentity                  *rpc.NodeIdentity
+	clientType                    ClientType
+	lastEvent                     time.Time
+	retryCounter                  uint64
+	lastError                     error
+	headMutex                     sync.RWMutex
+	headRoot                      phase0.Root
+	headSlot                      phase0.Slot
+	justifiedRoot                 phase0.Root
+	justifiedEpoch                phase0.Epoch
+	finalizedRoot                 phase0.Root
+	finalizedEpoch                phase0.Epoch
+	fastConfirmedRoot             phase0.Root
+	fastConfirmedSlot             phase0.Slot
+	lastFastConfirmation          time.Time
+	lastFinalityUpdateEpoch       phase0.Epoch
+	lastMetadataUpdateEpoch       phase0.Epoch
+	lastMetadataUpdateTime        time.Time
+	lastSyncUpdateEpoch           phase0.Epoch
+	peers                         []*v1.Peer
+	streamDispatcher              utils.Dispatcher[*rpc.BeaconStreamEvent]
+	checkpointDispatcher          utils.Dispatcher[*v1.Finality]
+	executionPayloadDispatcher    utils.Dispatcher[*v1.ExecutionPayloadAvailableEvent]
+	executionPayloadBidDispatcher utils.Dispatcher[*gloas.SignedExecutionPayloadBid]
+	inclusionListDispatcher       utils.Dispatcher[*v1.InclusionListEvent]
+	fastConfirmationDispatcher    utils.Dispatcher[*rpc.FastConfirmationEvent]
+	executionProofDispatcher      utils.Dispatcher[*rpc.ExecutionProof]
+	singleAttestationDispatcher   utils.Dispatcher[*rpc.SingleAttestationEvent]
 
+	specsMutex   sync.RWMutex
 	specWarnings []string // warnings from incomplete spec checks
 	specs        map[string]interface{}
 	hasBadSpecs  bool
@@ -97,6 +108,30 @@ func (client *Client) SubscribeStreamEvent(capacity int, blocking bool) *utils.S
 
 func (client *Client) SubscribeFinalizedEvent(capacity int) *utils.Subscription[*v1.Finality] {
 	return client.checkpointDispatcher.Subscribe(capacity, false)
+}
+
+func (client *Client) SubscribeExecutionPayloadAvailableEvent(capacity int, blocking bool) *utils.Subscription[*v1.ExecutionPayloadAvailableEvent] {
+	return client.executionPayloadDispatcher.Subscribe(capacity, blocking)
+}
+
+func (client *Client) SubscribeExecutionPayloadBidEvent(capacity int, blocking bool) *utils.Subscription[*gloas.SignedExecutionPayloadBid] {
+	return client.executionPayloadBidDispatcher.Subscribe(capacity, blocking)
+}
+
+func (client *Client) SubscribeInclusionListEvent(capacity int, blocking bool) *utils.Subscription[*v1.InclusionListEvent] {
+	return client.inclusionListDispatcher.Subscribe(capacity, blocking)
+}
+
+func (client *Client) SubscribeFastConfirmationEvent(capacity int, blocking bool) *utils.Subscription[*rpc.FastConfirmationEvent] {
+	return client.fastConfirmationDispatcher.Subscribe(capacity, blocking)
+}
+
+func (client *Client) SubscribeExecutionProofEvent(capacity int, blocking bool) *utils.Subscription[*rpc.ExecutionProof] {
+	return client.executionProofDispatcher.Subscribe(capacity, blocking)
+}
+
+func (client *Client) SubscribeSingleAttestationEvent(capacity int, blocking bool) *utils.Subscription[*rpc.SingleAttestationEvent] {
+	return client.singleAttestationDispatcher.Subscribe(capacity, blocking)
 }
 
 func (client *Client) GetPool() *Pool {
@@ -157,6 +192,16 @@ func (client *Client) GetFinalityCheckpoint() (finalitedEpoch phase0.Epoch, fina
 	return client.finalizedEpoch, client.finalizedRoot, client.justifiedEpoch, client.justifiedRoot
 }
 
+// GetLastFastConfirmation returns the most recent fast confirmed (safe) block reported
+// by the node via the fast_confirmation event stream. The returned time is the time the
+// last fast confirmation event was received (zero if the node never sent one).
+func (client *Client) GetLastFastConfirmation() (phase0.Slot, phase0.Root, time.Time) {
+	client.headMutex.RLock()
+	defer client.headMutex.RUnlock()
+
+	return client.fastConfirmedSlot, client.fastConfirmedRoot, client.lastFastConfirmation
+}
+
 func (client *Client) GetStatus() ClientStatus {
 	switch {
 	case client.isSyncing:
@@ -178,9 +223,15 @@ func (client *Client) GetNodePeers() []*v1.Peer {
 }
 
 func (client *Client) GetSpecWarnings() []string {
+	client.specsMutex.RLock()
+	defer client.specsMutex.RUnlock()
+
 	return client.specWarnings
 }
 
 func (client *Client) GetSpecs() map[string]interface{} {
+	client.specsMutex.RLock()
+	defer client.specsMutex.RUnlock()
+
 	return client.specs
 }

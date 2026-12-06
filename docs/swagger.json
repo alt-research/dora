@@ -422,6 +422,16 @@
                         "description": "Filter by signature validity (0=invalid only, 1=valid only, 2=all)",
                         "name": "with_valid",
                         "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Filter by withdrawal credential type prefix byte (0-3). Repeat the parameter to include multiple types, e.g. cred_type=1\u0026cred_type=2.",
+                        "name": "cred_type",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -708,6 +718,134 @@
                 }
             }
         },
+        "/v1/epoch/{epoch}/duties": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns the attester committees for every slot in the specified epoch. Committee members are global validator indices in committee order.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Epoch"
+                ],
+                "summary": "Get epoch attester duties",
+                "operationId": "getEpochDuties",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Epoch number",
+                        "name": "epoch",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Resolve duties on the fork with this committee-shuffling dependent root (0x-prefixed hex)",
+                        "name": "dependent_root",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Resolve duties on the fork that this block root sits on (0x-prefixed hex)",
+                        "name": "block_root",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.APIEpochDutiesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid parameters",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Duties not available",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/epoch/{epoch}/health": {
+            "get": {
+                "description": "Returns the vote, proposal and payload participation rates for an epoch. The chain is only fully healthy when all three reach 100%. Post-ePBS (EIP-7732) payloads are revealed separately from beacon blocks and may be missing.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Epoch"
+                ],
+                "summary": "Get epoch health by number, latest, finalized",
+                "operationId": "getEpochHealth",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Epoch number, the string latest or the string finalized",
+                        "name": "epoch",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Success",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/api.ApiResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/api.APIEpochHealthResponseV1"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Failure",
+                        "schema": {
+                            "$ref": "#/definitions/api.ApiResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ApiResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/v1/epochs": {
             "get": {
                 "description": "Returns a list of epochs with detailed information and statistics",
@@ -862,6 +1000,66 @@
                 }
             }
         },
+        "/v1/network/client_head_forks": {
+            "get": {
+                "description": "Returns information about consensus client head forks, showing which clients are on which chain head. Useful for detecting chain splits from the client perspective.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "network"
+                ],
+                "summary": "Get consensus client head forks",
+                "operationId": "getNetworkClientHeadForks",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.APIClientHeadForksResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/network/fast_confirmation": {
+            "get": {
+                "description": "Returns the network-wide safe block derived from the fast confirmation rule (fast_confirmation event stream), plus the per-client fast confirmation status. Clients that don't support the fast confirmation rule are listed with fcr_enabled=false.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "network"
+                ],
+                "summary": "Get fast confirmation (safe block) status",
+                "operationId": "getNetworkFastConfirmation",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.APIFastConfirmationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/v1/network/forks": {
             "get": {
                 "description": "Returns comprehensive information about past, current, and future network forks including consensus forks and BPO (Block Parameter Override) forks with fork digests",
@@ -897,7 +1095,7 @@
         },
         "/v1/network/overview": {
             "get": {
-                "description": "Returns comprehensive network state information including network info, current state, checkpoints, validator stats, queue stats, and fork information",
+                "description": "Returns comprehensive network state information including network info, current state, checkpoints, validator stats, queue stats, fork information and a health snapshot with finality status, validator counts and provenance-aware participation data",
                 "consumes": [
                     "application/json"
                 ],
@@ -917,12 +1115,9 @@
                         }
                     },
                     "500": {
-                        "description": "Internal server error",
+                        "description": "Server Error",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "string"
-                            }
+                            "$ref": "#/definitions/api.ApiResponse"
                         }
                     }
                 }
@@ -1111,6 +1306,383 @@
                     },
                     "404": {
                         "description": "Slot not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/slot/{slotOrHash}/bids": {
+            "get": {
+                "description": "Returns all execution payload bids submitted for a slot (ePBS, gloas+), including bids targeting other forks or deeper ancestors (reorg bids). Each bid is classified against the slot's actual block parent chain.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Slot"
+                ],
+                "summary": "Get execution payload bids for a slot",
+                "operationId": "getSlotBids",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Slot number or block root (0x-prefixed hex)",
+                        "name": "slotOrHash",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.APISlotBidsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid slot number or root format",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Slot not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/slot/{slotOrHash}/block_access_list": {
+            "get": {
+                "description": "Returns the EIP-7928 block access list (BAL) decoded for a specific slot.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Slot"
+                ],
+                "summary": "Get block access list for a slot",
+                "operationId": "getSlotBlockAccessList",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Slot number or block root (0x-prefixed hex)",
+                        "name": "slotOrHash",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.APISlotBlockAccessListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid slot number or root format",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Slot not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/slot/{slotOrHash}/inclusion_lists": {
+            "get": {
+                "description": "Returns the EIP-7805 inclusion lists published in a slot: the inclusion list committee\nwith each member's submission status, the lists with their gossip observations, and for\nevery block of the following slot how its execution payload treated each list transaction\n(included, validly omitted with the reason, not enforced, or unsatisfied).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Slot"
+                ],
+                "summary": "Get inclusion lists for a slot",
+                "operationId": "getSlotInclusionLists",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Slot number or block root (0x-prefixed hex)",
+                        "name": "slotOrHash",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.APISlotInclusionListsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid slot number or root format",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Slot not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/slot/{slotOrHash}/payload_header": {
+            "get": {
+                "description": "Returns the gloas+ signed execution payload bid (header) included in a block,\nplus its observed payload status (canonical / orphaned). Pre-gloas blocks return\nhas_payload_header=false.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Slot"
+                ],
+                "summary": "Get the execution payload header for a slot",
+                "operationId": "getSlotPayloadHeader",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Slot number or block root (0x-prefixed hex)",
+                        "name": "slotOrHash",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.APISlotPayloadHeaderResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid slot number or root format",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Slot not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/slot/{slotOrHash}/ptc_votes": {
+            "get": {
+                "description": "Returns the PTC (Payload Timeliness Committee) payload attestations included in a gloas+ block.\nThe attestations target the previous slot, mirroring what is shown on the slot page.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Slot"
+                ],
+                "summary": "Get PTC votes for a slot",
+                "operationId": "getSlotPtcVotes",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Slot number or block root (0x-prefixed hex)",
+                        "name": "slotOrHash",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Resolve the PTC on the fork with this committee-shuffling dependent root (0x-prefixed hex)",
+                        "name": "dependent_root",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Resolve the PTC on the fork that this block root sits on (0x-prefixed hex)",
+                        "name": "block_root",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.APISlotPtcVotesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid slot number or root format",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Slot not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/slot/{slot}/committees": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns the attester committees for the specified slot. Committee members are global validator indices in committee order.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Slot"
+                ],
+                "summary": "Get slot attester committees",
+                "operationId": "getSlotCommittees",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Slot number",
+                        "name": "slot",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Comma-separated list of committee indices to filter by",
+                        "name": "committee",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Resolve committees on the fork with this committee-shuffling dependent root (0x-prefixed hex)",
+                        "name": "dependent_root",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Resolve committees on the fork that this block root sits on (0x-prefixed hex)",
+                        "name": "block_root",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.APISlotCommitteesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid parameters",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Committees not available",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -1763,6 +2335,12 @@
                     },
                     {
                         "type": "string",
+                        "description": "Filter by withdrawal address or withdrawal credentials",
+                        "name": "withdrawal",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Sort order: index, index-d, pubkey, pubkey-d, balance, balance-d, activation, activation-d, exit, exit-d",
                         "name": "order",
                         "in": "query"
@@ -1825,13 +2403,13 @@
                     },
                     {
                         "type": "integer",
-                        "description": "Grouping option: 1=by 100k indexes, 2=by 10k indexes, 3=by validator names (default: 3 if names available, else 1)",
+                        "description": "Grouping option: 1=by 100k indexes, 2=by 10k indexes, 3=by validator names, 4=by withdrawal address (default: 3 if names available, else 1)",
                         "name": "group",
                         "in": "query"
                     },
                     {
                         "type": "string",
-                        "description": "Search term for group names (supports regex)",
+                        "description": "Search term for group names, withdrawal addresses, or withdrawal credentials (supports regex for non-exact address searches)",
                         "name": "search",
                         "in": "query"
                     },
@@ -1847,6 +2425,130 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/api.APIValidatorsActivityResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid parameters",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/validators/status": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns status, slashed flag and lifecycle epochs for up to 10000 validators by index. Supports GET with query params or POST with JSON body for large lists. Unknown indices are omitted from the response.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "validators"
+                ],
+                "summary": "Get validator status in bulk",
+                "operationId": "getValidatorsStatus",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Comma-separated list of validator indices (GET only)",
+                        "name": "indices",
+                        "in": "query"
+                    },
+                    {
+                        "description": "Request body for POST requests with indices array",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/api.APIValidatorsStatusRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.APIValidatorsStatusResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid parameters",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Returns status, slashed flag and lifecycle epochs for up to 10000 validators by index. Supports GET with query params or POST with JSON body for large lists. Unknown indices are omitted from the response.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "validators"
+                ],
+                "summary": "Get validator status in bulk",
+                "operationId": "getValidatorsStatus",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Comma-separated list of validator indices (GET only)",
+                        "name": "indices",
+                        "in": "query"
+                    },
+                    {
+                        "description": "Request body for POST requests with indices array",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/api.APIValidatorsStatusRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.APIValidatorsStatusResponse"
                         }
                     },
                     "400": {
@@ -2091,6 +2793,80 @@
                 }
             }
         },
+        "api.APIClientHeadFork": {
+            "type": "object",
+            "properties": {
+                "client_count": {
+                    "type": "integer"
+                },
+                "clients": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APIClientHeadForkPeer"
+                    }
+                },
+                "head_root": {
+                    "type": "string"
+                },
+                "head_slot": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.APIClientHeadForkPeer": {
+            "type": "object",
+            "properties": {
+                "distance": {
+                    "type": "integer"
+                },
+                "head_slot": {
+                    "type": "integer"
+                },
+                "index": {
+                    "type": "integer"
+                },
+                "last_error": {
+                    "type": "string"
+                },
+                "last_refresh": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APIClientHeadForksData": {
+            "type": "object",
+            "properties": {
+                "fork_count": {
+                    "type": "integer"
+                },
+                "forks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APIClientHeadFork"
+                    }
+                }
+            }
+        },
+        "api.APIClientHeadForksResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.APIClientHeadForksData"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
         "api.APIConsensusClientMetadata": {
             "type": "object",
             "properties": {
@@ -2131,6 +2907,9 @@
                     "type": "object",
                     "additionalProperties": true
                 },
+                "fcr_enabled": {
+                    "type": "boolean"
+                },
                 "head_root": {
                     "type": "string"
                 },
@@ -2159,6 +2938,12 @@
                     "type": "integer"
                 },
                 "peers_outbound": {
+                    "type": "integer"
+                },
+                "safe_root": {
+                    "type": "string"
+                },
+                "safe_slot": {
                     "type": "integer"
                 },
                 "status": {
@@ -2313,10 +3098,10 @@
                 "current_slot": {
                     "type": "integer"
                 },
-                "seconds_per_epoch": {
+                "epoch_duration_ms": {
                     "type": "integer"
                 },
-                "seconds_per_slot": {
+                "slot_duration_ms": {
                     "type": "integer"
                 },
                 "slots_per_epoch": {
@@ -2604,6 +3389,9 @@
                 "index": {
                     "type": "integer"
                 },
+                "postponed": {
+                    "type": "boolean"
+                },
                 "public_key": {
                     "type": "string"
                 },
@@ -2803,6 +3591,98 @@
                 }
             }
         },
+        "api.APIEpochDutiesData": {
+            "type": "object",
+            "properties": {
+                "committees_per_slot": {
+                    "type": "integer"
+                },
+                "dependent_root": {
+                    "type": "string"
+                },
+                "epoch": {
+                    "type": "integer"
+                },
+                "slots": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APIEpochDutiesSlotInfo"
+                    }
+                }
+            }
+        },
+        "api.APIEpochDutiesResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.APIEpochDutiesData"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APIEpochDutiesSlotInfo": {
+            "type": "object",
+            "properties": {
+                "committees": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    }
+                },
+                "proposer": {
+                    "type": "integer"
+                },
+                "slot": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.APIEpochHealthResponseV1": {
+            "type": "object",
+            "properties": {
+                "eligible_ether": {
+                    "type": "integer"
+                },
+                "epoch": {
+                    "type": "integer"
+                },
+                "finalized": {
+                    "type": "boolean"
+                },
+                "healthy": {
+                    "type": "boolean"
+                },
+                "payload_participation": {
+                    "type": "number"
+                },
+                "proposal_participation": {
+                    "type": "number"
+                },
+                "proposed_blocks": {
+                    "type": "integer"
+                },
+                "proposed_payloads": {
+                    "type": "integer"
+                },
+                "slots": {
+                    "type": "integer"
+                },
+                "ts": {
+                    "type": "integer"
+                },
+                "vote_participation": {
+                    "type": "number"
+                },
+                "voted_ether": {
+                    "type": "integer"
+                }
+            }
+        },
         "api.APIEpochInfo": {
             "type": "object",
             "properties": {
@@ -2848,10 +3728,16 @@
                 "missed_blocks": {
                     "type": "integer"
                 },
+                "missed_payloads": {
+                    "type": "integer"
+                },
                 "orphaned_blocks": {
                     "type": "integer"
                 },
                 "proposed_blocks": {
+                    "type": "integer"
+                },
+                "proposed_payloads": {
                     "type": "integer"
                 },
                 "proposer_slashings": {
@@ -2925,10 +3811,16 @@
                 "missedblocks": {
                     "type": "integer"
                 },
+                "missedpayloads": {
+                    "type": "integer"
+                },
                 "orphanedblocks": {
                     "type": "integer"
                 },
                 "proposedblocks": {
+                    "type": "integer"
+                },
+                "proposedpayloads": {
                     "type": "integer"
                 },
                 "proposerslashingscount": {
@@ -3040,6 +3932,72 @@
                 },
                 "count": {
                     "type": "integer"
+                }
+            }
+        },
+        "api.APIFastConfirmationClient": {
+            "type": "object",
+            "properties": {
+                "fcr_enabled": {
+                    "type": "boolean"
+                },
+                "index": {
+                    "type": "integer"
+                },
+                "last_fast_confirmation": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "safe_root": {
+                    "type": "string"
+                },
+                "safe_slot": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APIFastConfirmationData": {
+            "type": "object",
+            "properties": {
+                "client_count": {
+                    "type": "integer"
+                },
+                "clients": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APIFastConfirmationClient"
+                    }
+                },
+                "fcr_enabled": {
+                    "type": "boolean"
+                },
+                "last_fast_confirmation": {
+                    "type": "string"
+                },
+                "safe_epoch": {
+                    "type": "integer"
+                },
+                "safe_root": {
+                    "type": "string"
+                },
+                "safe_slot": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.APIFastConfirmationResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.APIFastConfirmationData"
+                },
+                "status": {
+                    "type": "string"
                 }
             }
         },
@@ -3209,7 +4167,7 @@
                     "type": "integer"
                 },
                 "type": {
-                    "description": "\"consensus\" or \"bpo\"",
+                    "description": "\"consensus\", \"bpo\" or \"execution\" (EL-only)",
                     "type": "string"
                 },
                 "version": {
@@ -3284,11 +4242,38 @@
         "api.APINetworkOverviewData": {
             "type": "object",
             "properties": {
+                "active_validator_count": {
+                    "type": "integer"
+                },
                 "checkpoints": {
                     "$ref": "#/definitions/api.APICheckpoints"
                 },
+                "current_epoch": {
+                    "type": "integer"
+                },
+                "current_slot": {
+                    "type": "integer"
+                },
                 "current_state": {
                     "$ref": "#/definitions/api.APICurrentState"
+                },
+                "data_quality_warnings": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "epochs_since_finality": {
+                    "type": "integer"
+                },
+                "exited_validator_count": {
+                    "type": "integer"
+                },
+                "finalized_epoch": {
+                    "type": "integer"
+                },
+                "finalizing": {
+                    "type": "boolean"
                 },
                 "forks": {
                     "type": "array",
@@ -3299,14 +4284,37 @@
                 "is_synced": {
                     "type": "boolean"
                 },
+                "metadata": {
+                    "$ref": "#/definitions/api.APINetworkOverviewMetadata"
+                },
                 "network_info": {
                     "$ref": "#/definitions/api.APINetworkInfo"
+                },
+                "participation": {
+                    "$ref": "#/definitions/api.APINetworkParticipation"
+                },
+                "pending_validator_count": {
+                    "type": "integer"
                 },
                 "queue_stats": {
                     "$ref": "#/definitions/api.APIQueueStats"
                 },
+                "raw_aggregates": {
+                    "$ref": "#/definitions/api.APINetworkRawAggregates"
+                },
+                "total_validator_count": {
+                    "type": "integer"
+                },
                 "validator_stats": {
                     "$ref": "#/definitions/api.APIValidatorStats"
+                }
+            }
+        },
+        "api.APINetworkOverviewMetadata": {
+            "type": "object",
+            "properties": {
+                "slots_per_epoch": {
+                    "type": "integer"
                 }
             }
         },
@@ -3318,6 +4326,55 @@
                 },
                 "status": {
                     "type": "string"
+                }
+            }
+        },
+        "api.APINetworkParticipation": {
+            "type": "object",
+            "properties": {
+                "complete": {
+                    "type": "boolean"
+                },
+                "expected_slots": {
+                    "type": "integer"
+                },
+                "indexed_slots": {
+                    "type": "integer"
+                },
+                "rate": {
+                    "type": "number"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "warning": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APINetworkRawAggregates": {
+            "type": "object",
+            "properties": {
+                "attestations_indexed": {
+                    "type": "integer"
+                },
+                "complete": {
+                    "type": "boolean"
+                },
+                "expected_slots": {
+                    "type": "integer"
+                },
+                "globalparticipationrate": {
+                    "type": "number"
+                },
+                "indexed_slots": {
+                    "type": "integer"
+                },
+                "source": {
+                    "type": "string"
+                },
+                "vote_participation": {
+                    "type": "number"
                 }
             }
         },
@@ -3494,6 +4551,290 @@
                 }
             }
         },
+        "api.APISlotBid": {
+            "type": "object",
+            "properties": {
+                "block_hash": {
+                    "type": "string"
+                },
+                "builder_index": {
+                    "type": "integer"
+                },
+                "builder_name": {
+                    "type": "string"
+                },
+                "candidate_key": {
+                    "description": "CandidateKey is the buildoor-style candidate identifier (parent_full, parent_empty,\ngrandparent_full, grandparent_empty, ancestor-N_full/-empty); empty for orphaned-fork\nand unknown-parent bids.",
+                    "type": "string"
+                },
+                "el_parent_slot": {
+                    "description": "ElParentSlot is the slot whose payload block hash matches the bid's parent hash,\ni.e. the EL head the bid builds on (omitted if not resolvable).",
+                    "type": "integer"
+                },
+                "el_parent_unrevealed": {
+                    "description": "ElParentUnrevealed: the bid's parent hash matches a committed payload hash that was\nnever revealed - such a bid can never become valid.",
+                    "type": "boolean"
+                },
+                "el_payment": {
+                    "description": "ElPayment is the bid's execution layer payment in Gwei. For a self-built bid it is\nthe payload's priority fees earned by the proposer's fee recipient, taken from the\nexecution indexer (the bid message itself carries 0).",
+                    "type": "integer"
+                },
+                "el_payment_unknown": {
+                    "description": "ElPaymentUnknown: self-built bid whose payload fees are not indexed (execution\nindexer disabled or payload not indexed yet); ElPayment and TotalValue are 0 then.",
+                    "type": "boolean"
+                },
+                "fee_recipient": {
+                    "type": "string"
+                },
+                "gas_limit": {
+                    "type": "integer"
+                },
+                "is_self_built": {
+                    "type": "boolean"
+                },
+                "is_winning": {
+                    "type": "boolean"
+                },
+                "parent_class": {
+                    "description": "Bid target classification relative to the slot's actual block parent chain.\nParentClass: \"parent\" (targets the block's actual beacon parent), \"reorg\" (targets a\ndeeper ancestor, orphaning ReorgDepth blocks), \"orphaned\" (targets a block outside\nthe block's chain), \"unknown\" (parent root not resolvable).",
+                    "type": "string"
+                },
+                "parent_full": {
+                    "description": "ParentFull: the bid builds on the targeted block's own payload (full) rather than an\nearlier payload (empty).",
+                    "type": "boolean"
+                },
+                "parent_hash": {
+                    "type": "string"
+                },
+                "parent_root": {
+                    "type": "string"
+                },
+                "parent_slot": {
+                    "description": "ParentSlot is the slot of the targeted beacon parent block (0 if unknown).",
+                    "type": "integer"
+                },
+                "reorg_depth": {
+                    "type": "integer"
+                },
+                "seen_count": {
+                    "description": "Gossip visibility: SeenCount of SeenTotal connected clients observed the bid\non gossip. SeenTotal 0 = no observation data available for this bid.\nPer-client details are served by the /slot/{slotOrHash}/bidseen page endpoint.",
+                    "type": "integer"
+                },
+                "seen_total": {
+                    "type": "integer"
+                },
+                "slot": {
+                    "type": "integer"
+                },
+                "total_value": {
+                    "type": "integer"
+                },
+                "value": {
+                    "description": "Value is the bid's consensus layer value in Gwei (what the builder pays the proposer\nfrom its builder balance); always 0 for self-built bids.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.APISlotBidsData": {
+            "type": "object",
+            "properties": {
+                "bids": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APISlotBid"
+                    }
+                },
+                "block_root": {
+                    "type": "string"
+                },
+                "count": {
+                    "type": "integer"
+                },
+                "slot": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.APISlotBidsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.APISlotBidsData"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APISlotBlockAccessListBalance": {
+            "type": "object",
+            "properties": {
+                "balance": {
+                    "type": "string"
+                },
+                "block_access_index": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.APISlotBlockAccessListCode": {
+            "type": "object",
+            "properties": {
+                "block_access_index": {
+                    "type": "integer"
+                },
+                "code": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APISlotBlockAccessListData": {
+            "type": "object",
+            "properties": {
+                "accesses": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APISlotBlockAccessListEntry"
+                    }
+                },
+                "block_root": {
+                    "type": "string"
+                },
+                "count": {
+                    "type": "integer"
+                },
+                "slot": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.APISlotBlockAccessListEntry": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "balance_changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APISlotBlockAccessListBalance"
+                    }
+                },
+                "code_changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APISlotBlockAccessListCode"
+                    }
+                },
+                "nonce_changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APISlotBlockAccessListNonce"
+                    }
+                },
+                "storage_changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APISlotBlockAccessListStorageGroup"
+                    }
+                },
+                "storage_reads": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "api.APISlotBlockAccessListNonce": {
+            "type": "object",
+            "properties": {
+                "block_access_index": {
+                    "type": "integer"
+                },
+                "nonce": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.APISlotBlockAccessListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.APISlotBlockAccessListData"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APISlotBlockAccessListStorage": {
+            "type": "object",
+            "properties": {
+                "block_access_index": {
+                    "type": "integer"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APISlotBlockAccessListStorageGroup": {
+            "type": "object",
+            "properties": {
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APISlotBlockAccessListStorage"
+                    }
+                },
+                "slot": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APISlotCommitteeInfo": {
+            "type": "object",
+            "properties": {
+                "index": {
+                    "type": "integer"
+                },
+                "validators": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        "api.APISlotCommitteesData": {
+            "type": "object",
+            "properties": {
+                "committees": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APISlotCommitteeInfo"
+                    }
+                },
+                "epoch": {
+                    "type": "integer"
+                },
+                "slot": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.APISlotCommitteesResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.APISlotCommitteesData"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
         "api.APISlotData": {
             "type": "object",
             "properties": {
@@ -3548,6 +4889,9 @@
                 "parentroot": {
                     "type": "string"
                 },
+                "pq": {
+                    "$ref": "#/definitions/api.APISlotPQData"
+                },
                 "proposer": {
                     "type": "integer"
                 },
@@ -3571,6 +4915,17 @@
                 },
                 "withdrawalcount": {
                     "type": "integer"
+                }
+            }
+        },
+        "api.APISlotInclusionListsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/services.SlotInclusionListsView"
+                },
+                "status": {
+                    "type": "string"
                 }
             }
         },
@@ -3684,6 +5039,185 @@
                 }
             }
         },
+        "api.APISlotPQData": {
+            "type": "object",
+            "properties": {
+                "attestation_proof_size": {
+                    "type": "integer"
+                },
+                "vrf_leaf": {
+                    "type": "string"
+                },
+                "vrf_proof": {
+                    "type": "string"
+                },
+                "xmss_leaf_index": {
+                    "type": "integer"
+                },
+                "xmss_signature": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APISlotPayloadHeaderData": {
+            "type": "object",
+            "properties": {
+                "blob_kzg_commitments": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "block_hash": {
+                    "type": "string"
+                },
+                "block_root": {
+                    "type": "string"
+                },
+                "builder_index": {
+                    "type": "integer"
+                },
+                "builder_name": {
+                    "type": "string"
+                },
+                "gas_limit": {
+                    "type": "integer"
+                },
+                "has_payload_header": {
+                    "type": "boolean"
+                },
+                "is_self_built": {
+                    "type": "boolean"
+                },
+                "parent_block_hash": {
+                    "type": "string"
+                },
+                "parent_block_root": {
+                    "type": "string"
+                },
+                "payload_status": {
+                    "type": "integer"
+                },
+                "payload_status_name": {
+                    "type": "string"
+                },
+                "signature": {
+                    "type": "string"
+                },
+                "slot": {
+                    "type": "integer"
+                },
+                "value": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.APISlotPayloadHeaderResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.APISlotPayloadHeaderData"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APISlotPtcAggregate": {
+            "type": "object",
+            "properties": {
+                "aggregation_bits": {
+                    "type": "string"
+                },
+                "blob_data_available": {
+                    "type": "boolean"
+                },
+                "payload_present": {
+                    "type": "boolean"
+                },
+                "signature": {
+                    "type": "string"
+                },
+                "validators": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APISlotPtcValidator"
+                    }
+                },
+                "vote_count": {
+                    "type": "integer"
+                },
+                "vote_percent": {
+                    "type": "number"
+                }
+            }
+        },
+        "api.APISlotPtcValidator": {
+            "type": "object",
+            "properties": {
+                "index": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APISlotPtcVotesData": {
+            "type": "object",
+            "properties": {
+                "aggregates": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APISlotPtcAggregate"
+                    }
+                },
+                "block_root": {
+                    "type": "string"
+                },
+                "non_voter_count": {
+                    "type": "integer"
+                },
+                "non_voter_percent": {
+                    "type": "number"
+                },
+                "non_voters": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APISlotPtcValidator"
+                    }
+                },
+                "participation": {
+                    "type": "number"
+                },
+                "slot": {
+                    "type": "integer"
+                },
+                "total_ptc_size": {
+                    "type": "integer"
+                },
+                "vote_count": {
+                    "type": "integer"
+                },
+                "voted_block_root": {
+                    "type": "string"
+                },
+                "voted_slot": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.APISlotPtcVotesResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.APISlotPtcVotesData"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
         "api.APISlotResponse": {
             "type": "object",
             "properties": {
@@ -3786,6 +5320,9 @@
                 "public_key": {
                     "type": "string"
                 },
+                "slashed": {
+                    "type": "boolean"
+                },
                 "status": {
                     "type": "string"
                 },
@@ -3793,6 +5330,9 @@
                     "type": "integer"
                 },
                 "validator_liveness_max": {
+                    "type": "integer"
+                },
+                "withdrawable_epoch": {
                     "type": "integer"
                 },
                 "withdrawal_address": {
@@ -3878,6 +5418,32 @@
                     "type": "integer"
                 },
                 "total_eligible_ether": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.APIValidatorStatusInfo": {
+            "type": "object",
+            "properties": {
+                "activation_epoch": {
+                    "type": "integer"
+                },
+                "effective_balance": {
+                    "type": "integer"
+                },
+                "exit_epoch": {
+                    "type": "integer"
+                },
+                "index": {
+                    "type": "integer"
+                },
+                "slashed": {
+                    "type": "boolean"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "withdrawable_epoch": {
                     "type": "integer"
                 }
             }
@@ -3978,6 +5544,42 @@
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.APIValidatorsData"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.APIValidatorsStatusData": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "validators": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.APIValidatorStatusInfo"
+                    }
+                }
+            }
+        },
+        "api.APIValidatorsStatusRequest": {
+            "type": "object",
+            "properties": {
+                "indices": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                }
+            }
+        },
+        "api.APIValidatorsStatusResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.APIValidatorsStatusData"
                 },
                 "status": {
                     "type": "string"
@@ -4329,6 +5931,245 @@
                 },
                 "min_time": {
                     "type": "integer"
+                }
+            }
+        },
+        "services.SlotInclusionListEntry": {
+            "type": "object",
+            "properties": {
+                "dependent_root": {
+                    "type": "string"
+                },
+                "first_seen": {
+                    "description": "FirstSeen is the earliest observation as ms offset from slot start.",
+                    "type": "integer"
+                },
+                "seen": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.SlotInclusionListSeenBy"
+                    }
+                },
+                "signature": {
+                    "type": "string"
+                },
+                "transactions": {
+                    "description": "Transactions holds the list's transactions in list order as indexes\ninto SlotInclusionListsView.Transactions.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "validator_index": {
+                    "type": "integer"
+                },
+                "validator_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.SlotInclusionListMember": {
+            "type": "object",
+            "properties": {
+                "first_seen": {
+                    "description": "FirstSeen is the earliest observation of a list of the member as ms\noffset from slot start.",
+                    "type": "integer"
+                },
+                "lists": {
+                    "description": "Lists holds the indexes of the member's lists in SlotInclusionListsView.Lists.",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "status": {
+                    "description": "Status is \"submitted\", \"late\", \"equivocated\" or \"missing\".",
+                    "type": "string"
+                },
+                "validator_index": {
+                    "type": "integer"
+                },
+                "validator_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.SlotInclusionListOutcome": {
+            "type": "object",
+            "properties": {
+                "group": {
+                    "description": "Group is \"included\", \"not_enforced\", \"omitted\" (validly left out),\n\"unsatisfied\" (inclusion list violation) or \"unknown\".",
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is the persisted status code (blockdb ILTxStatus*).",
+                    "type": "integer"
+                }
+            }
+        },
+        "services.SlotInclusionListSeenBy": {
+            "type": "object",
+            "properties": {
+                "client": {
+                    "description": "Client is an index into SlotInclusionListsView.Clients.",
+                    "type": "integer"
+                },
+                "time": {
+                    "description": "Time is the first-seen offset in ms from slot start.",
+                    "type": "integer"
+                }
+            }
+        },
+        "services.SlotInclusionListTarget": {
+            "type": "object",
+            "properties": {
+                "base_fee": {
+                    "type": "integer"
+                },
+                "bid_acknowledged": {
+                    "description": "BidAcknowledged holds, per committee member, whether the block's\nexecution payload bid acknowledges a list of the member\n(inclusion_list_bits). Nil if the bid is not available.",
+                    "type": "array",
+                    "items": {
+                        "type": "boolean"
+                    }
+                },
+                "block_hash": {
+                    "type": "string"
+                },
+                "block_number": {
+                    "type": "integer"
+                },
+                "block_root": {
+                    "type": "string"
+                },
+                "evaluated": {
+                    "description": "Evaluated is false if the lists have not been checked against the block.",
+                    "type": "boolean"
+                },
+                "gas_left": {
+                    "type": "integer"
+                },
+                "lists": {
+                    "description": "Lists holds, per list, why the list is not enforced against this block:\n\"late\", \"equivocation\" or \"wrong_branch\", or \"not_evaluated\" if the\nevaluation does not cover the list. Empty if it is enforced.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "payload_status": {
+                    "description": "PayloadStatus is \"canonical\" if the chain built on the block's payload,\n\"orphaned\" if it did not and \"missing\" if the payload was never revealed.\nFork choice does not extend a payload that leaves the lists unsatisfied,\nso this is how the network judged the payload.",
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is \"canonical\" or \"orphaned\".",
+                    "type": "string"
+                },
+                "transactions": {
+                    "description": "Transactions holds the outcome per entry of SlotInclusionListsView.Transactions.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.SlotInclusionListOutcome"
+                    }
+                },
+                "unsatisfied": {
+                    "type": "integer"
+                }
+            }
+        },
+        "services.SlotInclusionListTransaction": {
+            "type": "object",
+            "properties": {
+                "data_len": {
+                    "type": "integer"
+                },
+                "decoded": {
+                    "type": "boolean"
+                },
+                "from": {
+                    "type": "string"
+                },
+                "gas_limit": {
+                    "type": "integer"
+                },
+                "hash": {
+                    "type": "string"
+                },
+                "max_fee_per_gas": {
+                    "type": "string"
+                },
+                "nonce": {
+                    "type": "integer"
+                },
+                "raw": {
+                    "description": "Raw is the encoded transaction as carried by the lists.",
+                    "type": "string"
+                },
+                "to": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "integer"
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.SlotInclusionListsView": {
+            "type": "object",
+            "properties": {
+                "clients": {
+                    "description": "Clients holds the observer client names; observations reference them by index.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "committee": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.SlotInclusionListMember"
+                    }
+                },
+                "due_ms": {
+                    "description": "DueMs is the inclusion list due time as ms offset into the slot. Lists\nfirst seen after it are not enforced.",
+                    "type": "integer"
+                },
+                "lists": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.SlotInclusionListEntry"
+                    }
+                },
+                "slot": {
+                    "description": "Slot is the slot the lists were published in.",
+                    "type": "integer"
+                },
+                "target_slot": {
+                    "description": "TargetSlot is the slot whose execution payload the lists constrain.",
+                    "type": "integer"
+                },
+                "target_state": {
+                    "description": "TargetState tells why Targets is empty: \"pending\" while the target slot\nhas not passed, \"missed\" if it has no block. Empty otherwise.",
+                    "type": "string"
+                },
+                "targets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.SlotInclusionListTarget"
+                    }
+                },
+                "transactions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.SlotInclusionListTransaction"
+                    }
                 }
             }
         }

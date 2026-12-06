@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"syscall"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/types"
+	"github.com/ethpandaops/dora/types/models"
 	"github.com/ethpandaops/dora/utils"
 )
 
@@ -47,6 +50,7 @@ func InitPageData(w http.ResponseWriter, r *http.Request, active, path, title st
 		Data:                    &types.Empty{},
 		Version:                 utils.GetExplorerVersion(),
 		BuildTime:               fmt.Sprintf("%v", buildTime.Unix()),
+		ServerTime:              time.Now().UnixMilli(),
 		Year:                    time.Now().UTC().Year(),
 		ExplorerTitle:           utils.Config.Frontend.SiteName,
 		ExplorerSubtitle:        utils.Config.Frontend.SiteSubtitle,
@@ -56,13 +60,14 @@ func InitPageData(w http.ResponseWriter, r *http.Request, active, path, title st
 		MainMenuItems:           createMenuItems(active),
 		ApiEnabled:              utils.Config.Api.Enabled && !utils.Config.Api.RequireAuth,
 		ExecutionIndexerEnabled: utils.Config.ExecutionIndexer.Enabled,
+		EnsSearchEnabled:        ensSearchEnabled(),
 	}
 
 	chainState := services.GlobalBeaconService.GetChainState()
 	if specs := chainState.GetSpecs(); specs != nil {
 		data.IsReady = true
 		data.ChainSlotsPerEpoch = specs.SlotsPerEpoch
-		data.ChainSecondsPerSlot = uint64(specs.SecondsPerSlot)
+		data.ChainSlotDurationMs = specs.SlotDurationMs
 		data.ChainGenesisTimestamp = uint64(chainState.GetGenesis().GenesisTime.Unix())
 		data.DepositContract = common.BytesToAddress(specs.DepositContractAddress).String()
 		data.Mainnet = specs.ConfigName == "mainnet"
@@ -90,6 +95,8 @@ func InitPageData(w http.ResponseWriter, r *http.Request, active, path, title st
 }
 
 func createMenuItems(active string) []types.MainMenuItem {
+	chainState := services.GlobalBeaconService.GetChainState()
+	specs := chainState.GetSpecs()
 	hiddenFor := []string{"confirmation", "login", "register"}
 
 	if utils.SliceContains(hiddenFor, active) {
@@ -138,6 +145,25 @@ func createMenuItems(active string) []types.MainMenuItem {
 					Icon:  "fa-project-diagram",
 				},
 			*/
+		},
+	})
+	blockchainMenu = append(blockchainMenu, types.NavigationGroup{
+		Links: []types.NavigationLink{
+			{
+				Label: "Transactions",
+				Path:  "/transactions",
+				Icon:  "fa-right-left",
+			},
+			{
+				Label: "Transfers",
+				Path:  "/transfers",
+				Icon:  "fa-arrow-right-arrow-left",
+			},
+			{
+				Label: "Tokens",
+				Path:  "/tokens",
+				Icon:  "fa-coins",
+			},
 		},
 	})
 	if len(utils.Config.MevIndexer.Relays) > 0 {
@@ -199,11 +225,17 @@ func createMenuItems(active string) []types.MainMenuItem {
 		Path:  "/validators/activity",
 		Icon:  "fa-tachometer",
 	})
+	validatorMenuLinks = append(validatorMenuLinks, types.NavigationLink{
+		Label: "Withdrawal Dashboard",
+		Path:  "/validators/withdrawal-dashboard",
+		Icon:  "fa-wallet",
+	})
 
 	validatorMenu = append(validatorMenu, types.NavigationGroup{
 		Links: validatorMenuLinks,
 	})
-	validatorMenu = append(validatorMenu, types.NavigationGroup{
+
+	validatorActionsGroup := types.NavigationGroup{
 		Links: []types.NavigationLink{
 			{
 				Label: "Deposits",
@@ -211,36 +243,39 @@ func createMenuItems(active string) []types.MainMenuItem {
 				Icon:  "fa-file-signature",
 			},
 			{
-				Label: "Exits",
-				Path:  "/validators/exits",
-				Icon:  "fa-door-open",
-			},
-			{
-				Label: "Slashings",
-				Path:  "/validators/slashings",
-				Icon:  "fa-user-slash",
+				Label: "Withdrawals",
+				Path:  "/validators/withdrawals",
+				Icon:  "fa-money-bill-transfer",
 			},
 		},
-	})
-
-	chainState := services.GlobalBeaconService.GetChainState()
-	specs := chainState.GetSpecs()
-	if specs != nil && specs.ElectraForkEpoch != nil && uint64(chainState.CurrentEpoch()) >= *specs.ElectraForkEpoch {
-		validatorMenu = append(validatorMenu, types.NavigationGroup{
-			Links: []types.NavigationLink{
-				{
-					Label: "Withdrawal Requests",
-					Path:  "/validators/withdrawals",
-					Icon:  "fa-money-bill-transfer",
-				},
-				{
-					Label: "Consolidation Requests",
-					Path:  "/validators/consolidations",
-					Icon:  "fa-square-plus",
-				},
-			},
-		})
 	}
+
+	if specs != nil && specs.ElectraForkEpoch != nil && uint64(chainState.CurrentEpoch()) >= *specs.ElectraForkEpoch {
+		validatorActionsGroup.Links = append(
+			validatorActionsGroup.Links,
+			types.NavigationLink{
+				Label: "Consolidations",
+				Path:  "/validators/consolidations",
+				Icon:  "fa-square-plus",
+			},
+		)
+	}
+
+	validatorActionsGroup.Links = append(
+		validatorActionsGroup.Links,
+		types.NavigationLink{
+			Label: "Exits",
+			Path:  "/validators/exits",
+			Icon:  "fa-door-open",
+		},
+		types.NavigationLink{
+			Label: "Slashings",
+			Path:  "/validators/slashings",
+			Icon:  "fa-user-slash",
+		},
+	)
+
+	validatorMenu = append(validatorMenu, validatorActionsGroup)
 
 	submitLinks := []types.NavigationLink{}
 	if utils.Config.Frontend.ShowSubmitDeposit {
@@ -270,7 +305,7 @@ func createMenuItems(active string) []types.MainMenuItem {
 		})
 	}
 
-	return []types.MainMenuItem{
+	mainMenu := []types.MainMenuItem{
 		{
 			Label:    "Blockchain",
 			IsActive: active == "blockchain",
@@ -281,12 +316,69 @@ func createMenuItems(active string) []types.MainMenuItem {
 			IsActive: active == "validators",
 			Groups:   validatorMenu,
 		},
-		{
-			Label:    "Clients",
-			IsActive: active == "clients",
-			Groups:   clientsMenu,
-		},
 	}
+
+	// Builders menu group (Gloas/EIP-8282): builders are tracked separately from validators.
+	// Shown as soon as Gloas is scheduled (a finite fork epoch), not only once it is active, so
+	// the builder deposits page can surface the projected early-onboarded builders ahead of the fork.
+	if specs != nil && specs.GloasForkEpoch != nil && *specs.GloasForkEpoch < math.MaxUint64 {
+		buildersMenu := []types.NavigationGroup{
+			{
+				Links: []types.NavigationLink{
+					{
+						Label: "Builders",
+						Path:  "/builders",
+						Icon:  "fa-building",
+					},
+					{
+						Label: "Deposits",
+						Path:  "/builders/deposits",
+						Icon:  "fa-file-signature",
+					},
+					{
+						Label: "Exits",
+						Path:  "/builders/exits",
+						Icon:  "fa-door-open",
+					},
+				},
+			},
+		}
+
+		builderSubmitLinks := []types.NavigationLink{}
+		if utils.Config.Frontend.ShowSubmitDeposit {
+			builderSubmitLinks = append(builderSubmitLinks, types.NavigationLink{
+				Label: "Submit Deposit",
+				Path:  "/builders/submit_deposit",
+				Icon:  "fa-file-import",
+			})
+		}
+		if utils.Config.Frontend.ShowSubmitElRequests {
+			builderSubmitLinks = append(builderSubmitLinks, types.NavigationLink{
+				Label: "Submit Exit",
+				Path:  "/builders/submit_exit",
+				Icon:  "fa-door-open",
+			})
+		}
+		if len(builderSubmitLinks) > 0 {
+			buildersMenu = append(buildersMenu, types.NavigationGroup{
+				Links: builderSubmitLinks,
+			})
+		}
+
+		mainMenu = append(mainMenu, types.MainMenuItem{
+			Label:    "Builders",
+			IsActive: active == "builders",
+			Groups:   buildersMenu,
+		})
+	}
+
+	mainMenu = append(mainMenu, types.MainMenuItem{
+		Label:    "Clients",
+		IsActive: active == "clients",
+		Groups:   clientsMenu,
+	})
+
+	return mainMenu
 }
 
 // used to handle errors constructed by Template.ExecuteTemplate correctly
@@ -303,4 +395,42 @@ func handleTemplateError(w http.ResponseWriter, r *http.Request, fileIdentifier 
 		http.Error(w, "Internal server error", http.StatusServiceUnavailable)
 	}
 	return err
+}
+
+// resolveEnsNames resolves the ENS names for the given execution addresses on all
+// configured networks via the ENS resolver service. It returns a map from lowercase
+// 0x-hex address to the per-network names (display name first; empty map when the
+// resolver is disabled) and enqueues unresolved/stale addresses for asynchronous
+// resolution.
+//
+// Handlers call this once per page build with all addresses shown on the page; the
+// result is stored on the page model (models.EnsNameData) and rendered client-side.
+func resolveEnsNames(ctx context.Context, addrs [][]byte) map[string][]models.EnsNameEntry {
+	ensResolver := services.GlobalBeaconService.GetEnsResolver()
+	if ensResolver == nil {
+		return nil
+	}
+	resolved := ensResolver.ResolveNames(ctx, addrs)
+	names := make(map[string][]models.EnsNameEntry, len(resolved))
+	for addr, entries := range resolved {
+		list := make([]models.EnsNameEntry, 0, len(entries))
+		for _, entry := range entries {
+			list = append(list, models.EnsNameEntry{Name: entry.Name, Network: entry.Network, Local: entry.Local})
+		}
+		names[addr] = list
+	}
+	return names
+}
+
+// appendEnsHexAddrs appends the 20-byte form of 0x-hex address strings to dst, skipping
+// empty or invalid entries. Used to include addresses that page models carry as hex
+// strings (e.g. the TxOrigin/TxTarget in tx-detail callouts) in the ENS resolve set.
+func appendEnsHexAddrs(dst [][]byte, hexAddrs ...string) [][]byte {
+	for _, hexAddr := range hexAddrs {
+		if hexAddr == "" || !common.IsHexAddress(hexAddr) {
+			continue
+		}
+		dst = append(dst, common.HexToAddress(hexAddr).Bytes())
+	}
+	return dst
 }

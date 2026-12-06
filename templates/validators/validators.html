@@ -47,6 +47,14 @@
                     <input name="f.name" type="text" class="form-control" placeholder="Name" aria-label="Name" aria-describedby="basic-addon1" value="{{ .FilterName }}">
                   </div>
                 </div>
+                <div class="row mt-1">
+                  <div class="col-sm-12 col-md-6 col-lg-4">
+                    W/address
+                  </div>
+                  <div class="col-sm-12 col-md-6 col-lg-8">
+                    <input name="f.withdrawal" type="text" class="form-control" placeholder="Withdrawal address or credentials" aria-label="Withdrawal address or credentials" value="{{ .FilterWithdrawal }}">
+                  </div>
+                </div>
               </div>
             </div>
             <div class="col-sm-12 col-md-6">
@@ -64,7 +72,20 @@
                     </select>
                   </div>
                 </div>
-                
+                <div class="row mt-1">
+                  <div class="col-sm-12 col-md-4 col-lg-3">
+                    <nobr>Credential Type</nobr>
+                  </div>
+                  <div class="col-sm-12 col-md-8 col-lg-7 col-xl-6">
+                    <select name="f.cred" multiple="multiple" class="filter-multiselect">
+                      <option value="0" {{ if inUint8List .FilterCredTypes 0 }}selected{{ end }}>0x00 (BLS)</option>
+                      <option value="1" {{ if inUint8List .FilterCredTypes 1 }}selected{{ end }}>0x01 (Execution)</option>
+                      <option value="2" {{ if inUint8List .FilterCredTypes 2 }}selected{{ end }}>0x02 (Compounding)</option>
+                      <option value="176" {{ if inUint8List .FilterCredTypes 176 }}selected{{ end }}>0xB0 (Builder)</option>
+                    </select>
+                  </div>
+                </div>
+
               </div>
             </div>
 
@@ -142,8 +163,8 @@
               <tbody>
                 {{ range $i, $validator := .Validators }}
                   <tr>
-                    <td><a href="/validator/{{ $validator.Index }}">{{ formatValidatorNameWithIndex $validator.Index $validator.Name }}</a></td>
-                    <td class="text-monospace"><a href="/validator/0x{{ printf "%x" $validator.PublicKey }}" class="text-truncate d-inline-block" style="max-width: 200px">0x{{ printf "%x" $validator.PublicKey }}</a></td>
+                    <td><a href="/validator/{{ $validator.Index }}">{{ formatValidatorNameWithIndex $validator.Index $validator.Name }}</a>{{ if $validator.ProjectedIndex }} <i class="fas fa-exclamation-circle text-warning" data-bs-toggle="tooltip" data-bs-placement="top" title="This deposit has not been processed yet — the validator index is projected (estimated) and not yet reserved on-chain."></i>{{ end }}</td>
+                    <td class="text-monospace"><a href="/validator/{{ $validator.Index }}" class="text-truncate d-inline-block" style="max-width: 200px">0x{{ printf "%x" $validator.PublicKey }}</a></td>
                     <td>{{ formatEthFromGwei $validator.Balance }} ({{ formatEthAddCommasFromGwei $validator.EffectiveBalance }} ETH)</td>
                     <td>
                       {{- $validator.State -}}
@@ -209,9 +230,9 @@
               <div class="d-inline-block px-2">
                 <form method="GET" style="display: inline-flex; align-items: center;" id="pageJumpForm">
                   <input type="hidden" name="f">
-                  {{ range $key, $value := .UrlParams }}
-                    {{ if ne $key "p" }}
-                      <input type="hidden" name="{{ $key }}" value="{{ $value }}">
+                  {{ range $i, $param := .UrlParams }}
+                    {{ if ne $param.Key "p" }}
+                      <input type="hidden" name="{{ $param.Key }}" value="{{ $param.Value }}">
                     {{ end }}
                   {{ end }}
                   {{ if not .IsDefaultSorting }}
@@ -255,7 +276,7 @@
   </div>
 {{ end }}
 {{ define "js" }}
-<script src="/js/bootstrap-multiselect.js"></script>
+<script src="/js/bootstrap-multiselect.js?v={{ assetVersion }}"></script>
 <script type="text/javascript">
 $('#validatorsFilterForm').submit(function () { 
   $(this).find('input[type="text"],input[type="number"]').filter(function () { return !this.value; }).prop('name', ''); 
@@ -296,7 +317,7 @@ $(function() {
 </script>
 {{ end }}
 {{ define "css" }}
-<link rel="stylesheet" href="/css/bootstrap-multiselect.css">
+<link rel="stylesheet" href="/css/bootstrap-multiselect.css?v={{ assetVersion }}">
 <style>
   .filter-multiselect-container {
     width: 100%;

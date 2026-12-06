@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/kelseyhightower/envconfig"
 	"gopkg.in/yaml.v3"
@@ -20,6 +21,13 @@ var Config *types.Config
 
 // ReadConfig will process a configuration
 func ReadConfig(cfg *types.Config, path string) error {
+	// Pointer options keep their pre-set default when the key is absent, while an
+	// explicit null in the config file clears them.
+	if cfg.BlockDb.ParallelLoadDelay == nil {
+		parallelLoadDelay := 5 * time.Second
+		cfg.BlockDb.ParallelLoadDelay = &parallelLoadDelay
+	}
+
 	err := readConfigFile(cfg, path)
 	if err != nil {
 		return err
@@ -45,6 +53,13 @@ func ReadConfig(cfg *types.Config, path string) error {
 			},
 		}
 	}
+
+	// ClientIndex selects a specific endpoint by index (0-based), when explicitly set
+	if cfg.BeaconApi.ClientIndex != nil && *cfg.BeaconApi.ClientIndex >= 0 && *cfg.BeaconApi.ClientIndex < len(cfg.BeaconApi.Endpoints) {
+		selectedEndpoint := cfg.BeaconApi.Endpoints[*cfg.BeaconApi.ClientIndex]
+		cfg.BeaconApi.Endpoints = []types.EndpointConfig{selectedEndpoint}
+	}
+
 	for idx, endpoint := range cfg.BeaconApi.Endpoints {
 		if endpoint.Name == "" {
 			url, _ := url.Parse(endpoint.Url)

@@ -8,23 +8,32 @@ import (
 type ClientsCLPageData struct {
 	Clients                []*ClientsCLPageDataClient `json:"clients"`
 	ClientCount            uint64                     `json:"client_count"`
-	PeerMap                *ClientCLPageDataPeerMap   `json:"peer_map"`
+	PeerMap                *ClientCLPageDataPeerMap   `json:"peer_map" ssz-type:"optional"`
 	ShowSensitivePeerInfos bool                       `json:"show_sensitive_peer_infos"`
 	ShowPeerDASInfos       bool                       `json:"show_peer_das_infos"`
-	PeerDASInfos           *ClientCLPagePeerDAS       `json:"peer_das"`
+	ShowSafeSlotColumn     bool                       `json:"show_safe_slot_column"`
+	PeerDASInfos           *ClientCLPagePeerDAS       `json:"peer_das" ssz-type:"optional"`
 
 	// DAS Guardian configuration
-	DisableDasGuardianCheck   bool                             `json:"disable_das_guardian_check"`
-	EnableDasGuardianMassScan bool                             `json:"enable_das_guardian_mass_scan"`
-	Nodes                     map[string]*ClientCLPageDataNode `json:"nodes"`
-	Sorting                   string                           `json:"sorting"`
-	IsDefaultSorting          bool                             `json:"is_default_sorting"`
-	CurrentForkDigest         []byte                           `json:"current_fork_digest"`
-	FuluActivationEpoch       uint64                           `json:"fulu_activation_epoch"`
-	ExpectedChainSpec         map[string]interface{}           `json:"expected_chain_spec"`
-	ExpectedConfigFields      []string                         `json:"expected_config_fields"`
-	ExpectedPresetFields      []string                         `json:"expected_preset_fields"`
-	ExpectedDomainTypeFields  []string                         `json:"expected_domain_type_fields"`
+	DisableDasGuardianCheck   bool                         `json:"disable_das_guardian_check"`
+	EnableDasGuardianMassScan bool                         `json:"enable_das_guardian_mass_scan"`
+	Nodes                     []*ClientCLPageDataNode      `json:"nodes"`
+	Sorting                   string                       `json:"sorting"`
+	IsDefaultSorting          bool                         `json:"is_default_sorting"`
+	CurrentForkDigest         []byte                       `json:"current_fork_digest"`
+	FuluActivationEpoch       uint64                       `json:"fulu_activation_epoch"`
+	ExpectedChainSpec         []*ClientCLPageDataSpecValue `json:"expected_chain_spec"`
+	ExpectedConfigFields      []string                     `json:"expected_config_fields"`
+	ExpectedPresetFields      []string                     `json:"expected_preset_fields"`
+	ExpectedDomainTypeFields  []string                     `json:"expected_domain_type_fields"`
+}
+
+// ClientCLPageDataSpecValue is a single chain spec entry, modelled as a list
+// element so the page model stays SSZ-compatible. Value carries the JSON-encoded
+// spec value (scalar, list or object) as a string.
+type ClientCLPageDataSpecValue struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 // ## Peer graph data
@@ -41,7 +50,7 @@ type ClientCLPageDataPeerMapNode struct {
 	Label string `json:"label"`
 	Group string `json:"group"`
 	Shape string `json:"shape"`
-	Value int    `json:"value"`
+	Value int32  `json:"value"`
 }
 
 // ClientCLDataMapPeerMapEdge represents an edge in the peer graph
@@ -53,11 +62,10 @@ type ClientCLDataMapPeerMapEdge struct {
 
 // ## PeerDAS data
 
-// ClientCLPagePeerDAS represents the DAS information from all clients and peers.
-// Used to construct the PeerDAS column custody view.
+// ClientCLPagePeerDAS represents the DAS spec configuration and the warnings collected
+// while deriving custody columns for all known nodes. The per-column distribution itself
+// is derived client-side from each node's custody columns.
 type ClientCLPagePeerDAS struct {
-	ColumnDistribution           map[uint64][]string             `json:"column_distribution"`              // Column index -> list of peer IDs             // Peer ID -> Peer info
-	TotalRows                    int                             `json:"total_rows"`                       // Amount of rows to show on the webpage. Each row has 32 columns
 	NumberOfColumns              uint64                          `json:"number_of_columns"`                // Should match NUMBER_OF_COLUMNS from spec
 	CustodyRequirement           uint64                          `json:"custody_requirement"`              // Should match CUSTODY_REQUIREMENT from spec
 	DataColumnSidecarSubnetCount uint64                          `json:"data_column_sidecar_subnet_count"` // Should match DATA_COLUMN_SIDECAR_SUBNET_COUNT from spec
@@ -82,11 +90,14 @@ type ClientCLPageDataPeerDASWarnings struct {
 
 // ClientsCLPageDataClient represents a configured endpoint CL client
 type ClientsCLPageDataClient struct {
-	Index                int       `json:"index"`
+	Index                int32     `json:"index"`
 	Name                 string    `json:"name"`
 	Version              string    `json:"version"`
 	HeadSlot             uint64    `json:"head_slot"`
 	HeadRoot             []byte    `json:"head_root"`
+	FcrEnabled           bool      `json:"fcr_enabled"`
+	SafeSlot             uint64    `json:"safe_slot"`
+	SafeRoot             []byte    `json:"safe_root"`
 	Status               string    `json:"status"`
 	LastRefresh          time.Time `json:"refresh"`
 	LastError            string    `json:"error"`
@@ -100,6 +111,8 @@ type ClientsCLPageDataClient struct {
 
 // ClientCLPageDataNode represents a generic node on the CL network. Can be a client or a peer of a client
 // This is useful to generate a generic view of all nodes we know about in the network.
+// Inbound/outbound relations between nodes are not stored here; they are derived from the
+// peer map edges.
 type ClientCLPageDataNode struct {
 	PeerID            string                          `json:"peer_id"`
 	NodeID            string                          `json:"node_id"`
@@ -108,12 +121,10 @@ type ClientCLPageDataNode struct {
 	ENR               string                          `json:"enr"`
 	ENRKeyValues      []*ClientCLPageDataNodeENRValue `json:"enr_kv"`
 	MetadataKeyValues []*ClientCLPageDataNodeENRValue `json:"metadata_kv"`
-	Peers             []*ClientCLPageDataNodePeers    `json:"peers"` // only relevant for internal peers
-	PeerDAS           *ClientCLPageDataNodePeerDAS    `json:"peer_das"`
-	PeersIn           []string                        `json:"peers_in"`
-	PeersOut          []string                        `json:"peers_out"`
-	Metadata          *ClientCLPageDataNodeMetadata   `json:"metadata,omitempty"`
-	ClientSpecs       map[string]interface{}          `json:"client_specs"`
+	Peers             []*ClientCLPageDataNodePeers    `json:"peers,omitempty"` // only relevant for internal peers; omitted from the nodes list response
+	PeerDAS           *ClientCLPageDataNodePeerDAS    `json:"peer_das" ssz-type:"optional"`
+	Metadata          *ClientCLPageDataNodeMetadata   `json:"metadata,omitempty" ssz-type:"optional"`
+	ClientSpecs       []*ClientCLPageDataSpecValue    `json:"client_specs"`
 }
 
 // ClientCLPageDataNodeMetadata represents the metadata from the node identity
@@ -124,19 +135,36 @@ type ClientCLPageDataNodeMetadata struct {
 	CustodyGroupCount string `json:"custody_group_count,omitempty"` // MetadataV3 field for Fulu
 }
 
-// ClientCLPageDataNodePeers represents the peers of a client
+// ClientCLPageDataNodePeers represents a peer connection of a client. The peer's identity
+// (ENR, custody columns, ...) lives on the referenced ClientCLPageDataNode; ENR and
+// ENRKeyValues are only populated when the client reported an ENR that is older than
+// the best known ENR for that peer (ENRStale), so the outdated record can be shown.
 type ClientCLPageDataNodePeers struct {
 	PeerID             string                          `json:"peer_id"`
 	State              string                          `json:"state"`
 	Direction          string                          `json:"direction"`
+	ENRStale           bool                            `json:"enr_stale"`
 	ENR                string                          `json:"enr"`
 	ENRKeyValues       []*ClientCLPageDataNodeENRValue `json:"enr_kv"`
 	LastSeenP2PAddress string                          `json:"last_seen_p2p_address"`
 }
 
+// ClientsCLNodesData is the response of the consensus clients nodes endpoint: every node
+// known to the explorer (clients and their peers) without the per-client peer lists.
+type ClientsCLNodesData struct {
+	Nodes []*ClientCLPageDataNode `json:"nodes"`
+}
+
+// ClientsCLNodePeersData is the response of the consensus clients node peers endpoint:
+// the peer connections reported by a single client.
+type ClientsCLNodePeersData struct {
+	PeerID string                       `json:"peer_id"`
+	Peers  []*ClientCLPageDataNodePeers `json:"peers"`
+}
+
 type ClientCLPageDataNodeENRValue struct {
-	Key   string      `json:"key"`
-	Value interface{} `json:"value"`
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 type ClientCLPageDataNodePeerDAS struct {

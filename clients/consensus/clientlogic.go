@@ -4,25 +4,21 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"runtime/debug"
 	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/gloas"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 
 	"github.com/ethpandaops/dora/clients/consensus/rpc"
+	"github.com/ethpandaops/dora/utils"
 )
 
 func (client *Client) runClientLoop() {
-	defer func() {
-		if err := recover(); err != nil {
-			client.logger.WithError(err.(error)).Errorf("uncaught panic in clients.consensus.Client.runClientLoop subroutine: %v, stack: %v", err, string(debug.Stack()))
-			time.Sleep(10 * time.Second)
-
-			go client.runClientLoop()
-		}
-	}()
+	defer utils.HandleSubroutinePanic("clients.consensus.Client.runClientLoop", func() {
+		client.runClientLoop()
+	})
 
 	for {
 		err := client.checkClient()
@@ -59,7 +55,7 @@ func (client *Client) checkClient() error {
 
 	err := client.rpcClient.Initialize(ctx)
 	if err != nil {
-		return fmt.Errorf("initialization of attestantio/go-eth2-client failed: %w", err)
+		return fmt.Errorf("initialization of ethpandaops/go-eth2-client failed: %w", err)
 	}
 
 	// update node metadata
@@ -79,28 +75,9 @@ func (client *Client) checkClient() error {
 	}
 
 	// get & compare chain specs
-	specs, err := client.rpcClient.GetConfigSpecs(ctx)
-	if err != nil {
-		return fmt.Errorf("error while fetching specs: %v", err)
+	if err = client.updateChainSpecs(ctx); err != nil {
+		return err
 	}
-
-	err = client.pool.chainState.updateClientSpecs(client, specs)
-	client.specs = specs
-
-	if err != nil {
-		client.hasBadSpecs = true
-		return fmt.Errorf("invalid chain specs: %v", err)
-	}
-
-	// Log warnings if any were set by updateClientSpecs
-	if len(client.specWarnings) > 0 {
-		for _, warning := range client.specWarnings {
-			client.logger.Warnf("chain spec issue: %v", warning)
-		}
-	}
-
-	// init wallclock
-	client.pool.chainState.initWallclock()
 
 	// set metadata refresh epoch
 	client.lastMetadataUpdateEpoch = client.pool.chainState.CurrentEpoch()
@@ -120,6 +97,36 @@ func (client *Client) checkClient() error {
 	return nil
 }
 
+func (client *Client) buildEventStreamMask() uint16 {
+	events := uint16(rpc.StreamBlockEvent | rpc.StreamHeadEvent | rpc.StreamFinalizedEvent)
+
+	chainState := client.pool.chainState
+	currentEpoch := chainState.CurrentEpoch()
+
+	if chainState.IsEip7732Enabled(currentEpoch + 1) {
+		events |= rpc.StreamExecutionPayloadEvent | rpc.StreamExecutionPayloadBidEvent
+		// only nodes collecting EIP-8025 proofs know the topic; it has its own
+		// stream that gives up on rejection
+		events |= rpc.StreamExecutionProofEvent
+	}
+
+	if chainState.IsEip7805Enabled(currentEpoch + 1) {
+		events |= rpc.StreamInclusionListEvent
+	}
+
+	// fast confirmation is an optional node feature. nodes reject the whole
+	// subscription with a HTTP 400 for unknown topics, so the topic is requested
+	// via a separate SSE stream that silently gives up on rejection instead of
+	// being mixed into the main block/head/finalized stream
+	events |= rpc.StreamFastConfirmationEvent
+
+	if client.pool.attestationStream {
+		events |= rpc.StreamSingleAttestationEvent
+	}
+
+	return events
+}
+
 func (client *Client) runClientLogic() error {
 	// get latest header
 	err := client.pollClientHead()
@@ -132,8 +139,12 @@ func (client *Client) runClientLogic() error {
 		return fmt.Errorf("beacon node is synchronizing")
 	}
 
-	// start event stream
-	blockStream := client.rpcClient.NewBlockStream(client.clientCtx, client.logger, rpc.StreamBlockEvent|rpc.StreamHeadEvent|rpc.StreamFinalizedEvent)
+	streamMask := client.buildEventStreamMask()
+	blockStream := client.rpcClient.NewBlockStream(
+		client.clientCtx,
+		client.logger,
+		streamMask,
+	)
 	defer blockStream.Close()
 
 	// process events
@@ -165,6 +176,26 @@ func (client *Client) runClientLogic() error {
 				if err != nil {
 					client.logger.Warnf("failed processing finalized event: %v", err)
 				}
+
+			case rpc.StreamExecutionPayloadEvent:
+				client.executionPayloadDispatcher.Fire(evt.Data.(*v1.ExecutionPayloadAvailableEvent))
+
+			case rpc.StreamExecutionPayloadBidEvent:
+				client.executionPayloadBidDispatcher.Fire(evt.Data.(*gloas.SignedExecutionPayloadBid))
+
+			case rpc.StreamInclusionListEvent:
+				client.inclusionListDispatcher.Fire(evt.Data.(*v1.InclusionListEvent))
+
+			case rpc.StreamFastConfirmationEvent:
+				client.processFastConfirmationEvent(evt.Data.(*rpc.FastConfirmationEvent))
+
+			case rpc.StreamExecutionProofEvent:
+				client.executionProofDispatcher.Fire(evt.Data.(*rpc.ExecutionProof))
+
+			case rpc.StreamSingleAttestationEvent:
+				client.singleAttestationDispatcher.Fire(evt.Data.(*rpc.SingleAttestationEvent))
+
+				continue
 			}
 
 			// fire through stream dispatcher first to preserve SSE ordering
@@ -197,6 +228,11 @@ func (client *Client) runClientLogic() error {
 
 		currentEpoch := client.pool.chainState.CurrentEpoch()
 		currentSlot := client.pool.chainState.CurrentSlot()
+
+		if newMask := client.buildEventStreamMask(); newMask != streamMask {
+			blockStream.UpdateEvents(newMask &^ streamMask)
+			streamMask = newMask
+		}
 
 		if currentEpoch-client.lastSyncUpdateEpoch >= 1 {
 			// update sync status
@@ -287,10 +323,50 @@ func (client *Client) updateNodeMetadata(ctx context.Context) error {
 	return nil
 }
 
+// updateChainSpecs fetches the chain specs from the client and updates the
+// client's spec cache and the pool-wide majority spec comparison
+func (client *Client) updateChainSpecs(ctx context.Context) error {
+	specs, err := client.rpcClient.GetConfigSpecs(ctx)
+	if err != nil {
+		return fmt.Errorf("error while fetching specs: %v", err)
+	}
+
+	err = client.pool.chainState.updateClientSpecs(client, specs)
+
+	client.specsMutex.Lock()
+	client.specs = specs
+	if err != nil {
+		client.hasBadSpecs = true
+	}
+	specWarnings := client.specWarnings
+	client.specsMutex.Unlock()
+
+	if err != nil {
+		return fmt.Errorf("invalid chain specs: %v", err)
+	}
+
+	// Log warnings if any were set by updateClientSpecs
+	for _, warning := range specWarnings {
+		client.logger.Warnf("chain spec issue: %v", warning)
+	}
+
+	return nil
+}
+
 // ForceUpdateNodeMetadata forces an immediate update of node metadata including ENRs,
 // bypassing the normal epoch-based update schedule
 func (client *Client) ForceUpdateNodeMetadata(ctx context.Context) error {
 	return client.updateNodeMetadata(ctx)
+}
+
+// ForceUpdateChainSpecs forces an immediate refresh of the client's chain spec values,
+// which are otherwise only fetched when the client connects
+func (client *Client) ForceUpdateChainSpecs(ctx context.Context) error {
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	return client.updateChainSpecs(ctx)
 }
 
 func (client *Client) updateFinalityCheckpoints(ctx context.Context) (phase0.Root, error) {
@@ -306,8 +382,13 @@ func (client *Client) updateFinalityCheckpoints(ctx context.Context) (phase0.Roo
 	client.lastFinalityUpdateEpoch = client.pool.chainState.CurrentEpoch()
 
 	client.headMutex.Lock()
-	if bytes.Equal(client.justifiedRoot[:], finalizedCheckpoints.Justified.Root[:]) {
+	// before the first justification the reported roots are zero, like the unset justifiedRoot,
+	// so an unchanged root must not skip seeding the pool's checkpoint while it is still unset.
+	if bytes.Equal(client.justifiedRoot[:], finalizedCheckpoints.Justified.Root[:]) && client.pool.chainState.HasFinalityCheckpoint() {
 		client.headMutex.Unlock()
+		if !client.isSyncing {
+			client.pool.chainState.setFinalizedCheckpoint(finalizedCheckpoints)
+		}
 		return finalizedCheckpoints.Finalized.Root, nil
 	}
 
@@ -317,7 +398,12 @@ func (client *Client) updateFinalityCheckpoints(ctx context.Context) (phase0.Roo
 	client.finalizedRoot = finalizedCheckpoints.Finalized.Root
 	client.headMutex.Unlock()
 
-	client.pool.chainState.setFinalizedCheckpoint(finalizedCheckpoints)
+	// a node that is still syncing reports the checkpoint it has reached, not the
+	// chain's - as low as epoch 0 when syncing from genesis. The pool's checkpoint
+	// seeds the indexer's finalization position, so only synced nodes may set it.
+	if !client.isSyncing {
+		client.pool.chainState.setFinalizedCheckpoint(finalizedCheckpoints)
+	}
 	client.checkpointDispatcher.Fire(finalizedCheckpoints)
 
 	return finalizedCheckpoints.Finalized.Root, nil
@@ -330,6 +416,17 @@ func (client *Client) processHeadEvent(evt *v1.HeadEvent) error {
 	client.headMutex.Unlock()
 
 	return nil
+}
+
+func (client *Client) processFastConfirmationEvent(evt *rpc.FastConfirmationEvent) {
+	client.headMutex.Lock()
+	client.fastConfirmedSlot = evt.Slot
+	client.fastConfirmedRoot = evt.Block
+	client.lastFastConfirmation = time.Now()
+	client.headMutex.Unlock()
+
+	client.pool.chainState.setFastConfirmedBlock(evt.Slot, evt.Block)
+	client.fastConfirmationDispatcher.Fire(evt)
 }
 
 func (client *Client) processFinalizedEvent(evt *v1.FinalizedCheckpointEvent) error {

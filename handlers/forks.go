@@ -79,8 +79,7 @@ func buildForksPageData(ctx context.Context) (*models.ForksPageData, time.Durati
 
 	headForks := services.GlobalBeaconService.GetConsensusClientForks()
 	chainState := services.GlobalBeaconService.GetChainState()
-	specs := chainState.GetSpecs()
-	cacheTime := time.Duration(specs.SecondsPerSlot) * time.Second
+	cacheTime := chainState.GetCurrentSlotDuration()
 
 	// check each fork if it's really a fork and not just a syncing/stuck client
 	finalizedEpoch, _ := services.GlobalBeaconService.GetBeaconIndexer().GetBlockCacheState()
@@ -113,7 +112,7 @@ func buildForksPageData(ctx context.Context) (*models.ForksPageData, time.Durati
 			consensusClient := client.GetClient()
 			clientHeadSlot, _ := consensusClient.GetLastHead()
 			forkClient := &models.ForksPageDataClient{
-				Index:       int(client.GetIndex()) + 1,
+				Index:       uint64(client.GetIndex()) + 1,
 				Name:        consensusClient.GetName(),
 				Version:     consensusClient.GetVersion(),
 				Status:      consensusClient.GetStatus().String(),

@@ -5,12 +5,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types/models"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -129,7 +129,7 @@ func buildBlobsPageData(ctx context.Context) (*models.BlobsPageData, time.Durati
 			Timestamp:    chainState.SlotToTime(blockSlot),
 			BlobCount:    block.BlobCount,
 			Proposer:     block.Proposer,
-			ProposerName: services.GlobalBeaconService.GetValidatorName(block.Proposer),
+			ProposerName: services.GlobalBeaconService.GetValidatorNameAt(block.Proposer, blockSlot),
 			BlockRoot:    block.Root,
 			Finalized:    finalized,
 		})

@@ -3,17 +3,18 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 
 	"github.com/ethpandaops/dora/clients/consensus"
 	"github.com/ethpandaops/dora/clients/execution"
-	"github.com/ethpandaops/dora/dbtypes"
+	"github.com/ethpandaops/dora/indexer/beacon"
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types/models"
@@ -84,6 +85,18 @@ type validatorsSummaryInclusionStats struct {
 	totalDelay uint64
 }
 
+type validatorsSummaryProposalStats struct {
+	expected         uint64
+	proposed         uint64
+	payloadExpected  uint64
+	payloadDelivered uint64
+}
+
+type validatorsSummaryPtcStats struct {
+	expected uint64
+	included uint64
+}
+
 func buildValidatorsSummaryPageData(ctx context.Context) (*models.ValidatorsSummaryPageData, time.Duration) {
 	logrus.Debugf("validators summary page called")
 	pageData := &models.ValidatorsSummaryPageData{}
@@ -92,22 +105,10 @@ func buildValidatorsSummaryPageData(ctx context.Context) (*models.ValidatorsSumm
 	chainState := services.GlobalBeaconService.GetChainState()
 	specs := chainState.GetSpecs()
 	// Epoch duration = slots per epoch * slot duration
-	epochDuration := time.Duration(specs.SlotsPerEpoch) * time.Duration(specs.SecondsPerSlot) * time.Second
+	epochDuration := time.Duration(specs.SlotsPerEpoch) * chainState.GetCurrentSlotDuration()
 	cacheTime := epochDuration
 
-	// Get all validators (we'll filter out exited ones in processing)
-	validatorFilter := dbtypes.ValidatorFilter{
-		Status: []v1.ValidatorState{
-			v1.ValidatorStateActiveOngoing,
-			v1.ValidatorStateActiveExiting,
-			v1.ValidatorStateActiveSlashed,
-		},
-	}
-	validators, _ := services.GlobalBeaconService.GetFilteredValidatorSet(ctx, &validatorFilter, false)
-
-	if len(validators) == 0 {
-		return pageData, cacheTime
-	}
+	currentEpoch := chainState.CurrentEpoch()
 
 	// Parse client types from validator names and group by client combinations
 	clientCombinations := make(map[execution.ClientType]map[consensus.ClientType]*models.ValidatorsSummaryMatrixCell)
@@ -126,16 +127,89 @@ func buildValidatorsSummaryPageData(ctx context.Context) (*models.ValidatorsSumm
 	totalInclCount := uint64(0)
 	totalInclDelay := uint64(0)
 
+	// Track block proposal stats per client and per combination
+	elProposalStats := make(map[execution.ClientType]*validatorsSummaryProposalStats)
+	clProposalStats := make(map[consensus.ClientType]*validatorsSummaryProposalStats)
+	combinationProposalStats := make(map[execution.ClientType]map[consensus.ClientType]*validatorsSummaryProposalStats)
+	totalProposalExpected := uint64(0)
+	totalProposalProposed := uint64(0)
+	totalPayloadExpected := uint64(0)
+	totalPayloadDelivered := uint64(0)
+
+	// Track PTC inclusion stats per client and per combination
+	elPtcStats := make(map[execution.ClientType]*validatorsSummaryPtcStats)
+	clPtcStats := make(map[consensus.ClientType]*validatorsSummaryPtcStats)
+	combinationPtcStats := make(map[execution.ClientType]map[consensus.ClientType]*validatorsSummaryPtcStats)
+	totalPtcExpected := uint64(0)
+	totalPtcIncluded := uint64(0)
+
+	// Aggregation windows per duty type. Proposal stats come from the combined cache &
+	// database slot listing, so they support a longer window; attestation inclusion, PTC and
+	// liveness stats are computed from cached blocks only and are limited to short windows.
+	// The window labels below are the single source for all window mentions on the page.
+	const (
+		proposalLookbackEpochs    = phase0.Epoch(10)
+		attestationLookbackEpochs = phase0.Epoch(2)
+		ptcLookbackEpochs         = phase0.Epoch(2)
+		livenessLookbackEpochs    = phase0.Epoch(3)
+		livenessOnlineThreshold   = 2
+	)
+
+	dutyStats := services.GlobalBeaconService.GetValidatorDutyStats(ctx, proposalLookbackEpochs, ptcLookbackEpochs)
+
+	// per-validator liveness and inclusion stats are read in bulk: the summary walks the
+	// whole validator set, and a lookup per validator would dominate the build
+	livenessCounts := services.GlobalBeaconService.GetValidatorLivenessCounts(livenessLookbackEpochs)
+	inclusionStats := services.GlobalBeaconService.GetValidatorInclusionDistances(attestationLookbackEpochs)
+
+	// validator names repeat per node, so the client type parsing is memoized by name
+	type clientTypes struct {
+		execution execution.ClientType
+		consensus consensus.ClientType
+	}
+	clientTypesByName := map[string]clientTypes{}
+
+	pageData.ProposalWindowLabel = fmt.Sprintf("the last %v epochs", proposalLookbackEpochs)
+	pageData.AttestationWindowLabel = fmt.Sprintf("the last %v epochs", attestationLookbackEpochs)
+	pageData.OnlineWindowLabel = fmt.Sprintf("attested in %v+ of the last %v epochs", livenessOnlineThreshold, livenessLookbackEpochs)
+
+	// PTC stats are computed from in-memory block bodies only, so their effective window can
+	// be smaller than the requested lookback - reflect the actual window on the page
+	pageData.PtcWindowLabel = fmt.Sprintf("the last %v epochs", ptcLookbackEpochs)
+	if dutyStats.HasPtcStats {
+		ptcStartEpoch := phase0.Epoch(0)
+		if currentEpoch := chainState.CurrentEpoch(); currentEpoch > ptcLookbackEpochs {
+			ptcStartEpoch = currentEpoch - ptcLookbackEpochs
+		}
+		currentSlot := chainState.CurrentSlot()
+		if dutyStats.PtcFirstVoteSlot > chainState.EpochToSlot(ptcStartEpoch) && dutyStats.PtcFirstVoteSlot <= currentSlot {
+			windowSlots := uint64(currentSlot-dutyStats.PtcFirstVoteSlot) + 1
+			pageData.PtcWindowLabel = fmt.Sprintf("the last %v slots", windowSlots)
+		}
+	}
+
 	onlineEffectiveBalance := uint64(0)
 	activeValidators := uint64(0)
 
-	for _, validator := range validators {
-		if validator.Validator == nil {
-			continue
+	// The active set is streamed straight from the validator cache: the summary only needs
+	// index, effective balance and the active/slashed state, which the cache carries for
+	// every validator without loading the full validator objects.
+	streamErr := services.GlobalBeaconService.StreamActiveValidatorData(false, func(validatorIndex phase0.ValidatorIndex, validatorFlags uint16, activeData *beacon.ValidatorData, _ *phase0.Validator) error {
+		// Projected pending-deposit placeholders carry an estimated activation epoch but
+		// a far-future eligibility epoch; they are not active validators.
+		if activeData == nil || activeData.ActivationEligibilityEpoch == beacon.FarFutureEpoch ||
+			activeData.ActivationEpoch > currentEpoch || activeData.ExitEpoch <= currentEpoch {
+			return nil
 		}
+		isSlashed := validatorFlags&beacon.ValidatorStatusSlashed != 0
 
-		validatorName := services.GlobalBeaconService.GetValidatorName(uint64(validator.Index))
-		executionClient, consensusClient := parseClientTypesFromName(validatorName)
+		validatorName := services.GlobalBeaconService.GetValidatorName(uint64(validatorIndex))
+		types, ok := clientTypesByName[validatorName]
+		if !ok {
+			types.execution, types.consensus = parseClientTypesFromName(validatorName)
+			clientTypesByName[validatorName] = types
+		}
+		executionClient, consensusClient := types.execution, types.consensus
 
 		executionClients[executionClient] = true
 		consensusClients[consensusClient] = true
@@ -159,24 +233,22 @@ func buildValidatorsSummaryPageData(ctx context.Context) (*models.ValidatorsSumm
 			clClientBalances[consensusClient] = &validatorsSummaryClientBalances{}
 		}
 
+		effectiveBalance := uint64(activeData.EffectiveBalance())
+
 		cell := clientCombinations[executionClient][consensusClient]
 		cell.ValidatorCount++
-		cell.EffectiveBalance += uint64(validator.Validator.EffectiveBalance)
-		totalEffectiveBalance += uint64(validator.Validator.EffectiveBalance)
+		cell.EffectiveBalance += effectiveBalance
+		totalEffectiveBalance += effectiveBalance
 
-		effectiveBalance := uint64(validator.Validator.EffectiveBalance)
-
-		// Check if validator is online - only for active validators
+		// Check if validator is online - slashed validators always count as offline
 		isOnline := false
-		if validator.Status == v1.ValidatorStateActiveOngoing || validator.Status == v1.ValidatorStateActiveExiting {
-			liveness := services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3)
-			if liveness >= 2 { // Consider online if attested in 2+ of last 3 epochs
+		if !isSlashed {
+			liveness := services.ValidatorLivenessAt(livenessCounts, validatorIndex)
+			if liveness >= livenessOnlineThreshold {
 				isOnline = true
 				onlineEffectiveBalance += effectiveBalance
 			}
 		}
-		// For pending validators, consider them as "offline" (not yet active)
-		// For slashed validators, they can still be online if actively attesting
 
 		if isOnline {
 			cell.OnlineValidators++
@@ -190,8 +262,12 @@ func buildValidatorsSummaryPageData(ctx context.Context) (*models.ValidatorsSumm
 			clClientBalances[consensusClient].offline += effectiveBalance
 		}
 
-		// accumulate inclusion distance stats from cached blocks (last 2 epochs)
-		inclCount, inclTotalDelay := services.GlobalBeaconService.GetValidatorInclusionDistance(validator.Index, 2)
+		// accumulate inclusion distance stats from cached blocks (attestation window)
+		inclCount, inclTotalDelay := uint64(0), uint64(0)
+		if uint64(validatorIndex) < uint64(len(inclusionStats)) {
+			inclCount = uint64(inclusionStats[validatorIndex].Count)
+			inclTotalDelay = uint64(inclusionStats[validatorIndex].TotalDelay)
+		}
 		if inclCount > 0 {
 			if elInclStats[executionClient] == nil {
 				elInclStats[executionClient] = &validatorsSummaryInclusionStats{}
@@ -218,34 +294,125 @@ func buildValidatorsSummaryPageData(ctx context.Context) (*models.ValidatorsSumm
 			totalInclDelay += inclTotalDelay
 		}
 
+		dutyStat := dutyStats.Validators[validatorIndex]
+
+		// accumulate block proposal stats (proposal lookback window)
+		if dutyStat != nil && dutyStat.ProposalsExpected > 0 {
+			if elProposalStats[executionClient] == nil {
+				elProposalStats[executionClient] = &validatorsSummaryProposalStats{}
+			}
+			elProposalStats[executionClient].expected += dutyStat.ProposalsExpected
+			elProposalStats[executionClient].proposed += dutyStat.ProposalsProposed
+			elProposalStats[executionClient].payloadExpected += dutyStat.PayloadsExpected
+			elProposalStats[executionClient].payloadDelivered += dutyStat.PayloadsDelivered
+
+			if clProposalStats[consensusClient] == nil {
+				clProposalStats[consensusClient] = &validatorsSummaryProposalStats{}
+			}
+			clProposalStats[consensusClient].expected += dutyStat.ProposalsExpected
+			clProposalStats[consensusClient].proposed += dutyStat.ProposalsProposed
+			clProposalStats[consensusClient].payloadExpected += dutyStat.PayloadsExpected
+			clProposalStats[consensusClient].payloadDelivered += dutyStat.PayloadsDelivered
+
+			if combinationProposalStats[executionClient] == nil {
+				combinationProposalStats[executionClient] = make(map[consensus.ClientType]*validatorsSummaryProposalStats)
+			}
+			if combinationProposalStats[executionClient][consensusClient] == nil {
+				combinationProposalStats[executionClient][consensusClient] = &validatorsSummaryProposalStats{}
+			}
+			combinationProposalStats[executionClient][consensusClient].expected += dutyStat.ProposalsExpected
+			combinationProposalStats[executionClient][consensusClient].proposed += dutyStat.ProposalsProposed
+			combinationProposalStats[executionClient][consensusClient].payloadExpected += dutyStat.PayloadsExpected
+			combinationProposalStats[executionClient][consensusClient].payloadDelivered += dutyStat.PayloadsDelivered
+
+			totalProposalExpected += dutyStat.ProposalsExpected
+			totalProposalProposed += dutyStat.ProposalsProposed
+			totalPayloadExpected += dutyStat.PayloadsExpected
+			totalPayloadDelivered += dutyStat.PayloadsDelivered
+		}
+
+		// accumulate PTC inclusion stats (last 2 epochs, Gloas+ only)
+		if dutyStat != nil && dutyStat.PtcExpected > 0 {
+			if elPtcStats[executionClient] == nil {
+				elPtcStats[executionClient] = &validatorsSummaryPtcStats{}
+			}
+			elPtcStats[executionClient].expected += dutyStat.PtcExpected
+			elPtcStats[executionClient].included += dutyStat.PtcIncluded
+
+			if clPtcStats[consensusClient] == nil {
+				clPtcStats[consensusClient] = &validatorsSummaryPtcStats{}
+			}
+			clPtcStats[consensusClient].expected += dutyStat.PtcExpected
+			clPtcStats[consensusClient].included += dutyStat.PtcIncluded
+
+			if combinationPtcStats[executionClient] == nil {
+				combinationPtcStats[executionClient] = make(map[consensus.ClientType]*validatorsSummaryPtcStats)
+			}
+			if combinationPtcStats[executionClient][consensusClient] == nil {
+				combinationPtcStats[executionClient][consensusClient] = &validatorsSummaryPtcStats{}
+			}
+			combinationPtcStats[executionClient][consensusClient].expected += dutyStat.PtcExpected
+			combinationPtcStats[executionClient][consensusClient].included += dutyStat.PtcIncluded
+
+			totalPtcExpected += dutyStat.PtcExpected
+			totalPtcIncluded += dutyStat.PtcIncluded
+		}
+
 		activeValidators++
+		return nil
+	})
+	if streamErr != nil {
+		logrus.WithError(streamErr).Warn("error streaming validator set for the validators summary")
+	}
+
+	if activeValidators == 0 {
+		return pageData, cacheTime
 	}
 
 	// Calculate percentages, health status and avg inclusion delay per cell
 	for elClient := range clientCombinations {
 		for clClient := range clientCombinations[elClient] {
 			cell := clientCombinations[elClient][clClient]
-			if cell.ValidatorCount > 0 {
-				cell.BalancePercentage = (float64(cell.EffectiveBalance) / float64(totalEffectiveBalance)) * 100
-				cell.OnlinePercentage = (float64(cell.OnlineEffectiveBalance) / float64(cell.EffectiveBalance)) * 100
+			if cell.ValidatorCount == 0 {
+				cell.HealthStatus = "empty"
+				continue
+			}
 
-				// Determine health status
-				if cell.OnlinePercentage == 100 {
-					cell.HealthStatus = "healthy"
-				} else if cell.OnlinePercentage >= 95 {
-					cell.HealthStatus = "warning"
-				} else {
-					cell.HealthStatus = "critical"
+			cell.BalancePercentage = (float64(cell.EffectiveBalance) / float64(totalEffectiveBalance)) * 100
+			cell.OnlinePercentage = (float64(cell.OnlineEffectiveBalance) / float64(cell.EffectiveBalance)) * 100
+
+			if combinationInclStats[elClient] != nil {
+				if stats := combinationInclStats[elClient][clClient]; stats != nil && stats.count > 0 {
+					cell.AvgInclusionDelay = float64(stats.totalDelay) / float64(stats.count)
 				}
+			}
 
-				if combinationInclStats[elClient] != nil {
-					if stats := combinationInclStats[elClient][clClient]; stats != nil && stats.count > 0 {
-						cell.AvgInclusionDelay = float64(stats.totalDelay) / float64(stats.count)
+			if combinationProposalStats[elClient] != nil {
+				if stats := combinationProposalStats[elClient][clClient]; stats != nil && stats.expected > 0 {
+					cell.HasProposalData = true
+					cell.ProposalsExpected = stats.expected
+					cell.ProposalsProposed = stats.proposed
+					cell.ProposalRate = (float64(stats.proposed) / float64(stats.expected)) * 100
+
+					if stats.payloadExpected > 0 {
+						cell.HasPayloadData = true
+						cell.PayloadsExpected = stats.payloadExpected
+						cell.PayloadsDelivered = stats.payloadDelivered
+						cell.PayloadRate = (float64(stats.payloadDelivered) / float64(stats.payloadExpected)) * 100
 					}
 				}
-			} else {
-				cell.HealthStatus = "empty"
 			}
+
+			if combinationPtcStats[elClient] != nil {
+				if stats := combinationPtcStats[elClient][clClient]; stats != nil && stats.expected > 0 {
+					cell.HasPtcData = true
+					cell.PtcVotesExpected = stats.expected
+					cell.PtcVotesIncluded = stats.included
+					cell.PtcInclusionRate = (float64(stats.included) / float64(stats.expected)) * 100
+				}
+			}
+
+			cell.HealthStatus = computeHealthStatus(cell.OnlinePercentage, cell.HasProposalData, cell.ProposalRate, cell.HasPayloadData, cell.PayloadRate, cell.HasPtcData, cell.PtcInclusionRate)
 		}
 	}
 
@@ -284,7 +451,7 @@ func buildValidatorsSummaryPageData(ctx context.Context) (*models.ValidatorsSumm
 	}
 
 	// Build client breakdown for detailed table
-	clientBreakdown := buildClientBreakdown(clientCombinations, totalEffectiveBalance, elClientList, clClientList, elClientBalances, clClientBalances, elInclStats, clInclStats)
+	clientBreakdown := buildClientBreakdown(clientCombinations, totalEffectiveBalance, elClientList, clClientList, elClientBalances, clClientBalances, elInclStats, clInclStats, elProposalStats, clProposalStats, elPtcStats, clPtcStats)
 
 	elClientListStrings := make([]string, len(elClientList))
 	for i, elClient := range elClientList {
@@ -310,8 +477,73 @@ func buildValidatorsSummaryPageData(ctx context.Context) (*models.ValidatorsSumm
 		pageData.HasInclusionData = true
 	}
 
+	if totalProposalExpected > 0 {
+		pageData.HasProposalData = true
+		pageData.ProposalsExpected = totalProposalExpected
+		pageData.ProposalsProposed = totalProposalProposed
+		pageData.ProposalRate = (float64(totalProposalProposed) / float64(totalProposalExpected)) * 100
+	}
+
+	if totalPayloadExpected > 0 {
+		pageData.HasPayloadData = true
+		pageData.PayloadsExpected = totalPayloadExpected
+		pageData.PayloadsDelivered = totalPayloadDelivered
+		pageData.PayloadRate = (float64(totalPayloadDelivered) / float64(totalPayloadExpected)) * 100
+	}
+
+	if totalPtcExpected > 0 {
+		pageData.HasPtcData = true
+		pageData.PtcVotesExpected = totalPtcExpected
+		pageData.PtcVotesIncluded = totalPtcIncluded
+		pageData.PtcInclusionRate = (float64(totalPtcIncluded) / float64(totalPtcExpected)) * 100
+	}
+
 	return pageData, cacheTime
 }
+
+// computeHealthStatus returns the health bucket based on every available metric.
+// Green ("healthy") requires 100% on every observed metric. 0/0 (no observed
+// duties) is vacuously 100% and does not block green — only an actual failure
+// (proposed < expected, or included < expected) drops the cell out of healthy.
+func computeHealthStatus(onlinePct float64, hasProposal bool, proposalPct float64, hasPayload bool, payloadPct float64, hasPtc bool, ptcPct float64) string {
+	healthy := onlinePct == 100
+	warning := onlinePct >= 95
+	if hasProposal {
+		if proposalPct < 100 {
+			healthy = false
+		}
+		if proposalPct < 95 {
+			warning = false
+		}
+	}
+	if hasPayload {
+		if payloadPct < 100 {
+			healthy = false
+		}
+		if payloadPct < 95 {
+			warning = false
+		}
+	}
+	if hasPtc {
+		if ptcPct < 100 {
+			healthy = false
+		}
+		if ptcPct < 95 {
+			warning = false
+		}
+	}
+
+	switch {
+	case healthy:
+		return "healthy"
+	case warning:
+		return "warning"
+	default:
+		return "critical"
+	}
+}
+
+var nimbusNamePattern = regexp.MustCompile(`\bnimbus\b`)
 
 func parseClientTypesFromName(validatorName string) (execution.ClientType, consensus.ClientType) {
 	if validatorName == "" {
@@ -350,7 +582,13 @@ func parseClientTypesFromName(validatorName string) (execution.ClientType, conse
 		consensusClient = consensus.LodestarClient
 	} else if strings.Contains(name, "grandine") {
 		consensusClient = consensus.GrandineClient
-	} else if regexp.MustCompile(`\bnimbus\b`).MatchString(name) {
+	} else if strings.Contains(name, "silver") {
+		consensusClient = consensus.SilverClient
+	} else if strings.Contains(name, "ethlambda") {
+		consensusClient = consensus.EthlambdaClient
+	} else if strings.Contains(name, "caplin") {
+		consensusClient = consensus.CaplinClient
+	} else if nimbusNamePattern.MatchString(name) {
 		consensusClient = consensus.NimbusClient
 	}
 
@@ -366,6 +604,10 @@ func buildClientBreakdown(
 	clClientBalances map[consensus.ClientType]*validatorsSummaryClientBalances,
 	elInclStats map[execution.ClientType]*validatorsSummaryInclusionStats,
 	clInclStats map[consensus.ClientType]*validatorsSummaryInclusionStats,
+	elProposalStats map[execution.ClientType]*validatorsSummaryProposalStats,
+	clProposalStats map[consensus.ClientType]*validatorsSummaryProposalStats,
+	elPtcStats map[execution.ClientType]*validatorsSummaryPtcStats,
+	clPtcStats map[consensus.ClientType]*validatorsSummaryPtcStats,
 ) []models.ValidatorsSummaryClientBreak {
 	breakdown := []models.ValidatorsSummaryClientBreak{}
 
@@ -424,17 +666,32 @@ func buildClientBreakdown(
 			stat.OnlinePercentage = (float64(stat.OnlineEffectiveBalance) / float64(stat.EffectiveBalance)) * 100
 			stat.OfflineValidators = stat.ValidatorCount - stat.OnlineValidators
 
-			if stat.OnlinePercentage == 100 {
-				stat.HealthStatus = "healthy"
-			} else if stat.OnlinePercentage >= 95 {
-				stat.HealthStatus = "warning"
-			} else {
-				stat.HealthStatus = "critical"
-			}
-
 			if inclStats := elInclStats[elClient]; inclStats != nil && inclStats.count > 0 {
 				stat.AvgInclusionDelay = float64(inclStats.totalDelay) / float64(inclStats.count)
 			}
+
+			if propStats := elProposalStats[elClient]; propStats != nil && propStats.expected > 0 {
+				stat.HasProposalData = true
+				stat.ProposalsExpected = propStats.expected
+				stat.ProposalsProposed = propStats.proposed
+				stat.ProposalRate = (float64(propStats.proposed) / float64(propStats.expected)) * 100
+
+				if propStats.payloadExpected > 0 {
+					stat.HasPayloadData = true
+					stat.PayloadsExpected = propStats.payloadExpected
+					stat.PayloadsDelivered = propStats.payloadDelivered
+					stat.PayloadRate = (float64(propStats.payloadDelivered) / float64(propStats.payloadExpected)) * 100
+				}
+			}
+
+			if ptcStats := elPtcStats[elClient]; ptcStats != nil && ptcStats.expected > 0 {
+				stat.HasPtcData = true
+				stat.PtcVotesExpected = ptcStats.expected
+				stat.PtcVotesIncluded = ptcStats.included
+				stat.PtcInclusionRate = (float64(ptcStats.included) / float64(ptcStats.expected)) * 100
+			}
+
+			stat.HealthStatus = computeHealthStatus(stat.OnlinePercentage, stat.HasProposalData, stat.ProposalRate, stat.HasPayloadData, stat.PayloadRate, stat.HasPtcData, stat.PtcInclusionRate)
 
 			breakdown = append(breakdown, *stat)
 		}
@@ -447,17 +704,32 @@ func buildClientBreakdown(
 			stat.OnlinePercentage = (float64(stat.OnlineEffectiveBalance) / float64(stat.EffectiveBalance)) * 100
 			stat.OfflineValidators = stat.ValidatorCount - stat.OnlineValidators
 
-			if stat.OnlinePercentage == 100 {
-				stat.HealthStatus = "healthy"
-			} else if stat.OnlinePercentage >= 95 {
-				stat.HealthStatus = "warning"
-			} else {
-				stat.HealthStatus = "critical"
-			}
-
 			if inclStats := clInclStats[clClient]; inclStats != nil && inclStats.count > 0 {
 				stat.AvgInclusionDelay = float64(inclStats.totalDelay) / float64(inclStats.count)
 			}
+
+			if propStats := clProposalStats[clClient]; propStats != nil && propStats.expected > 0 {
+				stat.HasProposalData = true
+				stat.ProposalsExpected = propStats.expected
+				stat.ProposalsProposed = propStats.proposed
+				stat.ProposalRate = (float64(propStats.proposed) / float64(propStats.expected)) * 100
+
+				if propStats.payloadExpected > 0 {
+					stat.HasPayloadData = true
+					stat.PayloadsExpected = propStats.payloadExpected
+					stat.PayloadsDelivered = propStats.payloadDelivered
+					stat.PayloadRate = (float64(propStats.payloadDelivered) / float64(propStats.payloadExpected)) * 100
+				}
+			}
+
+			if ptcStats := clPtcStats[clClient]; ptcStats != nil && ptcStats.expected > 0 {
+				stat.HasPtcData = true
+				stat.PtcVotesExpected = ptcStats.expected
+				stat.PtcVotesIncluded = ptcStats.included
+				stat.PtcInclusionRate = (float64(ptcStats.included) / float64(ptcStats.expected)) * 100
+			}
+
+			stat.HealthStatus = computeHealthStatus(stat.OnlinePercentage, stat.HasProposalData, stat.ProposalRate, stat.HasPayloadData, stat.PayloadRate, stat.HasPtcData, stat.PtcInclusionRate)
 
 			breakdown = append(breakdown, *stat)
 		}

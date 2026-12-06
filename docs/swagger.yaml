@@ -11,6 +11,54 @@ definitions:
       justified_root:
         type: string
     type: object
+  api.APIClientHeadFork:
+    properties:
+      client_count:
+        type: integer
+      clients:
+        items:
+          $ref: '#/definitions/api.APIClientHeadForkPeer'
+        type: array
+      head_root:
+        type: string
+      head_slot:
+        type: integer
+    type: object
+  api.APIClientHeadForkPeer:
+    properties:
+      distance:
+        type: integer
+      head_slot:
+        type: integer
+      index:
+        type: integer
+      last_error:
+        type: string
+      last_refresh:
+        type: string
+      name:
+        type: string
+      status:
+        type: string
+      version:
+        type: string
+    type: object
+  api.APIClientHeadForksData:
+    properties:
+      fork_count:
+        type: integer
+      forks:
+        items:
+          $ref: '#/definitions/api.APIClientHeadFork'
+        type: array
+    type: object
+  api.APIClientHeadForksResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.APIClientHeadForksData'
+      status:
+        type: string
+    type: object
   api.APIConsensusClientMetadata:
     properties:
       attnets:
@@ -38,6 +86,8 @@ definitions:
       enr_decoded:
         additionalProperties: true
         type: object
+      fcr_enabled:
+        type: boolean
       head_root:
         type: string
       head_slot:
@@ -57,6 +107,10 @@ definitions:
       peers_inbound:
         type: integer
       peers_outbound:
+        type: integer
+      safe_root:
+        type: string
+      safe_slot:
         type: integer
       status:
         type: string
@@ -158,9 +212,9 @@ definitions:
         type: number
       current_slot:
         type: integer
-      seconds_per_epoch:
+      epoch_duration_ms:
         type: integer
-      seconds_per_slot:
+      slot_duration_ms:
         type: integer
       slots_per_epoch:
         type: integer
@@ -348,6 +402,8 @@ definitions:
         type: integer
       index:
         type: integer
+      postponed:
+        type: boolean
       public_key:
         type: string
       queue_position:
@@ -478,6 +534,66 @@ definitions:
       status:
         type: string
     type: object
+  api.APIEpochDutiesData:
+    properties:
+      committees_per_slot:
+        type: integer
+      dependent_root:
+        type: string
+      epoch:
+        type: integer
+      slots:
+        items:
+          $ref: '#/definitions/api.APIEpochDutiesSlotInfo'
+        type: array
+    type: object
+  api.APIEpochDutiesResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.APIEpochDutiesData'
+      status:
+        type: string
+    type: object
+  api.APIEpochDutiesSlotInfo:
+    properties:
+      committees:
+        items:
+          items:
+            type: integer
+          type: array
+        type: array
+      proposer:
+        type: integer
+      slot:
+        type: integer
+    type: object
+  api.APIEpochHealthResponseV1:
+    properties:
+      eligible_ether:
+        type: integer
+      epoch:
+        type: integer
+      finalized:
+        type: boolean
+      healthy:
+        type: boolean
+      payload_participation:
+        type: number
+      proposal_participation:
+        type: number
+      proposed_blocks:
+        type: integer
+      proposed_payloads:
+        type: integer
+      slots:
+        type: integer
+      ts:
+        type: integer
+      vote_participation:
+        type: number
+      voted_ether:
+        type: integer
+    type: object
   api.APIEpochInfo:
     properties:
       attestations:
@@ -508,9 +624,13 @@ definitions:
         type: integer
       missed_blocks:
         type: integer
+      missed_payloads:
+        type: integer
       orphaned_blocks:
         type: integer
       proposed_blocks:
+        type: integer
+      proposed_payloads:
         type: integer
       proposer_slashings:
         type: integer
@@ -559,9 +679,13 @@ definitions:
         type: integer
       missedblocks:
         type: integer
+      missedpayloads:
+        type: integer
       orphanedblocks:
         type: integer
       proposedblocks:
+        type: integer
+      proposedpayloads:
         type: integer
       proposerslashingscount:
         type: integer
@@ -635,6 +759,49 @@ definitions:
         type: array
       count:
         type: integer
+    type: object
+  api.APIFastConfirmationClient:
+    properties:
+      fcr_enabled:
+        type: boolean
+      index:
+        type: integer
+      last_fast_confirmation:
+        type: string
+      name:
+        type: string
+      safe_root:
+        type: string
+      safe_slot:
+        type: integer
+      status:
+        type: string
+    type: object
+  api.APIFastConfirmationData:
+    properties:
+      client_count:
+        type: integer
+      clients:
+        items:
+          $ref: '#/definitions/api.APIFastConfirmationClient'
+        type: array
+      fcr_enabled:
+        type: boolean
+      last_fast_confirmation:
+        type: string
+      safe_epoch:
+        type: integer
+      safe_root:
+        type: string
+      safe_slot:
+        type: integer
+    type: object
+  api.APIFastConfirmationResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.APIFastConfirmationData'
+      status:
+        type: string
     type: object
   api.APIMassNodeResult:
     properties:
@@ -748,7 +915,7 @@ definitions:
       time:
         type: integer
       type:
-        description: '"consensus" or "bpo"'
+        description: '"consensus", "bpo" or "execution" (EL-only)'
         type: string
       version:
         description: nil for BPO forks
@@ -797,22 +964,55 @@ definitions:
     type: object
   api.APINetworkOverviewData:
     properties:
+      active_validator_count:
+        type: integer
       checkpoints:
         $ref: '#/definitions/api.APICheckpoints'
+      current_epoch:
+        type: integer
+      current_slot:
+        type: integer
       current_state:
         $ref: '#/definitions/api.APICurrentState'
+      data_quality_warnings:
+        items:
+          type: string
+        type: array
+      epochs_since_finality:
+        type: integer
+      exited_validator_count:
+        type: integer
+      finalized_epoch:
+        type: integer
+      finalizing:
+        type: boolean
       forks:
         items:
           $ref: '#/definitions/api.APINetworkForkInfo'
         type: array
       is_synced:
         type: boolean
+      metadata:
+        $ref: '#/definitions/api.APINetworkOverviewMetadata'
       network_info:
         $ref: '#/definitions/api.APINetworkInfo'
+      participation:
+        $ref: '#/definitions/api.APINetworkParticipation'
+      pending_validator_count:
+        type: integer
       queue_stats:
         $ref: '#/definitions/api.APIQueueStats'
+      raw_aggregates:
+        $ref: '#/definitions/api.APINetworkRawAggregates'
+      total_validator_count:
+        type: integer
       validator_stats:
         $ref: '#/definitions/api.APIValidatorStats'
+    type: object
+  api.APINetworkOverviewMetadata:
+    properties:
+      slots_per_epoch:
+        type: integer
     type: object
   api.APINetworkOverviewResponse:
     properties:
@@ -820,6 +1020,38 @@ definitions:
         $ref: '#/definitions/api.APINetworkOverviewData'
       status:
         type: string
+    type: object
+  api.APINetworkParticipation:
+    properties:
+      complete:
+        type: boolean
+      expected_slots:
+        type: integer
+      indexed_slots:
+        type: integer
+      rate:
+        type: number
+      source:
+        type: string
+      warning:
+        type: string
+    type: object
+  api.APINetworkRawAggregates:
+    properties:
+      attestations_indexed:
+        type: integer
+      complete:
+        type: boolean
+      expected_slots:
+        type: integer
+      globalparticipationrate:
+        type: number
+      indexed_slots:
+        type: integer
+      source:
+        type: string
+      vote_participation:
+        type: number
     type: object
   api.APINetworkSplitInfo:
     properties:
@@ -934,6 +1166,218 @@ definitions:
       status:
         type: string
     type: object
+  api.APISlotBid:
+    properties:
+      block_hash:
+        type: string
+      builder_index:
+        type: integer
+      builder_name:
+        type: string
+      candidate_key:
+        description: |-
+          CandidateKey is the buildoor-style candidate identifier (parent_full, parent_empty,
+          grandparent_full, grandparent_empty, ancestor-N_full/-empty); empty for orphaned-fork
+          and unknown-parent bids.
+        type: string
+      el_parent_slot:
+        description: |-
+          ElParentSlot is the slot whose payload block hash matches the bid's parent hash,
+          i.e. the EL head the bid builds on (omitted if not resolvable).
+        type: integer
+      el_parent_unrevealed:
+        description: |-
+          ElParentUnrevealed: the bid's parent hash matches a committed payload hash that was
+          never revealed - such a bid can never become valid.
+        type: boolean
+      el_payment:
+        description: |-
+          ElPayment is the bid's execution layer payment in Gwei. For a self-built bid it is
+          the payload's priority fees earned by the proposer's fee recipient, taken from the
+          execution indexer (the bid message itself carries 0).
+        type: integer
+      el_payment_unknown:
+        description: |-
+          ElPaymentUnknown: self-built bid whose payload fees are not indexed (execution
+          indexer disabled or payload not indexed yet); ElPayment and TotalValue are 0 then.
+        type: boolean
+      fee_recipient:
+        type: string
+      gas_limit:
+        type: integer
+      is_self_built:
+        type: boolean
+      is_winning:
+        type: boolean
+      parent_class:
+        description: |-
+          Bid target classification relative to the slot's actual block parent chain.
+          ParentClass: "parent" (targets the block's actual beacon parent), "reorg" (targets a
+          deeper ancestor, orphaning ReorgDepth blocks), "orphaned" (targets a block outside
+          the block's chain), "unknown" (parent root not resolvable).
+        type: string
+      parent_full:
+        description: |-
+          ParentFull: the bid builds on the targeted block's own payload (full) rather than an
+          earlier payload (empty).
+        type: boolean
+      parent_hash:
+        type: string
+      parent_root:
+        type: string
+      parent_slot:
+        description: ParentSlot is the slot of the targeted beacon parent block (0
+          if unknown).
+        type: integer
+      reorg_depth:
+        type: integer
+      seen_count:
+        description: |-
+          Gossip visibility: SeenCount of SeenTotal connected clients observed the bid
+          on gossip. SeenTotal 0 = no observation data available for this bid.
+          Per-client details are served by the /slot/{slotOrHash}/bidseen page endpoint.
+        type: integer
+      seen_total:
+        type: integer
+      slot:
+        type: integer
+      total_value:
+        type: integer
+      value:
+        description: |-
+          Value is the bid's consensus layer value in Gwei (what the builder pays the proposer
+          from its builder balance); always 0 for self-built bids.
+        type: integer
+    type: object
+  api.APISlotBidsData:
+    properties:
+      bids:
+        items:
+          $ref: '#/definitions/api.APISlotBid'
+        type: array
+      block_root:
+        type: string
+      count:
+        type: integer
+      slot:
+        type: integer
+    type: object
+  api.APISlotBidsResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.APISlotBidsData'
+      status:
+        type: string
+    type: object
+  api.APISlotBlockAccessListBalance:
+    properties:
+      balance:
+        type: string
+      block_access_index:
+        type: integer
+    type: object
+  api.APISlotBlockAccessListCode:
+    properties:
+      block_access_index:
+        type: integer
+      code:
+        type: string
+    type: object
+  api.APISlotBlockAccessListData:
+    properties:
+      accesses:
+        items:
+          $ref: '#/definitions/api.APISlotBlockAccessListEntry'
+        type: array
+      block_root:
+        type: string
+      count:
+        type: integer
+      slot:
+        type: integer
+    type: object
+  api.APISlotBlockAccessListEntry:
+    properties:
+      address:
+        type: string
+      balance_changes:
+        items:
+          $ref: '#/definitions/api.APISlotBlockAccessListBalance'
+        type: array
+      code_changes:
+        items:
+          $ref: '#/definitions/api.APISlotBlockAccessListCode'
+        type: array
+      nonce_changes:
+        items:
+          $ref: '#/definitions/api.APISlotBlockAccessListNonce'
+        type: array
+      storage_changes:
+        items:
+          $ref: '#/definitions/api.APISlotBlockAccessListStorageGroup'
+        type: array
+      storage_reads:
+        items:
+          type: string
+        type: array
+    type: object
+  api.APISlotBlockAccessListNonce:
+    properties:
+      block_access_index:
+        type: integer
+      nonce:
+        type: integer
+    type: object
+  api.APISlotBlockAccessListResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.APISlotBlockAccessListData'
+      status:
+        type: string
+    type: object
+  api.APISlotBlockAccessListStorage:
+    properties:
+      block_access_index:
+        type: integer
+      value:
+        type: string
+    type: object
+  api.APISlotBlockAccessListStorageGroup:
+    properties:
+      changes:
+        items:
+          $ref: '#/definitions/api.APISlotBlockAccessListStorage'
+        type: array
+      slot:
+        type: string
+    type: object
+  api.APISlotCommitteeInfo:
+    properties:
+      index:
+        type: integer
+      validators:
+        items:
+          type: integer
+        type: array
+    type: object
+  api.APISlotCommitteesData:
+    properties:
+      committees:
+        items:
+          $ref: '#/definitions/api.APISlotCommitteeInfo'
+        type: array
+      epoch:
+        type: integer
+      slot:
+        type: integer
+    type: object
+  api.APISlotCommitteesResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.APISlotCommitteesData'
+      status:
+        type: string
+    type: object
   api.APISlotData:
     properties:
       attestationscount:
@@ -970,6 +1414,8 @@ definitions:
         type: string
       parentroot:
         type: string
+      pq:
+        $ref: '#/definitions/api.APISlotPQData'
       proposer:
         type: integer
       proposerslashingscount:
@@ -986,6 +1432,13 @@ definitions:
         type: integer
       withdrawalcount:
         type: integer
+    type: object
+  api.APISlotInclusionListsResponse:
+    properties:
+      data:
+        $ref: '#/definitions/services.SlotInclusionListsView'
+      status:
+        type: string
     type: object
   api.APISlotListItem:
     properties:
@@ -1060,6 +1513,123 @@ definitions:
       with_eth_block:
         type: boolean
     type: object
+  api.APISlotPQData:
+    properties:
+      attestation_proof_size:
+        type: integer
+      vrf_leaf:
+        type: string
+      vrf_proof:
+        type: string
+      xmss_leaf_index:
+        type: integer
+      xmss_signature:
+        type: string
+    type: object
+  api.APISlotPayloadHeaderData:
+    properties:
+      blob_kzg_commitments:
+        items:
+          type: string
+        type: array
+      block_hash:
+        type: string
+      block_root:
+        type: string
+      builder_index:
+        type: integer
+      builder_name:
+        type: string
+      gas_limit:
+        type: integer
+      has_payload_header:
+        type: boolean
+      is_self_built:
+        type: boolean
+      parent_block_hash:
+        type: string
+      parent_block_root:
+        type: string
+      payload_status:
+        type: integer
+      payload_status_name:
+        type: string
+      signature:
+        type: string
+      slot:
+        type: integer
+      value:
+        type: integer
+    type: object
+  api.APISlotPayloadHeaderResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.APISlotPayloadHeaderData'
+      status:
+        type: string
+    type: object
+  api.APISlotPtcAggregate:
+    properties:
+      aggregation_bits:
+        type: string
+      blob_data_available:
+        type: boolean
+      payload_present:
+        type: boolean
+      signature:
+        type: string
+      validators:
+        items:
+          $ref: '#/definitions/api.APISlotPtcValidator'
+        type: array
+      vote_count:
+        type: integer
+      vote_percent:
+        type: number
+    type: object
+  api.APISlotPtcValidator:
+    properties:
+      index:
+        type: integer
+      name:
+        type: string
+    type: object
+  api.APISlotPtcVotesData:
+    properties:
+      aggregates:
+        items:
+          $ref: '#/definitions/api.APISlotPtcAggregate'
+        type: array
+      block_root:
+        type: string
+      non_voter_count:
+        type: integer
+      non_voter_percent:
+        type: number
+      non_voters:
+        items:
+          $ref: '#/definitions/api.APISlotPtcValidator'
+        type: array
+      participation:
+        type: number
+      slot:
+        type: integer
+      total_ptc_size:
+        type: integer
+      vote_count:
+        type: integer
+      voted_block_root:
+        type: string
+      voted_slot:
+        type: integer
+    type: object
+  api.APISlotPtcVotesResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.APISlotPtcVotesData'
+      status:
+        type: string
+    type: object
   api.APISlotResponse:
     properties:
       data:
@@ -1127,11 +1697,15 @@ definitions:
         type: string
       public_key:
         type: string
+      slashed:
+        type: boolean
       status:
         type: string
       validator_liveness:
         type: integer
       validator_liveness_max:
+        type: integer
+      withdrawable_epoch:
         type: integer
       withdrawal_address:
         type: string
@@ -1187,6 +1761,23 @@ definitions:
       total_balance:
         type: integer
       total_eligible_ether:
+        type: integer
+    type: object
+  api.APIValidatorStatusInfo:
+    properties:
+      activation_epoch:
+        type: integer
+      effective_balance:
+        type: integer
+      exit_epoch:
+        type: integer
+      index:
+        type: integer
+      slashed:
+        type: boolean
+      status:
+        type: string
+      withdrawable_epoch:
         type: integer
     type: object
   api.APIValidatorsActivityData:
@@ -1253,6 +1844,29 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/api.APIValidatorsData'
+      status:
+        type: string
+    type: object
+  api.APIValidatorsStatusData:
+    properties:
+      count:
+        type: integer
+      validators:
+        items:
+          $ref: '#/definitions/api.APIValidatorStatusInfo'
+        type: array
+    type: object
+  api.APIValidatorsStatusRequest:
+    properties:
+      indices:
+        items:
+          type: integer
+        type: array
+    type: object
+  api.APIValidatorsStatusResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.APIValidatorsStatusData'
       status:
         type: string
     type: object
@@ -1483,6 +2097,193 @@ definitions:
         type: integer
       min_time:
         type: integer
+    type: object
+  services.SlotInclusionListEntry:
+    properties:
+      dependent_root:
+        type: string
+      first_seen:
+        description: FirstSeen is the earliest observation as ms offset from slot
+          start.
+        type: integer
+      seen:
+        items:
+          $ref: '#/definitions/services.SlotInclusionListSeenBy'
+        type: array
+      signature:
+        type: string
+      transactions:
+        description: |-
+          Transactions holds the list's transactions in list order as indexes
+          into SlotInclusionListsView.Transactions.
+        items:
+          type: integer
+        type: array
+      validator_index:
+        type: integer
+      validator_name:
+        type: string
+    type: object
+  services.SlotInclusionListMember:
+    properties:
+      first_seen:
+        description: |-
+          FirstSeen is the earliest observation of a list of the member as ms
+          offset from slot start.
+        type: integer
+      lists:
+        description: Lists holds the indexes of the member's lists in SlotInclusionListsView.Lists.
+        items:
+          type: integer
+        type: array
+      status:
+        description: Status is "submitted", "late", "equivocated" or "missing".
+        type: string
+      validator_index:
+        type: integer
+      validator_name:
+        type: string
+    type: object
+  services.SlotInclusionListOutcome:
+    properties:
+      group:
+        description: |-
+          Group is "included", "not_enforced", "omitted" (validly left out),
+          "unsatisfied" (inclusion list violation) or "unknown".
+        type: string
+      label:
+        type: string
+      reason:
+        type: string
+      status:
+        description: Status is the persisted status code (blockdb ILTxStatus*).
+        type: integer
+    type: object
+  services.SlotInclusionListSeenBy:
+    properties:
+      client:
+        description: Client is an index into SlotInclusionListsView.Clients.
+        type: integer
+      time:
+        description: Time is the first-seen offset in ms from slot start.
+        type: integer
+    type: object
+  services.SlotInclusionListTarget:
+    properties:
+      base_fee:
+        type: integer
+      bid_acknowledged:
+        description: |-
+          BidAcknowledged holds, per committee member, whether the block's
+          execution payload bid acknowledges a list of the member
+          (inclusion_list_bits). Nil if the bid is not available.
+        items:
+          type: boolean
+        type: array
+      block_hash:
+        type: string
+      block_number:
+        type: integer
+      block_root:
+        type: string
+      evaluated:
+        description: Evaluated is false if the lists have not been checked against
+          the block.
+        type: boolean
+      gas_left:
+        type: integer
+      lists:
+        description: |-
+          Lists holds, per list, why the list is not enforced against this block:
+          "late", "equivocation" or "wrong_branch", or "not_evaluated" if the
+          evaluation does not cover the list. Empty if it is enforced.
+        items:
+          type: string
+        type: array
+      payload_status:
+        description: |-
+          PayloadStatus is "canonical" if the chain built on the block's payload,
+          "orphaned" if it did not and "missing" if the payload was never revealed.
+          Fork choice does not extend a payload that leaves the lists unsatisfied,
+          so this is how the network judged the payload.
+        type: string
+      status:
+        description: Status is "canonical" or "orphaned".
+        type: string
+      transactions:
+        description: Transactions holds the outcome per entry of SlotInclusionListsView.Transactions.
+        items:
+          $ref: '#/definitions/services.SlotInclusionListOutcome'
+        type: array
+      unsatisfied:
+        type: integer
+    type: object
+  services.SlotInclusionListTransaction:
+    properties:
+      data_len:
+        type: integer
+      decoded:
+        type: boolean
+      from:
+        type: string
+      gas_limit:
+        type: integer
+      hash:
+        type: string
+      max_fee_per_gas:
+        type: string
+      nonce:
+        type: integer
+      raw:
+        description: Raw is the encoded transaction as carried by the lists.
+        type: string
+      to:
+        type: string
+      type:
+        type: integer
+      value:
+        type: string
+    type: object
+  services.SlotInclusionListsView:
+    properties:
+      clients:
+        description: Clients holds the observer client names; observations reference
+          them by index.
+        items:
+          type: string
+        type: array
+      committee:
+        items:
+          $ref: '#/definitions/services.SlotInclusionListMember'
+        type: array
+      due_ms:
+        description: |-
+          DueMs is the inclusion list due time as ms offset into the slot. Lists
+          first seen after it are not enforced.
+        type: integer
+      lists:
+        items:
+          $ref: '#/definitions/services.SlotInclusionListEntry'
+        type: array
+      slot:
+        description: Slot is the slot the lists were published in.
+        type: integer
+      target_slot:
+        description: TargetSlot is the slot whose execution payload the lists constrain.
+        type: integer
+      target_state:
+        description: |-
+          TargetState tells why Targets is empty: "pending" while the target slot
+          has not passed, "missed" if it has no block. Empty otherwise.
+        type: string
+      targets:
+        items:
+          $ref: '#/definitions/services.SlotInclusionListTarget'
+        type: array
+      transactions:
+        items:
+          $ref: '#/definitions/services.SlotInclusionListTransaction'
+        type: array
     type: object
 info:
   contact: {}
@@ -1771,6 +2572,14 @@ paths:
         in: query
         name: with_valid
         type: integer
+      - collectionFormat: multi
+        description: Filter by withdrawal credential type prefix byte (0-3). Repeat
+          the parameter to include multiple types, e.g. cred_type=1&cred_type=2.
+        in: query
+        items:
+          type: integer
+        name: cred_type
+        type: array
       produces:
       - application/json
       responses:
@@ -1964,6 +2773,93 @@ paths:
       summary: Get epoch by number, latest, finalized
       tags:
       - Epoch
+  /v1/epoch/{epoch}/duties:
+    get:
+      description: Returns the attester committees for every slot in the specified
+        epoch. Committee members are global validator indices in committee order.
+      operationId: getEpochDuties
+      parameters:
+      - description: Epoch number
+        in: path
+        name: epoch
+        required: true
+        type: integer
+      - description: Resolve duties on the fork with this committee-shuffling dependent
+          root (0x-prefixed hex)
+        in: query
+        name: dependent_root
+        type: string
+      - description: Resolve duties on the fork that this block root sits on (0x-prefixed
+          hex)
+        in: query
+        name: block_root
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.APIEpochDutiesResponse'
+        "400":
+          description: Invalid parameters
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Duties not available
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get epoch attester duties
+      tags:
+      - Epoch
+  /v1/epoch/{epoch}/health:
+    get:
+      description: Returns the vote, proposal and payload participation rates for
+        an epoch. The chain is only fully healthy when all three reach 100%. Post-ePBS
+        (EIP-7732) payloads are revealed separately from beacon blocks and may be
+        missing.
+      operationId: getEpochHealth
+      parameters:
+      - description: Epoch number, the string latest or the string finalized
+        in: path
+        name: epoch
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            allOf:
+            - $ref: '#/definitions/api.ApiResponse'
+            - properties:
+                data:
+                  $ref: '#/definitions/api.APIEpochHealthResponseV1'
+              type: object
+        "400":
+          description: Failure
+          schema:
+            $ref: '#/definitions/api.ApiResponse'
+        "500":
+          description: Server Error
+          schema:
+            $ref: '#/definitions/api.ApiResponse'
+      summary: Get epoch health by number, latest, finalized
+      tags:
+      - Epoch
   /v1/epochs:
     get:
       consumes:
@@ -2068,6 +2964,51 @@ paths:
       summary: Get MEV blocks
       tags:
       - mev_blocks
+  /v1/network/client_head_forks:
+    get:
+      description: Returns information about consensus client head forks, showing
+        which clients are on which chain head. Useful for detecting chain splits from
+        the client perspective.
+      operationId: getNetworkClientHeadForks
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.APIClientHeadForksResponse'
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get consensus client head forks
+      tags:
+      - network
+  /v1/network/fast_confirmation:
+    get:
+      description: Returns the network-wide safe block derived from the fast confirmation
+        rule (fast_confirmation event stream), plus the per-client fast confirmation
+        status. Clients that don't support the fast confirmation rule are listed with
+        fcr_enabled=false.
+      operationId: getNetworkFastConfirmation
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.APIFastConfirmationResponse'
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get fast confirmation (safe block) status
+      tags:
+      - network
   /v1/network/forks:
     get:
       consumes:
@@ -2097,7 +3038,9 @@ paths:
       consumes:
       - application/json
       description: Returns comprehensive network state information including network
-        info, current state, checkpoints, validator stats, queue stats, and fork information
+        info, current state, checkpoints, validator stats, queue stats, fork information
+        and a health snapshot with finality status, validator counts and provenance-aware
+        participation data
       operationId: getNetworkOverview
       produces:
       - application/json
@@ -2107,11 +3050,9 @@ paths:
           schema:
             $ref: '#/definitions/api.APINetworkOverviewResponse'
         "500":
-          description: Internal server error
+          description: Server Error
           schema:
-            additionalProperties:
-              type: string
-            type: object
+            $ref: '#/definitions/api.ApiResponse'
       summary: Get network overview
       tags:
       - network
@@ -2213,6 +3154,61 @@ paths:
       summary: Get slashings list
       tags:
       - slashings
+  /v1/slot/{slot}/committees:
+    get:
+      description: Returns the attester committees for the specified slot. Committee
+        members are global validator indices in committee order.
+      operationId: getSlotCommittees
+      parameters:
+      - description: Slot number
+        in: path
+        name: slot
+        required: true
+        type: integer
+      - description: Comma-separated list of committee indices to filter by
+        in: query
+        name: committee
+        type: string
+      - description: Resolve committees on the fork with this committee-shuffling
+          dependent root (0x-prefixed hex)
+        in: query
+        name: dependent_root
+        type: string
+      - description: Resolve committees on the fork that this block root sits on (0x-prefixed
+          hex)
+        in: query
+        name: block_root
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.APISlotCommitteesResponse'
+        "400":
+          description: Invalid parameters
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Committees not available
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get slot attester committees
+      tags:
+      - Slot
   /v1/slot/{slotOrHash}:
     get:
       description: Returns detailed information about a specific slot from the database.
@@ -2250,6 +3246,218 @@ paths:
               type: string
             type: object
       summary: Get slot information
+      tags:
+      - Slot
+  /v1/slot/{slotOrHash}/bids:
+    get:
+      description: Returns all execution payload bids submitted for a slot (ePBS,
+        gloas+), including bids targeting other forks or deeper ancestors (reorg bids).
+        Each bid is classified against the slot's actual block parent chain.
+      operationId: getSlotBids
+      parameters:
+      - description: Slot number or block root (0x-prefixed hex)
+        in: path
+        name: slotOrHash
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.APISlotBidsResponse'
+        "400":
+          description: Invalid slot number or root format
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Slot not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get execution payload bids for a slot
+      tags:
+      - Slot
+  /v1/slot/{slotOrHash}/block_access_list:
+    get:
+      description: Returns the EIP-7928 block access list (BAL) decoded for a specific
+        slot.
+      operationId: getSlotBlockAccessList
+      parameters:
+      - description: Slot number or block root (0x-prefixed hex)
+        in: path
+        name: slotOrHash
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.APISlotBlockAccessListResponse'
+        "400":
+          description: Invalid slot number or root format
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Slot not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get block access list for a slot
+      tags:
+      - Slot
+  /v1/slot/{slotOrHash}/inclusion_lists:
+    get:
+      description: |-
+        Returns the EIP-7805 inclusion lists published in a slot: the inclusion list committee
+        with each member's submission status, the lists with their gossip observations, and for
+        every block of the following slot how its execution payload treated each list transaction
+        (included, validly omitted with the reason, not enforced, or unsatisfied).
+      operationId: getSlotInclusionLists
+      parameters:
+      - description: Slot number or block root (0x-prefixed hex)
+        in: path
+        name: slotOrHash
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.APISlotInclusionListsResponse'
+        "400":
+          description: Invalid slot number or root format
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Slot not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get inclusion lists for a slot
+      tags:
+      - Slot
+  /v1/slot/{slotOrHash}/payload_header:
+    get:
+      description: |-
+        Returns the gloas+ signed execution payload bid (header) included in a block,
+        plus its observed payload status (canonical / orphaned). Pre-gloas blocks return
+        has_payload_header=false.
+      operationId: getSlotPayloadHeader
+      parameters:
+      - description: Slot number or block root (0x-prefixed hex)
+        in: path
+        name: slotOrHash
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.APISlotPayloadHeaderResponse'
+        "400":
+          description: Invalid slot number or root format
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Slot not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get the execution payload header for a slot
+      tags:
+      - Slot
+  /v1/slot/{slotOrHash}/ptc_votes:
+    get:
+      description: |-
+        Returns the PTC (Payload Timeliness Committee) payload attestations included in a gloas+ block.
+        The attestations target the previous slot, mirroring what is shown on the slot page.
+      operationId: getSlotPtcVotes
+      parameters:
+      - description: Slot number or block root (0x-prefixed hex)
+        in: path
+        name: slotOrHash
+        required: true
+        type: string
+      - description: Resolve the PTC on the fork with this committee-shuffling dependent
+          root (0x-prefixed hex)
+        in: query
+        name: dependent_root
+        type: string
+      - description: Resolve the PTC on the fork that this block root sits on (0x-prefixed
+          hex)
+        in: query
+        name: block_root
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.APISlotPtcVotesResponse'
+        "400":
+          description: Invalid slot number or root format
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Slot not found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get PTC votes for a slot
       tags:
       - Slot
   /v1/slots:
@@ -2663,6 +3871,10 @@ paths:
         in: query
         name: status
         type: string
+      - description: Filter by withdrawal address or withdrawal credentials
+        in: query
+        name: withdrawal
+        type: string
       - description: 'Sort order: index, index-d, pubkey, pubkey-d, balance, balance-d,
           activation, activation-d, exit, exit-d'
         in: query
@@ -2707,11 +3919,12 @@ paths:
         name: page
         type: integer
       - description: 'Grouping option: 1=by 100k indexes, 2=by 10k indexes, 3=by validator
-          names (default: 3 if names available, else 1)'
+          names, 4=by withdrawal address (default: 3 if names available, else 1)'
         in: query
         name: group
         type: integer
-      - description: Search term for group names (supports regex)
+      - description: Search term for group names, withdrawal addresses, or withdrawal
+          credentials (supports regex for non-exact address searches)
         in: query
         name: search
         type: string
@@ -2741,6 +3954,89 @@ paths:
               type: string
             type: object
       summary: Get validators activity statistics
+      tags:
+      - validators
+  /v1/validators/status:
+    get:
+      consumes:
+      - application/json
+      description: Returns status, slashed flag and lifecycle epochs for up to 10000
+        validators by index. Supports GET with query params or POST with JSON body
+        for large lists. Unknown indices are omitted from the response.
+      operationId: getValidatorsStatus
+      parameters:
+      - description: Comma-separated list of validator indices (GET only)
+        in: query
+        name: indices
+        type: string
+      - description: Request body for POST requests with indices array
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/api.APIValidatorsStatusRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.APIValidatorsStatusResponse'
+        "400":
+          description: Invalid parameters
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get validator status in bulk
+      tags:
+      - validators
+    post:
+      consumes:
+      - application/json
+      description: Returns status, slashed flag and lifecycle epochs for up to 10000
+        validators by index. Supports GET with query params or POST with JSON body
+        for large lists. Unknown indices are omitted from the response.
+      operationId: getValidatorsStatus
+      parameters:
+      - description: Comma-separated list of validator indices (GET only)
+        in: query
+        name: indices
+        type: string
+      - description: Request body for POST requests with indices array
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/api.APIValidatorsStatusRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.APIValidatorsStatusResponse'
+        "400":
+          description: Invalid parameters
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: Internal server error
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Get validator status in bulk
       tags:
       - validators
   /v1/voluntary_exits:

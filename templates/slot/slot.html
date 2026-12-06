@@ -1,15 +1,41 @@
 {{ define "page" }}
+  <script type="text/javascript">
+    (function() {
+      var raw = window.location.hash || "";
+      var sanitized = raw.replace(/^#/, "").replace(/[^a-zA-Z0-9_-]/g, "") || "overview";
+      var style = document.createElement("style");
+      style.id = "dora-initial-tab-style";
+      style.textContent = "#tabContent > .tab-pane{display:none!important;opacity:0!important;}#tabContent > .tab-pane#" + sanitized + "{display:block!important;opacity:1!important;}";
+      (document.head || document.documentElement).appendChild(style);
+
+      // Strip the fragment from the URL before the browser performs its
+      // automatic scroll-to-fragment, so opening a tab via anchor link does
+      // not yank the viewport down. The original hash is stashed for the
+      // tab-activation script and restored once the page has settled.
+      if (raw) {
+        window.__doraInitialHash = raw;
+        var stripped = window.location.pathname + window.location.search;
+        try { history.replaceState(history.state, "", stripped); } catch (e) {}
+        window.addEventListener("load", function() {
+          if (!window.location.hash) {
+            try { history.replaceState(history.state, "", stripped + raw); } catch (e) {}
+          }
+          window.__doraInitialHash = "";
+        });
+      }
+    })();
+  </script>
   <div class="container mt-2">
     <div class="d-md-flex py-2 justify-content-md-between">
       <h1 class="h4 my-2 mb-md-0 h1-pager">
         {{- if not (eq .Slot 0) -}}
-          <a href="/slot/{{ .PreviousSlot }}"><i class="fa fa-chevron-left"></i></a>
+          <a href="/slot/{{ .PreviousSlot }}" class="slot-nav-link" data-slot-nav-base="/slot/{{ .PreviousSlot }}"><i class="fa fa-chevron-left"></i></a>
         {{- else -}}
           <a></a>
         {{- end -}}
-        <span><i class="fas fa-cube mx-2"></i>Slot <span id="slot">{{ .Slot }}</span></span>
+        <span style="min-width: max(180px, {{ len (printf "%d" .Slot) }}ch + 120px);"><i class="fas fa-cube mx-2"></i>Slot <span id="slot">{{ .Slot }}</span></span>
         {{- if gt .NextSlot 0 -}}
-          <a href="/slot/{{ .NextSlot }}"><i class="fa fa-chevron-right"></i></a>
+          <a href="/slot/{{ .NextSlot }}" class="slot-nav-link" data-slot-nav-base="/slot/{{ .NextSlot }}"><i class="fa fa-chevron-right"></i></a>
         {{- else -}}
           <a></a>
         {{- end -}}
@@ -43,9 +69,19 @@
             <a class="nav-link" id="transactions-tab" data-bs-toggle="tab" href="#transactions" role="tab" aria-controls="transactions" aria-selected="false">Transactions <span class="badge bg-secondary text-white">{{ .Block.TransactionsCount }}</span></a>
           </li>
         {{ end }}
+        {{ if gt .Block.BidsCount 0 }}
+          <li class="nav-item">
+            <a class="nav-link" id="bids-tab" data-bs-toggle="tab" href="#bids" role="tab" aria-controls="bids" aria-selected="false">Bids <span class="badge bg-secondary text-white">{{ .Block.BidsCount }}</span></a>
+          </li>
+        {{ end }}
         <li class="nav-item">
           <a class="nav-link" id="attestations-tab" data-bs-toggle="tab" href="#attestations" role="tab" aria-controls="attestations" aria-selected="false">Attestations <span class="badge bg-secondary text-white">{{ .Block.AttestationsCount }}</span></a>
         </li>
+        {{ if gt .Block.PtcVotesCount 0 }}
+          <li class="nav-item">
+            <a class="nav-link" id="ptcVotes-tab" data-bs-toggle="tab" href="#ptcVotes" role="tab" aria-controls="ptcVotes" aria-selected="false">PTC Votes <span class="badge bg-secondary text-white">{{ .Block.PtcVotesCount }}</span></a>
+          </li>
+        {{ end }}
         {{ if gt .Block.DepositsCount 0 }}
           <li class="nav-item">
             <a class="nav-link" id="deposits-tab" data-bs-toggle="tab" href="#deposits" role="tab" aria-controls="deposits" aria-selected="false">Deposits <span class="badge bg-secondary text-white">{{ .Block.DepositsCount }}</span></a>
@@ -81,36 +117,51 @@
             <a class="nav-link" id="blobSidecars-tab" data-bs-toggle="tab" href="#blobSidecars" role="tab" aria-controls="blobSidecars" aria-selected="false">Blob Sidecars <span class="badge bg-secondary text-white">{{ .Block.BlobsCount }}</span></a>
           </li>
         {{ end }}
-        {{ if gt .Block.DepositRequestsCount 0 }}
+        {{ $executionRequestsCount := addUI64 (addUI64 (addUI64 (addUI64 .Block.DepositRequestsCount .Block.WithdrawalRequestsCount) .Block.ConsolidationRequestsCount) .Block.BuilderDepositRequestsCount) .Block.BuilderExitRequestsCount }}
+        {{ if gt $executionRequestsCount 0 }}
           <li class="nav-item">
-            <a class="nav-link" id="depositRequests-tab" data-bs-toggle="tab" href="#depositRequests" role="tab" aria-controls="depositRequests" aria-selected="false">Deposit Requests <span class="badge bg-secondary text-white">{{ .Block.DepositRequestsCount }}</span></a>
+            <a class="nav-link" id="executionRequests-tab" data-bs-toggle="tab" href="#executionRequests" role="tab" aria-controls="executionRequests" aria-selected="false">Execution Requests <span class="badge bg-secondary text-white">{{ $executionRequestsCount }}</span></a>
           </li>
         {{ end }}
-        {{ if gt .Block.WithdrawalRequestsCount 0 }}
+        {{ if and .Block.ExecutionData .Block.ExecutionData.BALSummary }}
           <li class="nav-item">
-            <a class="nav-link" id="withdrawalRequests-tab" data-bs-toggle="tab" href="#withdrawalRequests" role="tab" aria-controls="withdrawalRequests" aria-selected="false">Withdrawal Requests <span class="badge bg-secondary text-white">{{ .Block.WithdrawalRequestsCount }}</span></a>
+            <a class="nav-link" id="accessList-tab" data-bs-toggle="tab" href="#accessList" role="tab" aria-controls="accessList" aria-selected="false">Access List <span class="badge bg-secondary text-white">{{ .Block.ExecutionData.BALSummary.UniqueAddresses }}</span></a>
           </li>
         {{ end }}
-        {{ if gt .Block.ConsolidationRequestsCount 0 }}
+        {{ if $.InclusionListsEnabled }}
           <li class="nav-item">
-            <a class="nav-link" id="consolidationRequests-tab" data-bs-toggle="tab" href="#consolidationRequests" role="tab" aria-controls="consolidationRequests" aria-selected="false">Consolidation Requests <span class="badge bg-secondary text-white">{{ .Block.ConsolidationRequestsCount }}</span></a>
+            <a class="nav-link" id="inclusionLists-tab" data-bs-toggle="tab" href="#inclusionLists" role="tab" aria-controls="inclusionLists" aria-selected="false">Inclusion Lists <span class="badge bg-secondary text-white" id="inclusionListsCount">{{ if gt $.InclusionListsCount 0 }}{{ $.InclusionListsCount }}{{ end }}</span></a>
+          </li>
+        {{ end }}
+        {{ if gt .Block.ExecutionProofsCount 0 }}
+          <li class="nav-item">
+            <a class="nav-link" id="proofs-tab" data-bs-toggle="tab" href="#proofs" role="tab" aria-controls="proofs" aria-selected="false">Proofs <span class="badge bg-secondary text-white">{{ .Block.ExecutionProofsCount }}</span></a>
+          </li>
+        {{ end }}
+        {{ if or .XatuEnabled .AttestersEnabled }}
+          <li class="nav-item ms-auto">
+            <a class="nav-link" id="arrival-tab" data-bs-toggle="tab" href="#arrival" role="tab" aria-controls="arrival" aria-selected="false">Propagation</a>
           </li>
         {{ end }}
         {{ if .Block.HasInclusionListData }}
           <li class="nav-item">
-            <a class="nav-link" id="inclusionLists-tab" data-bs-toggle="tab" href="#inclusionLists" role="tab" aria-controls="inclusionLists" aria-selected="false">
-              Inclusion Lists
+            <a class="nav-link" id="hezeInclusionHistory-tab" data-bs-toggle="tab" href="#hezeInclusionHistory" role="tab" aria-controls="hezeInclusionHistory" aria-selected="false">
+              Heze history
               <span class="badge bg-secondary text-white">{{ .Block.InclusionListCount }}</span>
             </a>
           </li>
         {{ end }}
         {{ if .Block }}
-          <li class="nav-item ms-auto">
+          <li class="nav-item{{ if not (or .XatuEnabled .AttestersEnabled) }} ms-auto{{ end }}">
             <a class="nav-link" id="download-tab" data-bs-toggle="tab" href="#download" role="tab" aria-controls="download" aria-selected="false" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Download">
               <i class="fas fa-download"></i>
             </a>
           </li>
         {{ end }}
+      {{ else if .InclusionListsEnabled }}
+        <li class="nav-item">
+          <a class="nav-link" id="inclusionLists-tab" data-bs-toggle="tab" href="#inclusionLists" role="tab" aria-controls="inclusionLists" aria-selected="false">Inclusion Lists <span class="badge bg-secondary text-white" id="inclusionListsCount">{{ if gt $.InclusionListsCount 0 }}{{ $.InclusionListsCount }}{{ end }}</span></a>
+        </li>
       {{ end }}
     </ul>
 
@@ -125,9 +176,23 @@
           <div class="tab-pane fade show active" id="transactions" role="tabpanel" aria-labelledby="transactions-tab">
             <div class="card block-card">
               <div style="margin-bottom: -.25rem;" class="card-body px-0 py-1">
-                <div class="row p-1 mx-0">
-                  <h3 class="h5 col-md-12 text-center"><b>Showing {{ .Block.TransactionsCount }} Transactions </b></h3>
+                <div class="row p-1 mx-0 align-items-center">
+                  <div class="d-none d-md-block col-md-3"></div>
+                  <h3 class="h5 col-12 col-md-6 text-center mb-0"><b>Showing {{ .Block.TransactionsCount }} Transactions </b></h3>
+                  <div class="col-12 col-md-3 d-flex flex-wrap justify-content-end align-items-center gap-2" id="blockInclusionListMarks">
+                    {{ if $.InclusionListsEnabled }}
+                      {{ if gt .Block.InclusionListsUnsatisfied 0 }}
+                        <a class="badge text-bg-danger text-decoration-none" href="/slot/{{ $.PreviousSlot }}#inclusionLists" data-bs-toggle="tooltip" title="Transactions of the inclusion lists of slot {{ $.PreviousSlot }} that this payload could have included but did not">{{ .Block.InclusionListsUnsatisfied }} IL unsatisfied</a>
+                      {{ end }}
+                      <button type="button" class="btn btn-sm btn-outline-secondary" id="resolveInclusionListTxs" data-bs-toggle="tooltip" title="Mark the transactions that were on the inclusion lists of slot {{ $.PreviousSlot }}">
+                        <i class="fas fa-list-check me-1"></i>Resolve IL Included
+                      </button>
+                    {{ end }}
+                  </div>
                 </div>
+                {{ if $.InclusionListsEnabled }}
+                  <div class="text-end small text-muted px-2 pb-1" id="resolveInclusionListResult"></div>
+                {{ end }}
               </div>
               {{ template "block_transactions" . }}
             </div>
@@ -230,44 +295,106 @@
             {{ template "block_blobSidecar" . }}
           </div>
         {{ end }}
-        {{ if gt .Block.DepositRequestsCount 0 }}
-          <div class="tab-pane fade show active" id="depositRequests" role="tabpanel" aria-labelledby="depositRequests-tab">
+        {{ $executionRequestsCount := addUI64 (addUI64 (addUI64 (addUI64 .Block.DepositRequestsCount .Block.WithdrawalRequestsCount) .Block.ConsolidationRequestsCount) .Block.BuilderDepositRequestsCount) .Block.BuilderExitRequestsCount }}
+        {{ if gt $executionRequestsCount 0 }}
+          <div class="tab-pane fade show active" id="executionRequests" role="tabpanel" aria-labelledby="executionRequests-tab">
             <div class="card block-card">
-              <div style="margin-bottom: -.25rem;" class="card-body px-0 py-1">
+              <div class="card-body px-0 py-1">
                 <div class="row p-1 mx-0">
-                  <h3 class="h5 col-md-12 text-center"><b>Showing {{ .Block.DepositRequestsCount }} Deposit Requests</b></h3>
+                  <h3 class="h5 col-md-12 text-center mb-0"><b>Showing {{ $executionRequestsCount }} Execution Requests{{ if .Block.RequestsFromParentPayload }} from the Parent Payload{{ end }}</b></h3>
+                  {{ if .Block.RequestsFromParentPayload }}<p class="col-md-12 text-center text-muted mb-0"><small>These requests were included in the parent block's payload (EIP-7732) and are processed in this block.</small></p>{{ end }}
                 </div>
               </div>
+              {{ if gt .Block.DepositRequestsCount 0 }}
+                <div class="exec-request-section border-top">
+                  <h4 class="h6 px-3 pt-2 mb-1">Deposit Requests <span class="badge bg-secondary text-white">{{ .Block.DepositRequestsCount }}</span></h4>
+                  {{ template "block_deposit_requests" . }}
+                </div>
+              {{ end }}
+              {{ if gt .Block.WithdrawalRequestsCount 0 }}
+                <div class="exec-request-section border-top">
+                  <h4 class="h6 px-3 pt-2 mb-1">Withdrawal Requests <span class="badge bg-secondary text-white">{{ .Block.WithdrawalRequestsCount }}</span></h4>
+                  {{ template "block_withdrawal_requests" . }}
+                </div>
+              {{ end }}
+              {{ if gt .Block.ConsolidationRequestsCount 0 }}
+                <div class="exec-request-section border-top">
+                  <h4 class="h6 px-3 pt-2 mb-1">Consolidation Requests <span class="badge bg-secondary text-white">{{ .Block.ConsolidationRequestsCount }}</span></h4>
+                  {{ template "block_consolidation_requests" . }}
+                </div>
+              {{ end }}
+              {{ if gt .Block.BuilderDepositRequestsCount 0 }}
+                <div class="exec-request-section border-top">
+                  <h4 class="h6 px-3 pt-2 mb-1">Builder Deposits <span class="badge bg-secondary text-white">{{ .Block.BuilderDepositRequestsCount }}</span></h4>
+                  {{ template "block_builder_deposit_requests" . }}
+                </div>
+              {{ end }}
+              {{ if gt .Block.BuilderExitRequestsCount 0 }}
+                <div class="exec-request-section border-top">
+                  <h4 class="h6 px-3 pt-2 mb-1">Builder Exits <span class="badge bg-secondary text-white">{{ .Block.BuilderExitRequestsCount }}</span></h4>
+                  {{ template "block_builder_exit_requests" . }}
+                </div>
+              {{ end }}
             </div>
-            {{ template "block_deposit_requests" . }}
           </div>
         {{ end }}
-        {{ if gt .Block.WithdrawalRequestsCount 0 }}
-          <div class="tab-pane fade show active" id="withdrawalRequests" role="tabpanel" aria-labelledby="withdrawalRequests-tab">
+        {{ if and .Block.ExecutionData .Block.ExecutionData.BALSummary }}
+          <div class="tab-pane fade" id="accessList" role="tabpanel" aria-labelledby="accessList-tab">
             <div class="card block-card">
               <div style="margin-bottom: -.25rem;" class="card-body px-0 py-1">
                 <div class="row p-1 mx-0">
-                  <h3 class="h5 col-md-12 text-center"><b>Showing {{ .Block.WithdrawalRequestsCount }} Withdrawal Requests</b></h3>
+                  <h3 class="h5 col-md-12 text-center"><b>Block Access List (EIP-7928)</b></h3>
                 </div>
               </div>
+              {{ template "block_access_list" . }}
             </div>
-            {{ template "block_withdrawal_requests" . }}
           </div>
         {{ end }}
-        {{ if gt .Block.ConsolidationRequestsCount 0 }}
-          <div class="tab-pane fade show active" id="consolidationRequests" role="tabpanel" aria-labelledby="consolidationRequests-tab">
+        {{ if gt .Block.BidsCount 0 }}
+          <div class="tab-pane fade show active" id="bids" role="tabpanel" aria-labelledby="bids-tab">
             <div class="card block-card">
               <div style="margin-bottom: -.25rem;" class="card-body px-0 py-1">
                 <div class="row p-1 mx-0">
-                  <h3 class="h5 col-md-12 text-center"><b>Showing {{ .Block.ConsolidationRequestsCount }} Consolidation Requests </b></h3>
+                  <h3 class="h5 col-md-12 text-center"><b>Showing {{ .Block.BidsCount }} Execution Payload Bids</b></h3>
                 </div>
               </div>
+              {{ template "block_bids" . }}
             </div>
-            {{ template "block_consolidation_requests" . }}
+          </div>
+        {{ end }}
+        {{ if or .XatuEnabled .AttestersEnabled }}
+          <div class="tab-pane fade show active" id="arrival" role="tabpanel" aria-labelledby="arrival-tab">
+            <div class="card block-card">
+              {{ template "block_arrival" . }}
+            </div>
+          </div>
+        {{ end }}
+        {{ if gt .Block.PtcVotesCount 0 }}
+          <div class="tab-pane fade show active" id="ptcVotes" role="tabpanel" aria-labelledby="ptcVotes-tab">
+            <div class="card block-card">
+              <div style="margin-bottom: -.25rem;" class="card-body px-0 py-1">
+                <div class="row p-1 mx-0">
+                  <h3 class="h5 col-md-12 text-center"><b>Showing {{ .Block.PtcVotesCount }} PTC Votes (for slot {{ .Block.PtcVotes.VotedSlot }})</b></h3>
+                </div>
+              </div>
+              {{ template "block_ptc_votes" . }}
+            </div>
+          </div>
+        {{ end }}
+        {{ if gt .Block.ExecutionProofsCount 0 }}
+          <div class="tab-pane fade" id="proofs" role="tabpanel" aria-labelledby="proofs-tab">
+            <div class="card block-card">
+              <div style="margin-bottom: -.25rem;" class="card-body px-0 py-1">
+                <div class="row p-1 mx-0">
+                  <h3 class="h5 col-md-12 text-center"><b>Execution Proofs</b></h3>
+                </div>
+              </div>
+              {{ template "block_proofs" . }}
+            </div>
           </div>
         {{ end }}
         {{ if .Block.HasInclusionListData }}
-          <div class="tab-pane fade" id="inclusionLists" role="tabpanel" aria-labelledby="inclusionLists-tab">
+          <div class="tab-pane fade" id="hezeInclusionHistory" role="tabpanel" aria-labelledby="hezeInclusionHistory-tab">
             <div class="card block-card">
               <div class="card-header">
                 <h5 class="mb-0">
@@ -275,7 +402,7 @@
                   Inclusion Lists (FOCIL - EIP-7805)
                 </h5>
               </div>
-              {{ template "block_inclusion_lists" . }}
+              {{ template "block_heze_inclusion_history" . }}
             </div>
           </div>
         {{ end }}
@@ -283,111 +410,184 @@
           <div class="tab-pane fade" id="download" role="tabpanel" aria-labelledby="download-tab">
             <div class="card block-card">
               <div class="card-body">
-                <h3 class="h5 mb-4">Download Block Data</h3>
-
-                <div class="row g-4">
-                  <div class="col-md-6">
-                    <div class="card h-100">
-                      <div class="card-header">
-                        <h4 class="h6 mb-0">Signed Beacon Block Header</h4>
-                      </div>
-                      <div class="card-body">
-                        <div class="d-grid gap-2">
-                          <a href="?download=header-ssz" class="btn btn-outline-primary">
-                            <i class="fas fa-file-download me-2"></i>Download as SSZ
-                          </a>
-                          <a href="?download=header-json" class="btn btn-outline-primary">
-                            <i class="fas fa-file-download me-2"></i>Download as JSON
-                          </a>
-                        </div>
-                      </div>
+                <h5 class="mb-3"><i class="fas fa-cube me-2"></i>Consensus Layer</h5>
+                <div class="list-group mb-4">
+                  <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div class="me-auto">
+                      <div class="fw-semibold">Signed Beacon Block Header</div>
+                      <small class="text-muted">Slot, proposer, roots, signature</small>
+                    </div>
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Header downloads">
+                      <a href="?download=header-ssz" class="btn btn-outline-primary" rel="nofollow"><i class="fas fa-file-archive me-1"></i>SSZ</a>
+                      <a href="?download=header-json" class="btn btn-outline-primary" rel="nofollow"><i class="fas fa-file-code me-1"></i>JSON</a>
                     </div>
                   </div>
-
-                  <div class="col-md-6">
-                    <div class="card h-100">
-                      <div class="card-header">
-                        <h4 class="h6 mb-0">Signed Beacon Block</h4>
-                      </div>
-                      <div class="card-body">
-                        <div class="d-grid gap-2">
-                          <a href="?download=block-ssz" class="btn btn-outline-primary">
-                            <i class="fas fa-file-download me-2"></i>Download as SSZ
-                          </a>
-                          <a href="?download=block-json" class="btn btn-outline-primary">
-                            <i class="fas fa-file-download me-2"></i>Download as JSON
-                          </a>
-                        </div>
-                      </div>
+                  <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div class="me-auto">
+                      <div class="fw-semibold">Signed Beacon Block</div>
+                      <small class="text-muted">Full block with body, attestations, and operations</small>
+                    </div>
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Block downloads">
+                      <a href="?download=block-ssz" class="btn btn-outline-primary" rel="nofollow"><i class="fas fa-file-archive me-1"></i>SSZ</a>
+                      <a href="?download=block-json" class="btn btn-outline-primary" rel="nofollow"><i class="fas fa-file-code me-1"></i>JSON</a>
                     </div>
                   </div>
+                  {{ if and .Block.PayloadHeader (ne .Block.PayloadHeader.PayloadStatus 0) }}
+                    <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2">
+                      <div class="me-auto">
+                        <div class="fw-semibold">Signed Execution Payload Envelope</div>
+                        <small class="text-muted">Gloas builder envelope (EIP-7732)</small>
+                      </div>
+                      <div class="btn-group btn-group-sm" role="group" aria-label="Payload envelope downloads">
+                        <a href="?download=payload-ssz" class="btn btn-outline-primary" rel="nofollow"><i class="fas fa-file-archive me-1"></i>SSZ</a>
+                        <a href="?download=payload-json" class="btn btn-outline-primary" rel="nofollow"><i class="fas fa-file-code me-1"></i>JSON</a>
+                      </div>
+                    </div>
+                  {{ end }}
                 </div>
 
                 {{ if .Block.ExecutionData }}
-                <hr class="my-4">
-                <h3 class="h5 mb-4">Execution Data</h3>
-                <div class="row g-4">
-                  <div class="col-md-6">
-                    <div class="card h-100">
-                      <div class="card-header">
-                        <h4 class="h6 mb-0">Execution Block</h4>
+                  <h5 class="mb-3"><i class="fas fa-microchip me-2"></i>Execution Layer</h5>
+                  <div class="list-group mb-4">
+                    <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2">
+                      <div class="me-auto">
+                        <div class="fw-semibold">Execution Block</div>
+                        <small class="text-muted">go-ethereum block JSON (header, transactions, withdrawals)</small>
                       </div>
-                      <div class="card-body">
-                        <div class="d-grid gap-2">
-                          <a href="?download=block-body-json" class="btn btn-outline-primary">
-                            <i class="fas fa-file-download me-2"></i>Download as JSON
-                          </a>
+                      {{ if and .Block.Sizes .Block.Sizes.BlockDownload }}
+                      <div class="btn-group btn-group-sm" role="group" aria-label="Execution block downloads">
+                        <a href="?download=block-body-rlp" class="btn btn-outline-primary" rel="nofollow"><i class="fas fa-file-archive me-1"></i>RLP</a>
+                        <a href="?download=block-body-json" class="btn btn-outline-primary" rel="nofollow"><i class="fas fa-file-code me-1"></i>JSON</a>
+                      </div>
+                      {{ else }}
+                      <small class="text-muted" data-bs-toggle="tooltip" data-bs-placement="top" title="{{ with .Block.Sizes }}{{ .BlockDownloadError }}{{ end }}">not available</small>
+                      {{ end }}
+                    </div>
+                    {{ if .Block.ExecutionData.HasExecData }}
+                      <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div class="me-auto">
+                          <div class="fw-semibold">Block Receipts</div>
+                          <small class="text-muted">All transaction receipts with logs</small>
+                        </div>
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Receipts downloads">
+                          <a href="?download=receipts-json" class="btn btn-outline-primary" rel="nofollow"><i class="fas fa-file-code me-1"></i>JSON</a>
                         </div>
                       </div>
-                    </div>
-                  </div>
-                  {{ if .Block.ExecutionData.HasExecData }}
-                  <div class="col-md-6">
-                    <div class="card h-100">
-                      <div class="card-header">
-                        <h4 class="h6 mb-0">Block Receipts</h4>
-                      </div>
-                      <div class="card-body">
-                        <div class="d-grid gap-2">
-                          <a href="?download=receipts-json" class="btn btn-outline-primary">
-                            <i class="fas fa-file-download me-2"></i>Download as JSON
-                          </a>
+                    {{ end }}
+                    {{ if .Block.ExecutionData.BALSummary }}
+                      <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div class="me-auto">
+                          <div class="fw-semibold">Block Access List <small class="text-muted">(EIP-7928)</small></div>
+                          <small class="text-muted">Per-account storage / balance / nonce / code accesses</small>
+                        </div>
+                        <div class="btn-group btn-group-sm" role="group" aria-label="BAL downloads">
+                          <a href="?download=bal-rlp" class="btn btn-outline-primary" rel="nofollow"><i class="fas fa-file-archive me-1"></i>RLP</a>
+                          <a href="?download=bal-json" class="btn btn-outline-primary" rel="nofollow"><i class="fas fa-file-code me-1"></i>JSON</a>
                         </div>
                       </div>
-                    </div>
+                    {{ end }}
                   </div>
-                  {{ end }}
-                </div>
                 {{ end }}
 
                 {{ if .TracoorUrl }}
-                <hr class="my-4">
-                <h3 class="h5 mb-4">Tracoor Traces</h3>
-                <div id="tracoor-content">
-                  <div class="text-center py-4">
-                    <div class="spinner-border text-primary" role="status">
-                      <span class="visually-hidden">Loading...</span>
+                  <h5 class="mb-3"><i class="fas fa-project-diagram me-2"></i>Tracoor Traces</h5>
+                  <div id="tracoor-content">
+                    <div class="text-center py-4">
+                      <div class="spinner-border spinner-border-sm text-primary" role="status">
+                        <span class="visually-hidden">Loading...</span>
+                      </div>
+                      <span class="ms-2 text-muted">Loading Tracoor traces…</span>
                     </div>
-                    <p class="mt-3 text-muted mb-0">Loading Tracoor traces...</p>
                   </div>
-                </div>
                 {{ end }}
               </div>
             </div>
           </div>
         {{ end }}
       {{ end }}
+      {{ if .InclusionListsEnabled }}
+        <div class="tab-pane fade" id="inclusionLists" role="tabpanel" aria-labelledby="inclusionLists-tab">
+          <div class="card block-card">
+            <div style="margin-bottom: -.25rem;" class="card-body px-0 py-1">
+              <div class="row p-1 mx-0">
+                <h3 class="h5 col-md-12 text-center"><b>Inclusion Lists (EIP-7805)</b></h3>
+              </div>
+            </div>
+            {{ template "block_inclusion_lists" . }}
+          </div>
+        </div>
+      {{ end }}
     </div>
     <script type="text/javascript">
-      Array.prototype.forEach.call(document.getElementById("tabContent").querySelectorAll(".tab-pane"), function(paneEl, paneIdx) {
-        if(paneIdx > 0) {
-          paneEl.classList.remove("active");
-          paneEl.classList.remove("show");
+      (function() {
+        var hashId = (window.location.hash || window.__doraInitialHash || "").replace(/^#/, "");
+        var targetPane = hashId ? document.getElementById(hashId) : null;
+        var tabContent = document.getElementById("tabContent");
+        if (targetPane && targetPane.parentNode !== tabContent) {
+          targetPane = null;
         }
-      });
+        var activePane = targetPane || document.getElementById("overview");
+        var activeTabId = (activePane && activePane.id ? activePane.id : "overview") + "-tab";
+        Array.prototype.forEach.call(tabContent.children, function(paneEl) {
+          if (!paneEl.classList.contains("tab-pane")) return;
+          if (paneEl === activePane) {
+            paneEl.classList.add("active");
+            paneEl.classList.add("show");
+          } else {
+            paneEl.classList.remove("active");
+            paneEl.classList.remove("show");
+          }
+        });
+        var tabLinks = document.querySelectorAll('.nav-tabs a[data-bs-toggle="tab"]');
+        Array.prototype.forEach.call(tabLinks, function(link) {
+          var isActive = link.id === activeTabId;
+          link.classList.toggle("active", isActive);
+          link.setAttribute("aria-selected", isActive ? "true" : "false");
+        });
+      })();
       $(function() {
-        if(location.hash)
-          $('.nav-tabs a[href="' + location.hash + '"]').tab('show');
+        var initialStyle = document.getElementById("dora-initial-tab-style");
+        if (initialStyle && initialStyle.parentNode) {
+          initialStyle.parentNode.removeChild(initialStyle);
+        }
+
+        function currentHash() {
+          return window.location.hash || window.__doraInitialHash || '';
+        }
+
+        function activateTabByHash() {
+          var hash = currentHash();
+          if (!hash) {
+            $('.nav-tabs a[href="#overview"]').tab('show');
+            return;
+          }
+          var target = $('.nav-tabs a[href="' + hash + '"]');
+          if (target.length) target.tab('show');
+        }
+
+        function syncSlotNavHashes() {
+          var hash = currentHash();
+          $('.slot-nav-link').each(function() {
+            var base = this.getAttribute('data-slot-nav-base') || this.getAttribute('href');
+            this.setAttribute('href', base + hash);
+          });
+        }
+
+        syncSlotNavHashes();
+        window.addEventListener('hashchange', function() {
+          activateTabByHash();
+          syncSlotNavHashes();
+        });
+
+        $('.nav-tabs a[data-bs-toggle="tab"]').on('shown.bs.tab', function(e) {
+          var href = e.target.getAttribute('href') || '';
+          if (!href.startsWith('#')) return;
+          var newHash = href === '#overview' ? '' : href;
+          if (window.location.hash !== newHash) {
+            window.history.replaceState(null, document.title, window.location.pathname + window.location.search + newHash);
+            syncSlotNavHashes();
+          }
+        });
 
         // Handle EIP-7918 info button click
         $('.eip7918-info-btn').on('click', function(e) {
@@ -410,7 +610,7 @@
         });
 
         // Also load if URL hash is #download on page load
-        if (location.hash === '#download') {
+        if (currentHash() === '#download') {
           loadTracoorData();
           tracoorLoaded = true;
         }
@@ -434,58 +634,28 @@
         }
 
         function renderTracoorData(data) {
-          var html = '<div class="row">';
-
-          // Beacon Block Traces
-          html += '<div class="col-12 mb-4">';
-          html += '<h5 class="mb-3"><i class="fas fa-cube me-2"></i>Beacon Block Traces';
-          if (data.beacon_blocks && data.beacon_blocks.length > 0) {
-            html += ' <span class="badge bg-secondary">' + data.beacon_blocks.length + '</span>';
-          }
-          html += '</h5>';
-          if (data.beacon_blocks_error) {
-            html += '<div class="alert alert-warning mb-0"><i class="fas fa-exclamation-triangle me-2"></i>' + escapeHtml(data.beacon_blocks_error) + '</div>';
-          } else if (data.beacon_blocks && data.beacon_blocks.length > 0) {
-            html += renderTracoorTable(data.beacon_blocks, 'beacon_block', data.tracoor_url);
-          } else {
-            html += '<p class="text-muted mb-0"><i class="fas fa-info-circle me-2"></i>No beacon block traces available.</p>';
-          }
-          html += '</div>';
-
-          // Beacon State Traces
-          html += '<div class="col-12 mb-4">';
-          html += '<h5 class="mb-3"><i class="fas fa-database me-2"></i>Beacon State Traces';
-          if (data.beacon_states && data.beacon_states.length > 0) {
-            html += ' <span class="badge bg-secondary">' + data.beacon_states.length + '</span>';
-          }
-          html += '</h5>';
-          if (data.beacon_states_error) {
-            html += '<div class="alert alert-warning mb-0"><i class="fas fa-exclamation-triangle me-2"></i>' + escapeHtml(data.beacon_states_error) + '</div>';
-          } else if (data.beacon_states && data.beacon_states.length > 0) {
-            html += renderTracoorTable(data.beacon_states, 'beacon_state', data.tracoor_url);
-          } else {
-            html += '<p class="text-muted mb-0"><i class="fas fa-info-circle me-2"></i>No beacon state traces available.</p>';
-          }
-          html += '</div>';
-
-          // Execution Block Traces
-          html += '<div class="col-12">';
-          html += '<h5 class="mb-3"><i class="fas fa-microchip me-2"></i>Execution Block Traces';
-          if (data.execution_block_traces && data.execution_block_traces.length > 0) {
-            html += ' <span class="badge bg-secondary">' + data.execution_block_traces.length + '</span>';
-          }
-          html += '</h5>';
-          if (data.execution_block_trace_error) {
-            html += '<div class="alert alert-warning mb-0"><i class="fas fa-exclamation-triangle me-2"></i>' + escapeHtml(data.execution_block_trace_error) + '</div>';
-          } else if (data.execution_block_traces && data.execution_block_traces.length > 0) {
-            html += renderTracoorTable(data.execution_block_traces, 'execution_block_trace', data.tracoor_url);
-          } else {
-            html += '<p class="text-muted mb-0"><i class="fas fa-info-circle me-2"></i>No execution block traces available.</p>';
-          }
-          html += '</div>';
-
-          html += '</div>';
+          var html = '';
+          html += renderTracoorSection('fa-cube', 'Beacon Block Traces', data.beacon_blocks, data.beacon_blocks_error, 'beacon_block', data.tracoor_url);
+          html += renderTracoorSection('fa-database', 'Beacon State Traces', data.beacon_states, data.beacon_states_error, 'beacon_state', data.tracoor_url);
+          html += renderTracoorSection('fa-microchip', 'Execution Block Traces', data.execution_block_traces, data.execution_block_trace_error, 'execution_block_trace', data.tracoor_url);
           $('#tracoor-content').html(html);
+        }
+
+        function renderTracoorSection(icon, title, items, err, type, tracoorBaseUrl) {
+          var count = (items && items.length) ? items.length : 0;
+          var html = '<h6 class="mb-2 mt-3 text-muted"><i class="fas ' + icon + ' me-2"></i>' + escapeHtml(title);
+          if (count > 0) {
+            html += ' <span class="badge bg-secondary">' + count + '</span>';
+          }
+          html += '</h6>';
+          if (err) {
+            html += '<div class="alert alert-warning mb-3 py-2 small"><i class="fas fa-exclamation-triangle me-2"></i>' + escapeHtml(err) + '</div>';
+          } else if (count > 0) {
+            html += renderTracoorTable(items, type, tracoorBaseUrl);
+          } else {
+            html += '<p class="text-muted small mb-3"><i class="fas fa-info-circle me-2"></i>None available.</p>';
+          }
+          return html;
         }
 
         function getClientBadgeClass(client) {
@@ -497,6 +667,8 @@
             'nimbus': 'bg-warning text-dark',
             'lodestar': 'bg-danger',
             'grandine': 'bg-secondary',
+            'silver': 'bg-light text-dark',
+            'ethlambda': 'bg-dark',
             'geth': 'bg-primary',
             'nethermind': 'bg-success',
             'besu': 'bg-info',
@@ -510,14 +682,7 @@
           var isExecution = type === 'execution_block_trace';
           var implField = isExecution ? 'execution_implementation' : 'beacon_implementation';
 
-          var html = '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">';
-          html += '<thead><tr>';
-          html += '<th style="width: 30%;">Node</th>';
-          html += '<th style="width: 12%;">Client</th>';
-          html += '<th style="width: 35%;">Version</th>';
-          html += '<th style="width: 18%;">Fetched At</th>';
-          html += '<th style="width: 5%;" class="text-center">Download</th>';
-          html += '</tr></thead><tbody>';
+          var html = '<div class="list-group mb-3">';
 
           for (var i = 0; i < items.length; i++) {
             var item = items[i];
@@ -526,16 +691,19 @@
             var downloadUrl = tracoorBaseUrl + '/download/' + type + '/' + item.id;
             var badgeClass = getClientBadgeClass(impl);
 
-            html += '<tr>';
-            html += '<td class="text-truncate font-monospace small" style="max-width: 0;" title="' + escapeHtml(item.node) + '">' + escapeHtml(item.node) + '</td>';
-            html += '<td><span class="badge ' + badgeClass + '">' + escapeHtml(impl) + '</span></td>';
-            html += '<td class="text-truncate small" style="max-width: 0;" title="' + escapeHtml(item.node_version) + '">' + escapeHtml(item.node_version) + '</td>';
-            html += '<td class="small">' + escapeHtml(fetchedAt) + '</td>';
-            html += '<td class="text-center"><a href="' + escapeHtml(downloadUrl) + '" class="btn btn-sm btn-outline-primary" target="_blank" title="Download trace"><i class="fas fa-download"></i></a></td>';
-            html += '</tr>';
+            html += '<div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2">';
+            html +=   '<div class="me-auto text-truncate" style="min-width: 0;">';
+            html +=     '<div class="d-flex align-items-center flex-wrap gap-2">';
+            html +=       '<span class="badge ' + badgeClass + '">' + escapeHtml(impl) + '</span>';
+            html +=       '<span class="fw-semibold font-monospace small text-truncate" title="' + escapeHtml(item.node) + '">' + escapeHtml(item.node) + '</span>';
+            html +=     '</div>';
+            html +=     '<small class="text-muted d-block text-truncate" title="' + escapeHtml(item.node_version) + '">' + escapeHtml(item.node_version) + ' · ' + escapeHtml(fetchedAt) + '</small>';
+            html +=   '</div>';
+            html +=   '<a href="' + escapeHtml(downloadUrl) + '" class="btn btn-sm btn-outline-primary" target="_blank" title="Download trace"><i class="fas fa-download me-1"></i>Download</a>';
+            html += '</div>';
           }
 
-          html += '</tbody></table></div>';
+          html += '</div>';
           return html;
         }
 
@@ -561,6 +729,16 @@
   }
   .eip7918-info-btn:hover {
     opacity: 0.8;
+  }
+  .exec-request-section {
+    padding-bottom: 0.25rem;
+  }
+  .exec-request-section > h4 {
+    color: var(--bs-secondary-color, #6c757d);
+    font-weight: 600;
+  }
+  .exec-request-section .table {
+    margin-bottom: 0;
   }
 </style>
 {{ end }}

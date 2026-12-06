@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/services"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -54,6 +54,8 @@ type APIEpochInfo struct {
 	ProposedBlocks        uint64  `json:"proposed_blocks"`
 	MissedBlocks          uint64  `json:"missed_blocks"`
 	OrphanedBlocks        uint64  `json:"orphaned_blocks"`
+	ProposedPayloads      uint64  `json:"proposed_payloads"`
+	MissedPayloads        uint64  `json:"missed_payloads"`
 	MinSyncCommitteeSize  uint64  `json:"min_sync_committee_size,omitempty"`
 	MaxSyncCommitteeSize  uint64  `json:"max_sync_committee_size,omitempty"`
 	WithdrawalRequests    uint64  `json:"withdrawal_requests,omitempty"`
@@ -151,11 +153,21 @@ func APIEpochsV1(w http.ResponseWriter, r *http.Request) {
 		// Get deposits, slashings, exits, etc. from blocks in epoch
 		specs := chainState.GetSpecs()
 		firstSlot := epoch * specs.SlotsPerEpoch
+		lastSlot := firstSlot + specs.SlotsPerEpoch - 1
+
+		// Pre-ePBS the execution payload is bundled inside the beacon block, so every
+		// canonical block carries a payload. Post-ePBS (EIP-7732) payloads are revealed
+		// separately and may be missing.
+		gloasActive := chainState.IsEip7732Enabled(phase0.Epoch(epoch))
 
 		// Get blocks for this epoch
-		blocks := services.GlobalBeaconService.GetDbBlocksForSlots(r.Context(), firstSlot, uint32(specs.SlotsPerEpoch), true, true)
+		blocks := services.GlobalBeaconService.GetDbBlocksForSlots(r.Context(), lastSlot, uint32(specs.SlotsPerEpoch), true, true)
 
 		for _, slot := range blocks {
+			if slot.Slot < firstSlot || slot.Slot > lastSlot {
+				continue
+			}
+
 			if slot.Status == dbtypes.Missing {
 				epochInfo.MissedBlocks++
 				continue
@@ -166,6 +178,12 @@ func APIEpochsV1(w http.ResponseWriter, r *http.Request) {
 
 			// Canonical block
 			epochInfo.ProposedBlocks++
+			if !gloasActive || slot.PayloadStatus == dbtypes.PayloadStatusCanonical {
+				epochInfo.ProposedPayloads++
+			} else {
+				// proposed block whose payload was not revealed (ePBS-specific failure)
+				epochInfo.MissedPayloads++
+			}
 			epochInfo.Attestations += slot.AttestationCount
 			epochInfo.Deposits += slot.DepositCount
 			epochInfo.ProposerSlashings += slot.ProposerSlashingCount

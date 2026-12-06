@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/jmoiron/sqlx"
 
 	"github.com/ethpandaops/dora/blockdb"
@@ -23,6 +23,7 @@ import (
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/indexer/beacon"
 	execindexer "github.com/ethpandaops/dora/indexer/execution"
+	"github.com/ethpandaops/dora/indexer/execution/inclusionlists"
 	syscontracts "github.com/ethpandaops/dora/indexer/execution/system_contracts"
 	"github.com/ethpandaops/dora/indexer/execution/txindexer"
 	"github.com/ethpandaops/dora/indexer/mevrelay"
@@ -33,19 +34,29 @@ import (
 )
 
 type ChainService struct {
-	ctx                  context.Context
-	logger               logrus.FieldLogger
-	consensusPool        *consensus.Pool
-	executionPool        *execution.Pool
-	beaconIndexer        *beacon.Indexer
-	validatorNames       *ValidatorNames
-	depositIndexer       *syscontracts.DepositIndexer
-	consolidationIndexer *syscontracts.ConsolidationIndexer
-	withdrawalIndexer    *syscontracts.WithdrawalIndexer
-	mevRelayIndexer      *mevrelay.MevIndexer
-	snooperManager       *snooper.SnooperManager
-	txIndexer            *txindexer.TxIndexer
-	started              bool
+	ctx                   context.Context
+	logger                logrus.FieldLogger
+	consensusPool         *consensus.Pool
+	executionPool         *execution.Pool
+	beaconIndexer         *beacon.Indexer
+	validatorNames        *ValidatorNames
+	builderNames          *BuilderNames
+	buildoorInventory     *BuildoorInventory
+	upgradoorMaintenance  *UpgradoorMaintenance
+	depositIndexer        *syscontracts.DepositIndexer
+	consolidationIndexer  *syscontracts.ConsolidationIndexer
+	withdrawalIndexer     *syscontracts.WithdrawalIndexer
+	builderDepositIndexer *syscontracts.BuilderDepositIndexer
+	builderExitIndexer    *syscontracts.BuilderExitIndexer
+	mevRelayIndexer       *mevrelay.MevIndexer
+	snooperManager        *snooper.SnooperManager
+	txIndexer             *txindexer.TxIndexer
+	inclusionListResolver *inclusionlists.Resolver
+	ensResolver           *EnsResolver
+	started               bool
+
+	depositQueueIndexes depositQueueCache[resolvedDepositQueueIndexes]
+	depositQueueAnchors depositQueueCache[dbtypes.Deposit]
 }
 
 var GlobalBeaconService *ChainService
@@ -58,12 +69,20 @@ func InitChainService(ctx context.Context, logger logrus.FieldLogger) {
 
 	// initialize client pools & indexers
 	consensusPool := consensus.NewPool(ctx, logger.WithField("service", "cl-pool"))
+	if utils.Config.Indexer.AttestationArrivals.Enabled {
+		consensusPool.EnableAttestationStream()
+	}
+
 	executionPool := execution.NewPool(ctx, logger.WithField("service", "el-pool"))
 	beaconIndexer := beacon.NewIndexer(ctx, logger.WithField("service", "cl-indexer"), consensusPool)
 	chainState := consensusPool.GetChainState()
 	validatorNames := NewValidatorNames(ctx, beaconIndexer, chainState)
+	builderNames := NewBuilderNames(ctx, beaconIndexer, chainState)
+	buildoorInventory := NewBuildoorInventory(ctx)
+	upgradoorMaintenance := NewUpgradoorMaintenance(ctx)
 	mevRelayIndexer := mevrelay.NewMevIndexer(ctx, logger.WithField("service", "mev-relay"), beaconIndexer, chainState)
 	snooperManager := snooper.NewSnooperManager(ctx, logger.WithField("service", "snooper-manager"), beaconIndexer)
+	ensResolver := NewEnsResolver(ctx, logger.WithField("service", "ens-resolver"), executionPool)
 
 	// Set execution time provider (with snooper manager access for getting execution clients)
 	beaconIndexer.SetExecutionTimeProvider(snooper.NewExecutionTimeProviderWithManager(snooperManager.GetCache(), snooperManager))
@@ -72,14 +91,18 @@ func InitChainService(ctx context.Context, logger logrus.FieldLogger) {
 	beaconIndexer.SetExecutionClientProvider(&executionClientProviderImpl{pool: executionPool})
 
 	GlobalBeaconService = &ChainService{
-		ctx:             ctx,
-		logger:          logger,
-		consensusPool:   consensusPool,
-		executionPool:   executionPool,
-		beaconIndexer:   beaconIndexer,
-		validatorNames:  validatorNames,
-		mevRelayIndexer: mevRelayIndexer,
-		snooperManager:  snooperManager,
+		ctx:                  ctx,
+		logger:               logger,
+		consensusPool:        consensusPool,
+		executionPool:        executionPool,
+		beaconIndexer:        beaconIndexer,
+		validatorNames:       validatorNames,
+		builderNames:         builderNames,
+		buildoorInventory:    buildoorInventory,
+		upgradoorMaintenance: upgradoorMaintenance,
+		mevRelayIndexer:      mevRelayIndexer,
+		snooperManager:       snooperManager,
+		ensResolver:          ensResolver,
 	}
 }
 
@@ -155,6 +178,10 @@ func applyAuthGroupToEndpoint(endpoint *types.EndpointConfig) (*types.EndpointCo
 }
 
 // StartService is used to start the beaconchain service
+func (cs *ChainService) GetUpgradeWindows(ctx context.Context, minSlot uint64, maxSlot uint64, validator *uint64) *UpgradeWindows {
+	return cs.upgradoorMaintenance.Windows(ctx, minSlot, maxSlot, validator)
+}
+
 func (cs *ChainService) StartService() error {
 	if cs.started {
 		return fmt.Errorf("service already started")
@@ -257,7 +284,7 @@ func (cs *ChainService) StartService() error {
 	// initialize blockdb if configured
 	switch utils.Config.BlockDb.Engine {
 	case "pebble":
-		err := blockdb.InitWithPebble(utils.Config.BlockDb.Pebble)
+		err := blockdb.InitWithPebble(utils.Config.BlockDb.Pebble, cs.logger)
 		if err != nil {
 			return fmt.Errorf("failed initializing pebble blockdb: %v", err)
 		}
@@ -268,8 +295,51 @@ func (cs *ChainService) StartService() error {
 			return fmt.Errorf("failed initializing s3 blockdb: %v", err)
 		}
 		cs.logger.Infof("S3 blockdb initialized at %v", utils.Config.BlockDb.S3.Bucket)
+	case "tiered":
+		err := blockdb.InitWithTiered(utils.Config.BlockDb.Pebble, utils.Config.BlockDb.S3, cs.logger)
+		if err != nil {
+			return fmt.Errorf("failed initializing tiered blockdb: %v", err)
+		}
+		cs.logger.Infof("Tiered blockdb initialized (Pebble cache: %v, S3: %v)",
+			utils.Config.BlockDb.Pebble.Path, utils.Config.BlockDb.S3.Bucket)
 	default:
 		cs.logger.Infof("Blockdb disabled")
+	}
+
+	// Provide the blockdb cache with a time->slot resolver so it can derive
+	// cutoff slots for age-based eviction of slot-keyed namespaces (exec/duties).
+	if blockdb.GlobalBlockDb != nil {
+		chainState := cs.consensusPool.GetChainState()
+		blockdb.GlobalBlockDb.SetTimeToSlotFn(func(t time.Time) uint64 {
+			return uint64(chainState.TimeToSlot(t))
+		})
+	}
+
+	// Select where the long-lived tx-hash index lives. "pebble" uses the
+	// engine-native index (pebble backend, or pinned in the tiered cache);
+	// "postgres" forces the relational el_txhash table; "auto"/"" uses native
+	// only for the pebble backend (authoritative store) and postgres otherwise
+	// (s3/tiered, where the local pebble is absent or a disposable cache).
+	// Note: reconstruction of a pruned tx needs its block root from the beacon
+	// `slots` table, which must be retained at least as long as DetailsRetention.
+	if blockdb.GlobalBlockDb != nil && blockdb.GlobalBlockDb.SupportsExecData() {
+		store := strings.ToLower(strings.TrimSpace(utils.Config.ExecutionIndexer.TxHashIndexStore))
+		useDB := false
+		switch store {
+		case "postgres", "pg", "db":
+			useDB = true
+		case "pebble":
+			if !blockdb.GlobalBlockDb.TxHashIndexNative() {
+				cs.logger.Warnf("txHashIndexStore=pebble but the %q backend has no native index; using postgres", utils.Config.BlockDb.Engine)
+				useDB = true
+			}
+		default: // auto
+			useDB = utils.Config.BlockDb.Engine != "pebble"
+		}
+		if useDB {
+			blockdb.GlobalBlockDb.SetTxHashIndex(db.NewDBTxHashIndex())
+		}
+		cs.logger.Infof("tx-hash index store: native=%v", blockdb.GlobalBlockDb.TxHashIndexNative())
 	}
 
 	// reset sync state if configured
@@ -286,17 +356,23 @@ func (cs *ChainService) StartService() error {
 		cs.logger.Warnf("Reset explorer synchronization status to epoch %v as configured! Please remove this setting again.", *utils.Config.Indexer.ResyncFromEpoch)
 	}
 
-	// await beacon pool readiness
+	// await beacon pool readiness. The indexer seeds its finalization position from the
+	// pool's finality checkpoint, so besides the chain specs a finality report from at
+	// least one client is required - without it the indexer would start at epoch 0.
 	lastLog := time.Now()
 	chainState := cs.consensusPool.GetChainState()
 	for {
 		specs := chainState.GetSpecs()
-		if specs != nil {
+		if specs != nil && chainState.HasFinalityCheckpoint() {
 			break
 		}
 
 		if time.Since(lastLog) > 10*time.Second {
-			cs.logger.Warnf("still waiting for chain specs... need at least 1 consensus client to load chain specs from.")
+			if specs == nil {
+				cs.logger.Warnf("still waiting for chain specs... need at least 1 consensus client to load chain specs from.")
+			} else {
+				cs.logger.Warnf("still waiting for finality checkpoint... need at least 1 synced consensus client to load the finality checkpoint from.")
+			}
 			lastLog = time.Now()
 		}
 
@@ -320,6 +396,10 @@ func (cs *ChainService) StartService() error {
 		cs.validatorNames.StartUpdater()
 	}()
 
+	cs.builderNames.StartUpdater()
+	cs.buildoorInventory.StartUpdater()
+	cs.upgradoorMaintenance.StartUpdater()
+
 	// start chain indexer
 	cs.beaconIndexer.StartIndexer()
 
@@ -327,6 +407,14 @@ func (cs *ChainService) StartService() error {
 	cs.depositIndexer = syscontracts.NewDepositIndexer(executionIndexerCtx)
 	cs.consolidationIndexer = syscontracts.NewConsolidationIndexer(executionIndexerCtx)
 	cs.withdrawalIndexer = syscontracts.NewWithdrawalIndexer(executionIndexerCtx)
+	cs.builderDepositIndexer = syscontracts.NewBuilderDepositIndexer(executionIndexerCtx)
+	cs.builderExitIndexer = syscontracts.NewBuilderExitIndexer(executionIndexerCtx)
+
+	// start inclusion list resolver
+	cs.inclusionListResolver = inclusionlists.NewResolver(cs.logger.WithField("service", "il-resolver"), executionIndexerCtx)
+	if err := cs.inclusionListResolver.Start(); err != nil {
+		cs.logger.WithError(err).Error("failed to start inclusion list resolver")
+	}
 
 	// start EL transaction indexer if enabled
 	if utils.Config.ExecutionIndexer.Enabled {
@@ -339,7 +427,21 @@ func (cs *ChainService) StartService() error {
 	// start MEV relay indexer
 	cs.mevRelayIndexer.StartUpdater()
 
+	// start optional ENS resolver
+	if utils.Config.EnsResolver.Enabled {
+		cs.ensResolver.StartUpdater()
+	}
+
 	return nil
+}
+
+// GetEnsResolver returns the ENS resolver service (always non-nil; a no-op when the
+// feature is disabled).
+func (bs *ChainService) GetEnsResolver() *EnsResolver {
+	if bs == nil {
+		return nil
+	}
+	return bs.ensResolver
 }
 
 func (bs *ChainService) StopService() {
@@ -383,6 +485,14 @@ func (bs *ChainService) GetWithdrawalIndexer() *syscontracts.WithdrawalIndexer {
 	return bs.withdrawalIndexer
 }
 
+func (bs *ChainService) GetBuilderDepositIndexer() *syscontracts.BuilderDepositIndexer {
+	return bs.builderDepositIndexer
+}
+
+func (bs *ChainService) GetBuilderExitIndexer() *syscontracts.BuilderExitIndexer {
+	return bs.builderExitIndexer
+}
+
 func (bs *ChainService) GetSnooperManager() *snooper.SnooperManager {
 	return bs.snooperManager
 }
@@ -420,24 +530,32 @@ func (bs *ChainService) GetSystemContractAddress(systemContract string) common.A
 }
 
 // GetSystemContractAddresses returns a map of all known system contract
-// addresses to their human-readable names. Includes deposit, withdrawal
-// request, and consolidation request contracts.
+// addresses to their human-readable labels (with EIP tags). Includes
+// deposit, withdrawal request, consolidation request, beacon roots, and
+// block hash history contracts.
 func (bs *ChainService) GetSystemContractAddresses() map[common.Address]string {
-	result := make(map[common.Address]string, 4)
+	result := make(map[common.Address]string, 5)
+
+	labels := map[string]string{
+		exerpc.WithdrawalRequestContract:     "Withdrawal Request (EIP-7002)",
+		exerpc.ConsolidationRequestContract:  "Consolidation Request (EIP-7251)",
+		exerpc.BeaconRootsContract:           "Beacon Roots (EIP-4788)",
+		exerpc.HistoryStorageContract:        "Block Hash History (EIP-2935)",
+		exerpc.BuilderDepositRequestContract: "Builder Deposit (EIP-8282)",
+		exerpc.BuilderExitRequestContract:    "Builder Exit (EIP-8282)",
+	}
 
 	execChainState := bs.GetExecutionChainState()
 	if execChainState != nil {
-		withdrawalAddr := execChainState.GetSystemContractAddress(exerpc.WithdrawalRequestContract)
-		consolidationAddr := execChainState.GetSystemContractAddress(exerpc.ConsolidationRequestContract)
-		result[withdrawalAddr] = "Withdrawal Request"
-		result[consolidationAddr] = "Consolidation Request"
+		for name, label := range labels {
+			if addr := execChainState.GetSystemContractAddress(name); addr != (common.Address{}) {
+				result[addr] = label
+			}
+		}
 	} else {
 		for name, addr := range execution.DefaultSystemContractAddresses {
-			switch name {
-			case exerpc.WithdrawalRequestContract:
-				result[addr] = "Withdrawal Request"
-			case exerpc.ConsolidationRequestContract:
-				result[addr] = "Consolidation Request"
+			if label, ok := labels[name]; ok {
+				result[addr] = label
 			}
 		}
 	}
@@ -449,9 +567,12 @@ func (bs *ChainService) GetSystemContractAddresses() map[common.Address]string {
 		if specs != nil && len(specs.DepositContractAddress) == 20 {
 			var depositAddr common.Address
 			copy(depositAddr[:], specs.DepositContractAddress)
-			result[depositAddr] = "Deposit"
+			result[depositAddr] = "Deposit Contract"
 		}
 	}
+
+	// Well-known static addresses (no on-chain config source)
+	result[common.HexToAddress("0x4e59b44847b379578588920ca78fbf26c0b4956c")] = "Arachnid CREATE2 Factory (EIP-7997)"
 
 	return result
 }
@@ -488,7 +609,47 @@ func (bs *ChainService) isCanonicalForkId(forkId uint64, canonicalForkIds []uint
 }
 
 func (bs *ChainService) GetValidatorName(index uint64) string {
+	if index&BuilderIndexFlag != 0 {
+		return bs.GetBuilderName(index)
+	}
 	return bs.validatorNames.GetValidatorName(index)
+}
+
+// GetValidatorNameAt returns the validator name assignment valid at the given slot.
+// Identical to GetValidatorName on networks without name history.
+func (bs *ChainService) GetValidatorNameAt(index uint64, slot phase0.Slot) string {
+	if index&BuilderIndexFlag != 0 {
+		return bs.GetBuilderName(index)
+	}
+	return bs.validatorNames.GetValidatorNameAt(index, slot)
+}
+
+// GetValidatorNameAtTime returns the validator name assignment valid at the given unix
+// time. Used for rows that only carry an execution layer block time instead of a slot.
+func (bs *ChainService) GetValidatorNameAtTime(index uint64, ts int64) string {
+	if index&BuilderIndexFlag != 0 {
+		return bs.GetBuilderName(index)
+	}
+	return bs.validatorNames.GetValidatorNameAtTime(index, ts)
+}
+
+// GetBuilderName returns the name of the builder currently occupying the given index. The
+// configured builder names take precedence over the names reported by buildoor instances.
+func (bs *ChainService) GetBuilderName(builderIndex uint64) string {
+	if name := bs.builderNames.GetBuilderName(builderIndex); name != "" {
+		return name
+	}
+	return bs.buildoorInventory.GetBuilderName(builderIndex)
+}
+
+// GetBuilderNameByPubkey returns the configured name of the builder with the given pubkey,
+// including builders whose index has been reused since.
+func (bs *ChainService) GetBuilderNameByPubkey(pubkey phase0.BLSPubKey) string {
+	return bs.builderNames.GetBuilderNameByPubkey(pubkey)
+}
+
+func (bs *ChainService) GetBuilderURL(builderIndex uint64) string {
+	return bs.buildoorInventory.GetBuilderURL(builderIndex)
 }
 
 func (bs *ChainService) GetValidatorNamesCount() uint64 {

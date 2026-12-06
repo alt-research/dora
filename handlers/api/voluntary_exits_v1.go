@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/services"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -159,7 +159,7 @@ func APIVoluntaryExitsV1(w http.ResponseWriter, r *http.Request) {
 			Time:           chainState.SlotToTime(phase0.Slot(voluntaryExit.SlotNumber)).Unix(),
 			Orphaned:       voluntaryExit.Orphaned,
 			ValidatorIndex: voluntaryExit.ValidatorIndex,
-			ValidatorName:  services.GlobalBeaconService.GetValidatorName(voluntaryExit.ValidatorIndex),
+			ValidatorName:  services.GlobalBeaconService.GetValidatorNameAt(voluntaryExit.ValidatorIndex, phase0.Slot(voluntaryExit.SlotNumber)),
 		}
 
 		// Get validator information

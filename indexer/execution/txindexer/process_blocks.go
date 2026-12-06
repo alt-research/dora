@@ -7,11 +7,12 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/jmoiron/sqlx"
 	"github.com/sirupsen/logrus"
 
 	"github.com/ethpandaops/dora/blockdb"
+	bdbtypes "github.com/ethpandaops/dora/blockdb/types"
 	"github.com/ethpandaops/dora/clients/execution"
 	exerpc "github.com/ethpandaops/dora/clients/execution/rpc"
 	"github.com/ethpandaops/dora/db"
@@ -28,8 +29,8 @@ const (
 type blockData struct {
 	BlockNumber       uint64
 	BlockHash         common.Hash
-	Transactions      []*types.Transaction
-	Receipts          []*types.Receipt
+	Transactions      []*txtypes.Transaction
+	Receipts          []*txtypes.Receipt
 	FeeRecipient      common.Address   // Fee recipient from beacon block
 	Withdrawals       []WithdrawalData // Withdrawals from beacon block
 	TotalPriorityFees *big.Int         // Total priority fees in the block
@@ -42,20 +43,6 @@ type blockData struct {
 	// State diffs per transaction (Mode Full + tracesEnabled only, nil otherwise).
 	// Indexed by position matching Transactions slice.
 	StateDiffResults []exerpc.StateDiffResult
-
-	// Type5FromAddresses stores From addresses for Type 5 (native AA) and Type 6 (FrameTx) transactions.
-	// Key: transaction hash, Value: From address
-	Type5FromAddresses map[common.Hash]common.Address
-
-	// Type5OriginalHashes stores the original hash for Type 5 and Type 6 transactions.
-	// Key: computed hash (from types.NewTx), Value: original hash from JSON-RPC
-	// This is needed because go-ethereum computes a different hash for these txs
-	// (it treats them as Type 2), so we need to map back to the original hash.
-	Type5OriginalHashes map[common.Hash]common.Hash
-
-	// Type5Types stores the original type for Type 5 and Type 6 transactions.
-	// Key: original hash (from JSON-RPC), Value: original type (5 for native AA, 6 for FrameTx)
-	Type5Types map[common.Hash]uint8
 }
 
 // processing stats
@@ -110,6 +97,16 @@ func (t *TxIndexer) processElBlock(ref *BlockRef) (*blockStats, error) {
 
 	data.Stats = stats
 
+	// No client left had the content some transaction's type carries, so it is indexed
+	// with the generic fields the nodes reported and nothing of what it actually does.
+	if undecodedTransactions(data.Transactions) {
+		t.logger.WithFields(logrus.Fields{
+			"slot":        ref.Slot,
+			"blockNumber": data.BlockNumber,
+			"client":      client.GetName(),
+		}).Warn("indexing transactions no client reported in full")
+	}
+
 	t.logger.WithFields(logrus.Fields{
 		"slot":         ref.Slot,
 		"blockUid":     ref.BlockUID,
@@ -141,12 +138,12 @@ func (t *TxIndexer) processElBlock(ref *BlockRef) (*blockStats, error) {
 		}
 	}
 
-	// Build trace lookup map (txHash → call trace) for O(1) access per tx
-	traceMap := make(map[common.Hash]*exerpc.CallTraceCall, len(data.TraceResults))
+	// Build trace lookup map (txHash → top-level call frames) for O(1) access per tx
+	traceMap := make(map[common.Hash][]*exerpc.CallTraceCall, len(data.TraceResults))
 	for i := range data.TraceResults {
 		tr := &data.TraceResults[i]
-		if tr.Result != nil {
-			traceMap[tr.TxHash] = tr.Result
+		if len(tr.Roots) > 0 {
+			traceMap[tr.TxHash] = tr.Roots
 		}
 	}
 
@@ -168,36 +165,38 @@ func (t *TxIndexer) processElBlock(ref *BlockRef) (*blockStats, error) {
 	// Phase 2: Process transactions (pure computation, no I/O)
 	procCtx := newTxProcessingContext(t.ctx, client, t, ref, data)
 
-	receiptIdx := 0
+	// Receipts are matched by transaction hash rather than by position: the transaction
+	// list can be sparse when a transaction fails to decode, and a receipt carries the
+	// authoritative transaction index that the tx UID is built from.
+	receiptMap := make(map[common.Hash]*txtypes.Receipt, len(data.Receipts))
+	for _, receipt := range data.Receipts {
+		receiptMap[receipt.TxHash] = receipt
+	}
+
+	unmatchedTxs := 0
 	dbCommitCallbacks := make([]dbCommitCallback, 0, len(data.Transactions))
-	for _, tx := range data.Transactions {
-		// Get the hash to use for matching receipt
-		// For Type 5 transactions, the computed hash differs from the original hash,
-		// so we need to use the original hash from the mapping
-		txHash := tx.Hash()
-		if data.Type5OriginalHashes != nil {
-			if originalHash, ok := data.Type5OriginalHashes[txHash]; ok {
-				txHash = originalHash
-			}
-		}
-
-		var receipt *types.Receipt
-		for receiptIdx < len(data.Receipts) {
-			receipt = data.Receipts[receiptIdx]
-
-			if receipt.TxHash == txHash {
-				break
-			}
-			receiptIdx++
-		}
+	for idx, tx := range data.Transactions {
+		// A transaction is only indexed together with its own receipt. Pairing it with any
+		// other receipt would file it under a foreign transaction index and attach foreign
+		// gas, status and event data to it.
+		receipt := receiptMap[tx.Hash()]
 		if receipt == nil {
-			break
+			unmatchedTxs++
+
+			t.logger.WithFields(logrus.Fields{
+				"blockNumber": data.BlockNumber,
+				"blockHash":   data.BlockHash.Hex(),
+				"txIndex":     idx,
+				"txHash":      tx.Hash().Hex(),
+				"client":      client.GetName(),
+			}).Warn("no receipt matches transaction, skipping transaction")
+
+			continue
 		}
 
 		// Look up trace for this transaction (may be nil)
-		// Use original hash for trace lookup since traces are indexed by original hash
-		callTrace := traceMap[txHash]
-		stateDiff := stateDiffMap[txHash]
+		callTrace := traceMap[tx.Hash()]
+		stateDiff := stateDiffMap[tx.Hash()]
 
 		dbCommitCallback, err := procCtx.processTransaction(tx, receipt, callTrace, stateDiff)
 		if err != nil {
@@ -206,6 +205,20 @@ func (t *TxIndexer) processElBlock(ref *BlockRef) (*blockStats, error) {
 		if dbCommitCallback != nil {
 			dbCommitCallbacks = append(dbCommitCallbacks, dbCommitCallback)
 		}
+	}
+
+	// An incomplete block is committed rather than dropped, so the indexer keeps making
+	// progress, but it must be visible: the block is stored short of transactions and
+	// nothing revisits it once it carries a status.
+	if unmatchedTxs > 0 || len(data.Transactions) != len(data.Receipts) {
+		t.logger.WithFields(logrus.Fields{
+			"blockNumber":  data.BlockNumber,
+			"blockHash":    data.BlockHash.Hex(),
+			"transactions": len(data.Transactions),
+			"receipts":     len(data.Receipts),
+			"unmatched":    unmatchedTxs,
+			"client":       client.GetName(),
+		}).Warn("block indexed with incomplete transaction set")
 	}
 
 	// Process fee recipient and withdrawals if beacon block data is available
@@ -241,7 +254,7 @@ func (t *TxIndexer) processElBlock(ref *BlockRef) (*blockStats, error) {
 	// They must be committed even if the current block's resolution failed.
 	var balanceCommitCallback dbCommitCallback
 	if t.balanceLookup != nil && t.balanceLookup.HasPendingLookups() {
-		balanceCtx, balanceCancel := context.WithTimeout(t.ctx, 30*time.Second)
+		balanceCtx, balanceCancel := context.WithTimeout(t.ctx, 45*time.Second)
 		callback, balanceErr := t.balanceLookup.ProcessPendingLookups(balanceCtx)
 		balanceCancel()
 
@@ -257,7 +270,7 @@ func (t *TxIndexer) processElBlock(ref *BlockRef) (*blockStats, error) {
 	// If block resolution failed, still commit pending balance lookups, then return error
 	if blockErr != nil {
 		if balanceCommitCallback != nil {
-			balCommitCtx, balCommitCancel := context.WithTimeout(t.ctx, 30*time.Second)
+			balCommitCtx, balCommitCancel := context.WithTimeout(t.ctx, 45*time.Second)
 			commitErr := db.RunDBTransaction(func(tx *sqlx.Tx) error {
 				return balanceCommitCallback(balCommitCtx, tx)
 			})
@@ -271,15 +284,37 @@ func (t *TxIndexer) processElBlock(ref *BlockRef) (*blockStats, error) {
 	}
 
 	// Phase 5: Commit to database (fresh context, independent of earlier phases)
-	commitCtx, commitCancel := context.WithTimeout(t.ctx, 30*time.Second)
+	commitCtx, commitCancel := context.WithTimeout(t.ctx, 45*time.Second)
 	defer commitCancel()
 
 	// Update procCtx to use commit context for getBalanceUpdates (reads from DB)
 	procCtx.ctx = commitCtx
 
+	// Build tx-hash index entries for this block. The relational store is written
+	// inside the block transaction below (atomic with el_transactions); the
+	// native (pebble) store is written post-commit (best-effort), like exec data.
+	var txHashEntries []bdbtypes.TxHashEntry
+	txHashIndexNative := false
+	if blockdb.GlobalBlockDb != nil && blockdb.GlobalBlockDb.SupportsTxHashIndex() {
+		txHashEntries = collectTxHashEntries(procCtx.txResults)
+		txHashIndexNative = blockdb.GlobalBlockDb.TxHashIndexNative()
+	}
+
 	err = db.RunDBTransaction(func(tx *sqlx.Tx) error {
 		for _, cb := range dbCommitCallbacks {
 			if err := cb(commitCtx, tx); err != nil {
+				return err
+			}
+		}
+
+		// Relational tx-hash index: atomic with the el_transactions rows just
+		// committed by the callbacks above.
+		if len(txHashEntries) > 0 && !txHashIndexNative {
+			rows := make([]dbtypes.ElTxHash, len(txHashEntries))
+			for i, e := range txHashEntries {
+				rows[i] = dbtypes.ElTxHash{Hash10: e.Prefix, TxUid: e.TxUid}
+			}
+			if err := db.InsertElTxHashes(commitCtx, tx, rows); err != nil {
 				return err
 			}
 		}
@@ -317,54 +352,41 @@ func (t *TxIndexer) processElBlock(ref *BlockRef) (*blockStats, error) {
 			}
 		}
 
-		// Insert system deposits (withdrawals and fee recipient rewards)
-		// BlockIndex 0 is reserved for fee recipients, withdrawals use 1+.
-		if len(procCtx.systemDeposits) > 0 {
-			// Resolve account IDs and create final withdrawal records
-			systemWithdrawals := make([]*dbtypes.ElWithdrawal, 0, len(procCtx.systemDeposits))
-			withdrawalIdx := uint16(1)
-			for _, pending := range procCtx.systemDeposits {
-				if pending.account.id == 0 {
-					continue // Skip if account ID not resolved
-				}
-
-				var blockIndex uint16
-				if pending.depositType == dbtypes.WithdrawalTypeFeeRecipient {
-					blockIndex = 0
-				} else {
-					blockIndex = withdrawalIdx
-					withdrawalIdx++
-				}
-
-				systemWithdrawals = append(systemWithdrawals, &dbtypes.ElWithdrawal{
-					BlockUid:   ref.BlockUID,
-					BlockIndex: blockIndex,
-					AccountID:  pending.account.id,
-					Type:       pending.depositType,
-					Amount:     pending.amount,
-					AmountRaw:  pending.amountRaw,
-					Validator:  pending.validator,
-				})
-			}
-
-			if len(systemWithdrawals) > 0 {
-				if err := db.InsertElWithdrawals(commitCtx, tx, systemWithdrawals); err != nil {
-					return fmt.Errorf("failed to insert system deposits: %w", err)
-				}
-			}
-		}
-
-		return db.InsertElBlock(commitCtx, tx, &dbtypes.ElBlock{
+		// Build el_block with fee data
+		elBlock := &dbtypes.ElBlock{
 			BlockUid:     ref.BlockUID,
 			Status:       0x01,
 			Events:       data.Stats.events,
 			Transactions: data.Stats.transactions,
 			Transfers:    data.Stats.transfers,
-		})
+		}
+
+		// Add fee recipient data to the block
+		for _, pending := range procCtx.systemDeposits {
+			if pending.account.id == 0 {
+				continue
+			}
+			accountID := pending.account.id
+			elBlock.FeeAmount = pending.amount
+			elBlock.FeeAmountRaw = pending.amountRaw
+			elBlock.FeeAccountID = &accountID
+		}
+
+		return db.InsertElBlock(commitCtx, tx, elBlock)
 	})
 
 	if err != nil {
 		return stats, fmt.Errorf("failed to insert block: %w", err)
+	}
+
+	// Native (pebble/tiered) tx-hash index: written post-commit, best-effort
+	// (Pebble cannot join the SQL transaction), mirroring the exec-data write.
+	if len(txHashEntries) > 0 && txHashIndexNative {
+		idxCtx, idxCancel := context.WithTimeout(t.ctx, 30*time.Second)
+		if err := blockdb.GlobalBlockDb.PutTxHashes(idxCtx, txHashEntries); err != nil {
+			t.logger.WithError(err).WithField("blockUid", ref.BlockUID).Warn("failed to write tx-hash index")
+		}
+		idxCancel()
 	}
 
 	// Build and write execution data object to blockdb (Mode Full only)
@@ -399,40 +421,36 @@ func (t *TxIndexer) processElBlock(ref *BlockRef) (*blockStats, error) {
 	return stats, nil
 }
 
-// processBlockRewards processes fee recipient rewards and withdrawals from beacon block data.
+// collectTxHashEntries builds tx-hash index entries from processed transaction
+// results (those that produced an el_transactions row).
+func collectTxHashEntries(results []*txProcessingResult) []bdbtypes.TxHashEntry {
+	entries := make([]bdbtypes.TxHashEntry, 0, len(results))
+	for _, result := range results {
+		if result.transaction == nil {
+			continue
+		}
+		entries = append(entries, bdbtypes.TxHashEntry{
+			Prefix: bdbtypes.HashPrefix(result.transaction.TxHash),
+			TxUid:  result.transaction.TxUid,
+		})
+	}
+	return entries
+}
+
+// processBlockRewards processes fee recipient rewards from beacon block data.
+// CL withdrawals are now handled by the beacon indexer.
 func (t *TxIndexer) processBlockRewards(procCtx *txProcessingContext, data *blockData) error {
 	// Process fee recipient if we have priority fees
 	if data.TotalPriorityFees != nil && data.TotalPriorityFees.Sign() > 0 {
 		// Ensure fee recipient account exists
 		feeRecipientAccount := procCtx.ensureAccount(data.FeeRecipient, nil, false)
 
-		// Create fee recipient withdrawal record (account ID will be resolved later)
+		// Store fee data for inclusion in el_blocks record
 		feeAmount := weiToFloat(data.TotalPriorityFees, 18) // ETH uses 18 decimals
 		procCtx.systemDeposits = append(procCtx.systemDeposits, &pendingSystemDeposit{
-			depositType: dbtypes.WithdrawalTypeFeeRecipient,
-			account:     feeRecipientAccount,
-			amount:      feeAmount,
-			amountRaw:   data.TotalPriorityFees.Bytes(),
-			validator:   nil,
-		})
-	}
-
-	// Process withdrawals if available
-	for _, withdrawal := range data.Withdrawals {
-		// Convert Gwei to Wei (1 Gwei = 10^9 Wei)
-		amountWei := new(big.Int).Mul(big.NewInt(int64(withdrawal.Amount)), big.NewInt(1e9))
-
-		// Ensure withdrawal address account exists
-		withdrawalAccount := procCtx.ensureAccount(withdrawal.Address, nil, false)
-
-		// Create withdrawal record (account ID will be resolved later)
-		withdrawalAmount := weiToFloat(amountWei, 18) // ETH uses 18 decimals
-		procCtx.systemDeposits = append(procCtx.systemDeposits, &pendingSystemDeposit{
-			depositType: dbtypes.WithdrawalTypeBeaconWithdrawal,
-			account:     withdrawalAccount,
-			amount:      withdrawalAmount,
-			amountRaw:   amountWei.Bytes(),
-			validator:   &withdrawal.Validator,
+			account:   feeRecipientAccount,
+			amount:    feeAmount,
+			amountRaw: data.TotalPriorityFees.Bytes(),
 		})
 	}
 

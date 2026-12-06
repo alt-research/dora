@@ -5,9 +5,10 @@ import (
 	"math/big"
 	"time"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
+	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/jmoiron/sqlx"
 	"github.com/sirupsen/logrus"
 
@@ -52,11 +53,13 @@ func NewWithdrawalIndexer(indexer *execution.IndexerCtx) *WithdrawalIndexer {
 		indexer,
 		indexer.Logger.WithField("contract-indexer", "withdrawals"),
 		&contractIndexerOptions[dbtypes.WithdrawalRequestTx]{
-			stateKey:        "indexer.withdrawalindexer",
-			batchSize:       batchSize,
-			contractAddress: wi.indexerCtx.GetSystemContractAddress(rpc.WithdrawalRequestContract),
-			deployBlock:     uint64(utils.Config.ExecutionApi.ElectraDeployBlock),
-			dequeueRate:     specs.MaxWithdrawalRequestsPerPayload,
+			stateKey:  "indexer.withdrawalindexer",
+			batchSize: batchSize,
+			contractAddress: func() common.Address {
+				return wi.indexerCtx.GetSystemContractAddress(rpc.WithdrawalRequestContract)
+			},
+			deployBlock: uint64(utils.Config.ExecutionApi.ElectraDeployBlock),
+			dequeueRate: specs.MaxWithdrawalRequestsPerPayload,
 
 			processFinalTx:  wi.processFinalTx,
 			processRecentTx: wi.processRecentTx,
@@ -110,13 +113,13 @@ func (wi *WithdrawalIndexer) runWithdrawalIndexerLoop() {
 
 // processFinalTx is the callback for the contract indexer to process final transactions
 // it parses the transaction and returns the corresponding withdrawal transaction
-func (wi *WithdrawalIndexer) processFinalTx(log *types.Log, tx *types.Transaction, header *types.Header, txFrom common.Address, dequeueBlock uint64, _ []*dbtypes.WithdrawalRequestTx) (*dbtypes.WithdrawalRequestTx, error) {
+func (wi *WithdrawalIndexer) processFinalTx(log *types.Log, tx *txtypes.Transaction, header *types.Header, txFrom common.Address, dequeueBlock uint64, _ []*dbtypes.WithdrawalRequestTx) (*dbtypes.WithdrawalRequestTx, error) {
 	requestTx := wi.parseRequestLog(log)
 	if requestTx == nil {
 		return nil, fmt.Errorf("invalid withdrawal log")
 	}
 
-	txTo := *tx.To()
+	txTo := txRecipient(tx, log)
 
 	requestTx.BlockTime = header.Time
 	requestTx.TxSender = txFrom[:]
@@ -128,13 +131,13 @@ func (wi *WithdrawalIndexer) processFinalTx(log *types.Log, tx *types.Transactio
 
 // processRecentTx is the callback for the contract indexer to process recent transactions
 // it parses the transaction and returns the corresponding withdrawal transaction
-func (wi *WithdrawalIndexer) processRecentTx(log *types.Log, tx *types.Transaction, header *types.Header, txFrom common.Address, dequeueBlock uint64, fork *execution.ForkWithClients, _ []*dbtypes.WithdrawalRequestTx) (*dbtypes.WithdrawalRequestTx, error) {
+func (wi *WithdrawalIndexer) processRecentTx(log *types.Log, tx *txtypes.Transaction, header *types.Header, txFrom common.Address, dequeueBlock uint64, fork *execution.ForkWithClients, _ []*dbtypes.WithdrawalRequestTx) (*dbtypes.WithdrawalRequestTx, error) {
 	requestTx := wi.parseRequestLog(log)
 	if requestTx == nil {
 		return nil, fmt.Errorf("invalid withdrawal log")
 	}
 
-	txTo := *tx.To()
+	txTo := txRecipient(tx, log)
 
 	requestTx.BlockTime = header.Time
 	requestTx.TxSender = txFrom[:]

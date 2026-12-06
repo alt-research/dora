@@ -87,79 +87,113 @@ func GetTemplateFuncs() template.FuncMap {
 	}
 
 	customFuncs := template.FuncMap{
-		"includeHTML": IncludeHTML,
-		"includeJSON": IncludeJSON,
-		"html":        func(x string) template.HTML { return template.HTML(x) },
-		"float64":     toFloat64,
-		"bigIntCmp":   func(i *big.Int, j int) int { return i.Cmp(big.NewInt(int64(j))) },
-		"mod":         func(i, j int) bool { return i%j == 0 },
-		"sub":         func(i, j int) int { return i - j },
-		"subUI64":     func(i, j uint64) uint64 { return i - j },
-		"add":         func(i, j int) int { return i + j },
-		"addI64":      func(i, j int64) int64 { return i + j },
-		"addUI64":     func(i, j uint64) uint64 { return i + j },
-		"addFloat64":  func(i, j float64) float64 { return i + j },
-		"mul":         func(i, j float64) float64 { return i * j },
-		"div":         func(i, j float64) float64 { return i / j },
-		"divInt":      func(i, j int) float64 { return float64(i) / float64(j) },
-		"nef":         func(i, j float64) bool { return i != j },
-		"gtf":         func(i, j float64) bool { return i > j },
-		"ltf":         func(i, j float64) bool { return i < j },
-		"inlist":      checkInList,
+		"includeHTML":  IncludeHTML,
+		"includeJSON":  IncludeJSON,
+		"ensNamesJson": EnsNamesJSON,
+		"assetVersion": GetAssetVersion,
+		"html":         func(x string) template.HTML { return template.HTML(x) },
+		"float64":      toFloat64,
+		"bigIntCmp":    func(i *big.Int, j int) int { return i.Cmp(big.NewInt(int64(j))) },
+		"mod":          func(i, j int) bool { return i%j == 0 },
+		"sub":          func(i, j int) int { return i - j },
+		"subUI64":      func(i, j uint64) uint64 { return i - j },
+		"add":          func(i, j int) int { return i + j },
+		"addI64":       func(i, j int64) int64 { return i + j },
+		"addUI64":      func(i, j uint64) uint64 { return i + j },
+		"addFloat64":   func(i, j float64) float64 { return i + j },
+		"mul":          func(i, j float64) float64 { return i * j },
+		"div":          func(i, j float64) float64 { return i / j },
+		"divInt":       func(i, j int) float64 { return float64(i) / float64(j) },
+		"nef":          func(i, j float64) bool { return i != j },
+		"gtf":          func(i, j float64) bool { return i > j },
+		"ltf":          func(i, j float64) bool { return i < j },
+		"inlist":       checkInList,
+		"inUint8List":  checkInUint8List,
 		"round": func(i float64, n int) float64 {
 			return math.Round(i*math.Pow10(n)) / math.Pow10(n)
 		},
-		"uint64ToTime":                 func(i uint64) time.Time { return time.Unix(int64(i), 0).UTC() },
-		"percent":                      func(i float64) float64 { return i * 100 },
-		"contains":                     strings.Contains,
-		"formatAddCommas":              FormatAddCommas,
-		"formatFloat":                  FormatFloat,
-		"formatTokenAmount":            FormatTokenAmount,
-		"formatBaseFee":                FormatBaseFee,
-		"formatBlobFeeDifference":      FormatBlobFeeDifference,
-		"formatTransactionValue":       FormatTransactionValue,
-		"formatTransactionFee":         FormatTransactionFee,
-		"formatBitlist":                FormatBitlist,
-		"formatBitvectorValidators":    formatBitvectorValidators,
-		"formatParticipation":          FormatParticipation,
-		"formatEthFromGwei":            FormatETHFromGwei,
-		"formatEthFromGweiShort":       FormatETHFromGweiShort,
-		"formatFullEthFromGwei":        FormatFullEthFromGwei,
-		"formatEthAddCommasFromGwei":   FormatETHAddCommasFromGwei,
-		"formatBytesAmount":            FormatBytesAmount,
-		"formatAmount":                 FormatAmount,
-		"formatBigAmount":              FormatBigAmount,
-		"formatAmountFormatted":        FormatAmountFormatted,
-		"formatGwei":                   FormatGweiValue,
-		"formatByteAmount":             FormatByteAmount,
-		"percentage":                   CalculatePercentage,
-		"ethBlockLink":                 FormatEthBlockLink,
-		"ethBlockHashLink":             FormatEthBlockHashLink,
-		"ethAddressLink":               FormatEthAddressLink,
-		"ethTransactionLink":           FormatEthTransactionLink,
-		"formatEthAddress":             FormatEthAddress,
-		"formatEthAddressShort":        FormatEthAddressShort,
-		"formatEthAddressShortLink":    FormatEthAddressShortLink,
-		"formatEthAddressFull":         FormatEthAddressFull,
-		"formatEthAddressFullLink":     FormatEthAddressFullLink,
-		"formatHexBytes":               FormatHexBytes,
-		"formatHexBytesShort":          FormatHexBytesShort,
-		"formatWeiAmount":              FormatWeiAmount,
-		"formatWeiDeltaAmount":         FormatWeiDeltaAmount,
-		"formatNFTTokenID":             FormatNFTTokenID,
-		"formatEthHashShort":           FormatEthHashShort,
-		"formatContractCreationLink":   FormatContractCreationLink,
-		"formatValidator":              FormatValidator,
-		"formatValidatorWithIndex":     FormatValidatorWithIndex,
-		"formatValidatorNameWithIndex": FormatValidatorNameWithIndex,
-		"formatSlashedValidator":       FormatSlashedValidator,
-		"formatWithdawalCredentials":   FormatWithdawalCredentials,
-		"formatRecentTimeShort":        FormatRecentTimeShort,
-		"formatGraffiti":               FormatGraffiti,
-		"formatRecvDelay":              FormatRecvDelay,
-		"formatPercentageAlert":        formatPercentageAlert,
-		"formatAlertNumber":            formatAlertNumber,
-		"bitwiseAnd":                   func(a, b interface{}) int64 { return toInt64(a) & toInt64(b) },
+		"uint64ToTime":                  func(i uint64) time.Time { return time.Unix(int64(i), 0).UTC() },
+		"percent":                       func(i float64) float64 { return i * 100 },
+		"contains":                      strings.Contains,
+		"formatAddCommas":               FormatAddCommas,
+		"formatFloat":                   FormatFloat,
+		"formatTokenAmount":             FormatTokenAmount,
+		"formatBaseFee":                 FormatBaseFee,
+		"formatBlobFeeDifference":       FormatBlobFeeDifference,
+		"formatTransactionValue":        FormatTransactionValue,
+		"formatTransactionFee":          FormatTransactionFee,
+		"formatBitlist":                 FormatBitlist,
+		"formatBitvectorValidators":     formatBitvectorValidators,
+		"formatParticipation":           FormatParticipation,
+		"formatEthFromGwei":             FormatETHFromGwei,
+		"formatEthFromGweiP":            FormatETHFromGweiP,
+		"formatEthFromGweiShort":        FormatETHFromGweiShort,
+		"formatFullEthFromGwei":         FormatFullEthFromGwei,
+		"formatEthAddCommasFromGwei":    FormatETHAddCommasFromGwei,
+		"formatBytesAmount":             FormatBytesAmount,
+		"formatAmount":                  FormatAmount,
+		"formatBigAmount":               FormatBigAmount,
+		"formatAmountFormatted":         FormatAmountFormatted,
+		"formatGwei":                    FormatGweiValue,
+		"formatByteAmount":              FormatByteAmount,
+		"percentage":                    CalculatePercentage,
+		"ethBlockLink":                  FormatEthBlockLink,
+		"ethBlockHashLink":              FormatEthBlockHashLink,
+		"ethAddressLink":                FormatEthAddressLink,
+		"ethAddressLinkBase":            FormatEthAddressLinkBase,
+		"ethTransactionLinkBase":        FormatEthTransactionLinkBase,
+		"ethTransactionLink":            FormatEthTransactionLink,
+		"formatEthAddress":              FormatEthAddress,
+		"formatEthAddressShort":         FormatEthAddressShort,
+		"formatEthAddressShortLink":     FormatEthAddressShortLink,
+		"formatEthAddressFull":          FormatEthAddressFull,
+		"formatEthAddressFullLink":      FormatEthAddressFullLink,
+		"formatHexBytes":                FormatHexBytes,
+		"formatHexBytesShort":           FormatHexBytesShort,
+		"formatWeiAmount":               FormatWeiAmount,
+		"formatWeiDeltaAmount":          FormatWeiDeltaAmount,
+		"formatNFTTokenID":              FormatNFTTokenID,
+		"formatEthHashShort":            FormatEthHashShort,
+		"formatContractCreationLink":    FormatContractCreationLink,
+		"formatValidator":               FormatValidator,
+		"formatValidatorWithIndex":      FormatValidatorWithIndex,
+		"formatValidatorNameWithIndex":  FormatValidatorNameWithIndex,
+		"formatProposerWithBuildSource": FormatProposerWithBuildSource,
+		"formatUpgradeMarker":           FormatUpgradeMarker,
+		"formatSlashedValidator":        FormatSlashedValidator,
+		"formatBuilder":                 FormatBuilder,
+		"formatBuilderWithIndex":        FormatBuilderWithIndex,
+		"formatInactiveBuilder":         FormatInactiveBuilder,
+		"formatBuilderWithURL":          FormatBuilderWithURL,
+		"formatBuilderWithIndexAndURL":  FormatBuilderWithIndexAndURL,
+		"formatWithdawalCredentials":    FormatWithdawalCredentials,
+		"formatRecentTimeShort":         FormatRecentTimeShort,
+		"formatArrivalMs":               FormatArrivalMs,
+		"formatGraffiti":                FormatGraffiti,
+		"formatSlotStatusTooltip":       FormatSlotStatusTooltip,
+		"formatRecvDelay":               FormatRecvDelay,
+		"formatPercentageAlert":         formatPercentageAlert,
+		"formatAlertNumber":             formatAlertNumber,
+		"isSystemContract":              IsSystemContract,
+		"getSystemContractName":         GetSystemContractName,
+		"calculateBalanceDiff":          CalculateBalanceDiff,
+		"bitwiseAnd":                    func(a, b interface{}) int64 { return toInt64(a) & toInt64(b) },
+		"formatByteSize": func(v any) template.HTML {
+			n := toInt64(v)
+			if n < 0 {
+				return template.HTML("N/A")
+			}
+			return FormatByteAmount(uint64(n))
+		},
+		"formatNumber": func(v any) template.HTML { return FormatAddCommas(uint64(toInt64(v))) },
+		"pct": func(a, b any) float64 {
+			af := toFloat64(a)
+			bf := toFloat64(b)
+			if bf == 0 {
+				return 0
+			}
+			return af / bf * 100
+		},
 	}
 
 	for k, v := range customFuncs {
@@ -176,6 +210,19 @@ func checkInList(item, list string) bool {
 			return true
 		}
 	}
+	return false
+}
+
+// checkInUint8List reports whether item is contained in list. It is used by
+// templates to render multi-select filters whose selected values are stored
+// as a uint8 slice in the page model.
+func checkInUint8List(list []uint8, item uint64) bool {
+	for _, v := range list {
+		if uint64(v) == item {
+			return true
+		}
+	}
+
 	return false
 }
 
@@ -202,6 +249,25 @@ func IncludeJSON(obj any, escapeHTML bool) template.HTML {
 		s = html.EscapeString(s)
 	}
 	return template.HTML(s)
+}
+
+// ensNamesProvider is implemented by page models that embed models.EnsNameData. The
+// return type is `any` (concretely map[string][]models.EnsNameEntry) because utils is
+// imported by types/models and must not import it back.
+type ensNamesProvider interface {
+	EnsNamesForJS() any
+}
+
+// EnsNamesJSON returns a page model's embedded ENS names as an address->entries map for
+// the client-side address swap and name callouts. It returns the Go value (not a
+// pre-marshaled string) so html/template JSON-encodes it exactly once inside the
+// <script> block — returning a marshaled string there would be double-encoded. Empty
+// map for models without names.
+func EnsNamesJSON(data any) any {
+	if provider, ok := data.(ensNamesProvider); ok {
+		return provider.EnsNamesForJS()
+	}
+	return map[string]any{}
 }
 
 func GraffitiToString(graffiti []byte) string {

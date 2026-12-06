@@ -1,5 +1,4 @@
 {{ define "layout" }}
-  {{ $buildTime := .BuildTime }}
   <!DOCTYPE html>
   <html lang="en" data-bs-theme="auto">
     <head>
@@ -21,23 +20,24 @@
       <meta property="twitter:image" content="https://{{ .Meta.Domain }}/img/logo.png" />
       <meta property="twitter:image:alt" content="The beaconchain light logo is a satellite dish expanding its signal." />
       <meta name="format-detection" content="telephone=no" />
+      <meta name="server-time" content="{{ .ServerTime }}" />
 
       <link rel="canonical" href="https://{{ .Meta.Domain }}{{ .Meta.Path }}" />
       <title>{{ .Meta.Title }}</title>
       <link rel="shortcut icon" type="image/png" href="/favicon.ico" />
 
-      <link rel="stylesheet" href="/css/bootstrap.min.css" />
-      <link rel="stylesheet" href="/css/fontawesome.min.css" />
-      <link rel="stylesheet" href="/css/fontawesome-all.min.css" />
+      <link rel="stylesheet" href="/css/bootstrap.min.css?v={{ assetVersion }}" />
+      <link rel="stylesheet" href="/css/fontawesome.min.css?v={{ assetVersion }}" />
+      <link rel="stylesheet" href="/css/fontawesome-all.min.css?v={{ assetVersion }}" />
       <link rel="preload" as="font" href="/webfonts/fa-solid-900.woff2" crossorigin />
       <link rel="preload" as="font" href="/webfonts/fa-regular-400.woff2" crossorigin />
       <link rel="preload" as="font" href="/webfonts/fa-brands-400.woff2" crossorigin />
-      <link id="app-style" rel="stylesheet" href="/css/layout.css?{{ $buildTime }}" />
+      <link id="app-style" rel="stylesheet" href="/css/layout.css?v={{ assetVersion }}" />
       {{ template "css" .Data }}
 
-      <script src="/js/jquery.min.js"></script>
-      <script src="/js/bootstrap.bundle.min.js"></script>
-      <script src="/js/color-modes.js"></script>
+      <script src="/js/jquery.min.js?v={{ assetVersion }}"></script>
+      <script src="/js/bootstrap.bundle.min.js?v={{ assetVersion }}"></script>
+      <script src="/js/color-modes.js?v={{ assetVersion }}"></script>
     </head>
     <body>
       <div class="header">
@@ -56,9 +56,10 @@
         <hr>
         {{ template "footer" . }}
       </div>
-      <script src="/js/typeahead.min.js"></script>
-      <script src="/js/clipboard.min.js"></script>
-      <script src="/js/explorer.js?{{ $buildTime }}"></script>
+      <script src="/js/typeahead.min.js?v={{ assetVersion }}"></script>
+      <script src="/js/clipboard.min.js?v={{ assetVersion }}"></script>
+      <script type="application/json" class="ens-names">{{ ensNamesJson .Data }}</script>
+      <script src="/js/explorer.js?v={{ assetVersion }}"></script>
       {{ template "js" .Data }}
     </body>
   </html>

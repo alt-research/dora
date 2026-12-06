@@ -100,27 +100,84 @@ func GetDepositTxsByIndexes(ctx context.Context, indexes []uint64) []*dbtypes.De
 		return depositTxs
 	}
 
-	var sql strings.Builder
-	args := []interface{}{}
+	// SQLite's default SQLITE_MAX_VARIABLE_NUMBER is 999 (32766 in newer
+	// builds). Chunk to stay well below that on every supported build,
+	// otherwise high-deposit-volume queries fail with
+	// "too many SQL variables".
+	const maxParams = 900
 
-	fmt.Fprint(&sql, `SELECT deposit_txs.*
-		FROM deposit_txs
-		WHERE deposit_index IN (
-	`)
-
-	for idx, index := range indexes {
-		if idx > 0 {
-			fmt.Fprintf(&sql, ", ")
+	for start := 0; start < len(indexes); start += maxParams {
+		end := start + maxParams
+		if end > len(indexes) {
+			end = len(indexes)
 		}
-		args = append(args, index)
-		fmt.Fprintf(&sql, "$%v", len(args))
-	}
-	fmt.Fprintf(&sql, ")")
+		chunk := indexes[start:end]
 
-	err := ReaderDb.SelectContext(ctx, &depositTxs, sql.String(), args...)
-	if err != nil {
-		logger.Errorf("Error while fetching deposit txs by indexes: %v", err)
-		return nil
+		var sql strings.Builder
+		args := make([]any, len(chunk))
+
+		fmt.Fprint(&sql, `SELECT deposit_txs.*
+			FROM deposit_txs
+			WHERE deposit_index IN (
+		`)
+
+		for idx, index := range chunk {
+			args[idx] = index
+		}
+		appendDollarPlaceholders(&sql, 1, len(chunk), ", ")
+		fmt.Fprintf(&sql, ")")
+
+		var chunkResult []*dbtypes.DepositTx
+		err := ReaderDb.SelectContext(ctx, &chunkResult, sql.String(), args...)
+		if err != nil {
+			logger.Errorf("Error while fetching deposit txs by indexes: %v", err)
+			return nil
+		}
+		depositTxs = append(depositTxs, chunkResult...)
+	}
+
+	return depositTxs
+}
+
+func GetDepositTxsByPublicKeys(ctx context.Context, publicKeys [][]byte) []*dbtypes.DepositTx {
+	depositTxs := []*dbtypes.DepositTx{}
+	if len(publicKeys) == 0 {
+		return depositTxs
+	}
+
+	// SQLite's default SQLITE_MAX_VARIABLE_NUMBER is 999 (32766 in newer
+	// builds). Chunk to stay well below that on every supported build,
+	// otherwise high-volume queries fail with "too many SQL variables".
+	const maxParams = 900
+
+	for start := 0; start < len(publicKeys); start += maxParams {
+		end := start + maxParams
+		if end > len(publicKeys) {
+			end = len(publicKeys)
+		}
+		chunk := publicKeys[start:end]
+
+		var sql strings.Builder
+		args := make([]any, len(chunk))
+
+		fmt.Fprint(&sql, `SELECT deposit_txs.*
+			FROM deposit_txs
+			WHERE publickey IN (
+		`)
+
+		for idx, publicKey := range chunk {
+			args[idx] = publicKey
+		}
+		appendDollarPlaceholders(&sql, 1, len(chunk), ", ")
+		fmt.Fprintf(&sql, ") ORDER BY block_number ASC, deposit_index ASC")
+
+		var chunkResult []*dbtypes.DepositTx
+		err := ReaderDb.SelectContext(ctx, &chunkResult, sql.String(), args...)
+		if err != nil {
+			logger.Errorf("Error while fetching deposit txs by public keys: %v", err)
+			return nil
+		}
+		depositTxs = append(depositTxs, chunkResult...)
 	}
 
 	return depositTxs
@@ -130,11 +187,15 @@ func GetDepositTxsFiltered(ctx context.Context, offset uint64, limit uint32, can
 	var sql strings.Builder
 	args := []any{}
 	fmt.Fprint(&sql, `
-	WITH cte AS (
-		SELECT
-			deposit_index, block_number, block_time, block_root, publickey, withdrawalcredentials, amount, signature, valid_signature, orphaned, tx_hash, tx_sender, tx_target, fork_id
 		FROM deposit_txs
 	`)
+
+	if filter.ValidatorName != "" {
+		fmt.Fprint(&sql, `
+		LEFT JOIN validators ON validators.pubkey = deposit_txs.publickey
+		LEFT JOIN validator_names ON validator_names."index" = validators.validator_index
+	`)
+	}
 
 	filterOp := "WHERE"
 	if filter.MinIndex > 0 {
@@ -164,13 +225,11 @@ func GetDepositTxsFiltered(ctx context.Context, offset uint64, limit uint32, can
 	}
 	if len(filter.PublicKeys) > 0 {
 		fmt.Fprintf(&sql, " %v publickey IN (", filterOp)
-		for i, pubKey := range filter.PublicKeys {
-			if i > 0 {
-				fmt.Fprintf(&sql, ", ")
-			}
+		start := len(args) + 1
+		for _, pubKey := range filter.PublicKeys {
 			args = append(args, pubKey)
-			fmt.Fprintf(&sql, "$%v", len(args))
 		}
+		appendDollarPlaceholders(&sql, start, len(filter.PublicKeys), ", ")
 		fmt.Fprintf(&sql, ")")
 		filterOp = "AND"
 	}
@@ -195,24 +254,15 @@ func GetDepositTxsFiltered(ctx context.Context, offset uint64, limit uint32, can
 		fmt.Fprintf(&sql, " %v amount <= $%v", filterOp, len(args))
 		filterOp = "AND"
 	}
-
-	if filter.WithOrphaned != 1 {
-		forkIdStr := make([]string, len(canonicalForkIds))
-		for i, forkId := range canonicalForkIds {
-			forkIdStr[i] = fmt.Sprintf("%v", forkId)
-		}
-		if len(forkIdStr) == 0 {
-			forkIdStr = append(forkIdStr, "0")
-		}
-
-		if filter.WithOrphaned == 0 {
-			fmt.Fprintf(&sql, " %v fork_id IN (%v)", filterOp, strings.Join(forkIdStr, ","))
-			filterOp = "AND"
-		} else if filter.WithOrphaned == 2 {
-			fmt.Fprintf(&sql, " %v fork_id NOT IN (%v)", filterOp, strings.Join(forkIdStr, ","))
-			filterOp = "AND"
-		}
+	if filter.ValidatorName != "" {
+		var namePredicate string
+		namePredicate, args = AppendValidatorNameHistoryFilter(args, "validators.validator_index", "", "deposit_txs.block_time",
+			"validator_names.name", "%"+filter.ValidatorName+"%", false)
+		fmt.Fprintf(&sql, " %v %v", filterOp, namePredicate)
+		filterOp = "AND"
 	}
+
+	appendWithOrphanedFilter(&sql, &args, &filterOp, filter.WithOrphaned, canonicalForkIds, "fork_id")
 
 	if filter.WithValid == 0 {
 		fmt.Fprintf(&sql, " %v valid_signature IN (1, 2)", filterOp)
@@ -222,35 +272,24 @@ func GetDepositTxsFiltered(ctx context.Context, offset uint64, limit uint32, can
 		filterOp = "AND"
 	}
 
+	fromClause := sql.String()
+	filterArgs := len(args)
+
+	// The page is fetched on its own so the ordering can be served from the deposit_index index;
+	// the count runs separately via countFilteredRows.
+	sql.Reset()
 	args = append(args, limit)
-	fmt.Fprintf(&sql, `) 
-	SELECT 
-		count(*) AS deposit_index, 
-		0 AS block_number, 
-		0 AS block_time, 
-		null AS block_root, 
-		null AS publickey, 
-		null AS withdrawalcredentials,
-		0 AS amount, 
-		null AS signature, 
-		0 AS valid_signature, 
-		false AS orphaned, 
-		null AS tx_hash, 
-		null AS tx_sender, 
-		null AS tx_target,
-		0 AS fork_id
-	FROM cte
-	UNION ALL SELECT * FROM (
-	SELECT * FROM cte
-	ORDER BY deposit_index DESC 
-	LIMIT $%v 
-	`, len(args))
+	fmt.Fprintf(&sql, `
+	SELECT
+		deposit_txs.deposit_index, deposit_txs.block_number, deposit_txs.block_time, deposit_txs.block_root, deposit_txs.publickey, deposit_txs.withdrawalcredentials, deposit_txs.amount, deposit_txs.signature, deposit_txs.valid_signature, deposit_txs.orphaned, deposit_txs.tx_hash, deposit_txs.tx_sender, deposit_txs.tx_target, deposit_txs.fork_id
+	%v
+	ORDER BY deposit_txs.deposit_index DESC NULLS LAST
+	LIMIT $%v`, fromClause, len(args))
 
 	if offset > 0 {
 		args = append(args, offset)
-		fmt.Fprintf(&sql, " OFFSET $%v ", len(args))
+		fmt.Fprintf(&sql, " OFFSET $%v", len(args))
 	}
-	fmt.Fprintf(&sql, ") AS t1")
 
 	depositTxs := []*dbtypes.DepositTx{}
 	err := ReaderDb.SelectContext(ctx, &depositTxs, sql.String(), args...)
@@ -259,5 +298,11 @@ func GetDepositTxsFiltered(ctx context.Context, offset uint64, limit uint32, can
 		return nil, 0, err
 	}
 
-	return depositTxs[1:], depositTxs[0].Index, nil
+	count, err := countFilteredRows(ctx, fromClause, args[:filterArgs], offset, len(depositTxs), limit)
+	if err != nil {
+		logger.Errorf("Error while counting filtered deposit txs: %v", err)
+		return nil, 0, err
+	}
+
+	return depositTxs, count, nil
 }

@@ -7,16 +7,15 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
+	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types/models"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 )
 
 // QueuedDeposits will return the "queued_deposits" page using a go template
@@ -91,7 +90,9 @@ func getQueuedDepositsPageData(pageIdx uint64, pageSize uint64, minIndex uint64,
 	}
 	pageCacheKey := fmt.Sprintf("queued_deposits:%v:%v:%v:%v:%v:%v:%v", pageIdx, pageSize, minIndex, maxIndex, publickey, minAmount, maxAmount)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
-		return buildQueuedDepositsPageData(pageCall.CallCtx, pageIdx, pageSize, minIndex, maxIndex, publickey, minAmount, maxAmount)
+		pageData, cacheTimeout := buildQueuedDepositsPageData(pageCall.CallCtx, pageIdx, pageSize, minIndex, maxIndex, publickey, minAmount, maxAmount)
+		pageCall.CacheTimeout = cacheTimeout
+		return pageData
 	})
 	if pageErr == nil && pageRes != nil {
 		resData, resOk := pageRes.(*models.QueuedDepositsPageData)
@@ -103,7 +104,7 @@ func getQueuedDepositsPageData(pageIdx uint64, pageSize uint64, minIndex uint64,
 	return pageData, pageErr
 }
 
-func buildQueuedDepositsPageData(ctx context.Context, pageIdx uint64, pageSize uint64, minIndex uint64, maxIndex uint64, publickey string, minAmount uint64, maxAmount uint64) *models.QueuedDepositsPageData {
+func buildQueuedDepositsPageData(ctx context.Context, pageIdx uint64, pageSize uint64, minIndex uint64, maxIndex uint64, publickey string, minAmount uint64, maxAmount uint64) (*models.QueuedDepositsPageData, time.Duration) {
 	chainState := services.GlobalBeaconService.GetChainState()
 	specs := chainState.GetSpecs()
 	pageData := &models.QueuedDepositsPageData{
@@ -115,6 +116,7 @@ func buildQueuedDepositsPageData(ctx context.Context, pageIdx uint64, pageSize u
 		MaxEffectiveBalance: specs.MaxEffectiveBalance,
 	}
 
+	cacheTimeout := 5 * time.Minute
 	if pageIdx == 1 {
 		pageData.IsDefaultPage = true
 	}
@@ -166,13 +168,13 @@ func buildQueuedDepositsPageData(ctx context.Context, pageIdx uint64, pageSize u
 	}
 
 	// Populate UrlParams for page jump functionality
-	pageData.UrlParams = make(map[string]string)
+	pageData.UrlParams = make([]models.UrlParam, 0)
 	for key, values := range filterArgs {
 		if len(values) > 0 {
-			pageData.UrlParams[key] = values[0]
+			pageData.UrlParams = append(pageData.UrlParams, models.UrlParam{Key: key, Value: values[0]})
 		}
 	}
-	pageData.UrlParams["c"] = fmt.Sprintf("%v", pageData.PageSize)
+	pageData.UrlParams = append(pageData.UrlParams, models.UrlParam{Key: "c", Value: fmt.Sprintf("%v", pageData.PageSize)})
 
 	pageData.FirstPageLink = fmt.Sprintf("/validators/queued_deposits?f&%v&c=%v", filterArgs.Encode(), pageData.PageSize)
 	pageData.PrevPageLink = fmt.Sprintf("/validators/queued_deposits?f&%v&c=%v&p=%v", filterArgs.Encode(), pageData.PageSize, pageData.PrevPageIndex)
@@ -207,46 +209,48 @@ func buildQueuedDepositsPageData(ctx context.Context, pageIdx uint64, pageSize u
 	for i := start; i < end; i++ {
 		queueEntry := filteredQueue[i]
 
+		wdCreds := queueEntry.PendingDeposit.WithdrawalCredentials[:]
+		isBuilder := len(wdCreds) > 0 && wdCreds[0] == 0xB0
+
+		// EpochEstimate is the churn-based epoch for normal deposits and the validator's
+		// withdrawable epoch for postponed ones; 0 means unknown.
+		var estimatedTime time.Time
+		if queueEntry.EpochEstimate > 0 {
+			estimatedTime = chainState.EpochToTime(queueEntry.EpochEstimate)
+		}
+
 		depositData := &models.QueuedDepositsPageDataDeposit{
 			QueuePosition:         queueEntry.QueuePos,
-			EstimatedTime:         chainState.EpochToTime(queueEntry.EpochEstimate),
+			EstimatedTime:         estimatedTime,
 			PublicKey:             queueEntry.PendingDeposit.Pubkey[:],
 			Amount:                uint64(queueEntry.PendingDeposit.Amount),
-			Withdrawalcredentials: queueEntry.PendingDeposit.WithdrawalCredentials[:],
+			Withdrawalcredentials: wdCreds,
+			IsBuilder:             isBuilder,
+			Postponed:             queueEntry.Postponed,
 		}
 
 		// Get validator status if exists
-		if validatorIdx, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(phase0.BLSPubKey(depositData.PublicKey)); !found {
-			depositData.ValidatorStatus = "Deposited"
-		} else {
+		owner := resolveDepositPubkeyOwner(phase0.BLSPubKey(depositData.PublicKey))
+		switch {
+		case owner.Validator != nil:
 			depositData.ValidatorExists = true
-			depositData.ValidatorIndex = uint64(validatorIdx)
-			depositData.ValidatorName = services.GlobalBeaconService.GetValidatorName(uint64(validatorIdx))
-
-			validator := services.GlobalBeaconService.GetValidatorByIndex(validatorIdx, false)
-			if strings.HasPrefix(validator.Status.String(), "pending") {
-				depositData.ValidatorStatus = "Pending"
-			} else if validator.Status == v1.ValidatorStateActiveOngoing {
-				depositData.ValidatorStatus = "Active"
-				depositData.ShowUpcheck = true
-			} else if validator.Status == v1.ValidatorStateActiveExiting {
-				depositData.ValidatorStatus = "Exiting"
-				depositData.ShowUpcheck = true
-			} else if validator.Status == v1.ValidatorStateActiveSlashed {
-				depositData.ValidatorStatus = "Slashed"
-				depositData.ShowUpcheck = true
-			} else if validator.Status == v1.ValidatorStateExitedUnslashed {
-				depositData.ValidatorStatus = "Exited"
-			} else if validator.Status == v1.ValidatorStateExitedSlashed {
-				depositData.ValidatorStatus = "Slashed"
-			} else {
-				depositData.ValidatorStatus = validator.Status.String()
-			}
+			depositData.ValidatorIndex = uint64(owner.ValidatorIndex)
+			depositData.ProjectedIndex = owner.IsProjected
+			depositData.IsBuilder = false
+			depositData.ValidatorName = services.GlobalBeaconService.GetValidatorName(uint64(owner.ValidatorIndex))
+			depositData.ValidatorStatus, depositData.ShowUpcheck = depositValidatorStatus(owner.Validator)
 
 			if depositData.ShowUpcheck {
-				depositData.UpcheckActivity = uint8(services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3))
+				depositData.UpcheckActivity = uint8(services.GlobalBeaconService.GetValidatorLiveness(owner.Validator.Index, 3))
 				depositData.UpcheckMaximum = uint8(3)
 			}
+		case owner.Builder != nil:
+			depositData.IsBuilder = true
+			depositData.ValidatorExists = true
+			depositData.ValidatorIndex = uint64(owner.BuilderIndex)
+			depositData.ValidatorStatus = depositBuilderStatus(owner.Builder, chainState.CurrentEpoch())
+		default:
+			depositData.ValidatorStatus = "Deposited"
 		}
 
 		if queueEntry.DepositIndex != nil {
@@ -256,7 +260,6 @@ func buildQueuedDepositsPageData(ctx context.Context, pageIdx uint64, pageSize u
 			if tx, txFound := txDetailsMap[depositData.Index]; txFound {
 				depositData.HasTransaction = true
 				depositData.TransactionHash = tx.TxHash
-				depositData.Withdrawalcredentials = tx.WithdrawalCredentials
 				depositData.TransactionDetails = &models.QueuedDepositsPageDataDepositTxDetails{
 					BlockNumber: tx.BlockNumber,
 					BlockHash:   fmt.Sprintf("%#x", tx.BlockRoot),
@@ -278,5 +281,14 @@ func buildQueuedDepositsPageData(ctx context.Context, pageIdx uint64, pageSize u
 	pageData.DepositsFrom = start + 1
 	pageData.DepositsTo = end
 	pageData.DepositCount = uint64(len(pageData.Deposits))
-	return pageData
+
+	ensAddrs := make([][]byte, 0, len(pageData.Deposits)*2)
+	for _, deposit := range pageData.Deposits {
+		if deposit.TransactionDetails != nil {
+			ensAddrs = appendEnsHexAddrs(ensAddrs, deposit.TransactionDetails.TxOrigin, deposit.TransactionDetails.TxTarget)
+		}
+	}
+	pageData.SetEnsNames(resolveEnsNames(ctx, ensAddrs))
+
+	return pageData, cacheTimeout
 }

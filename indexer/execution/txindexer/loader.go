@@ -3,6 +3,7 @@ package txindexer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"sort"
@@ -10,30 +11,32 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/ethereum/go-ethereum/crypto"
+	bdbtypes "github.com/ethpandaops/dora/blockdb/types"
 	"github.com/ethpandaops/dora/clients/execution"
 	exerpc "github.com/ethpandaops/dora/clients/execution/rpc"
 	"github.com/ethpandaops/dora/indexer/beacon"
 	"github.com/ethpandaops/dora/utils"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
+	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/sirupsen/logrus"
 )
 
 // fetchBlockData fetches transactions and receipts for a block with retry logic.
 func (t *TxIndexer) fetchBlockData(ctx context.Context, ref *BlockRef) (*blockData, *execution.Client, error) {
-	var transactions []*types.Transaction
+	var transactions []*txtypes.Transaction
 	var blockNumber uint64
 	var blockHash common.Hash
-	var type5FromAddresses map[common.Hash]common.Address
-	var type5OriginalHashes map[common.Hash]common.Hash
-	var type5Types map[common.Hash]uint8
+	var baseFee *big.Int
 
 	// Try to extract transactions from beacon block if available
 	if ref.Block != nil {
-		txs, bn, bh := t.extractTransactionsFromBeaconBlock(ref.Block)
+		txs, bn, bh, bf := t.extractTransactionsFromBeaconBlock(ref.Block)
 		if txs != nil {
 			transactions = txs
 			blockNumber = bn
 			blockHash = bh
+			baseFee = bf
 		}
 	}
 
@@ -50,6 +53,12 @@ func (t *TxIndexer) fetchBlockData(ctx context.Context, ref *BlockRef) (*blockDa
 
 	var lastErr error
 
+	// A client whose receipts omit the per-frame results still answers the call, so its
+	// answer is kept as a fallback while a client that reports them is looked for.
+	var fallback *blockData
+
+	var fallbackClient *execution.Client
+
 	// Retry loop for fetching data
 	for retry := 0; retry < maxRetries; retry++ {
 		// Select client (cycle through clients on retries)
@@ -59,13 +68,14 @@ func (t *TxIndexer) fetchBlockData(ctx context.Context, ref *BlockRef) (*blockDa
 
 		// Fetch transactions if not already available from beacon block
 		if transactions == nil {
-			txs, bn, bh, coinbase, wdt, type5From, type5Hashes, type5TxTypes, err := t.fetchBlockTransactions(ctx, rpcClient, ref.BlockHash)
+			txs, bn, bh, bf, coinbase, wdt, err := t.fetchBlockTransactions(ctx, rpcClient, ref.BlockHash)
 			if err != nil {
 				lastErr = fmt.Errorf("fetch transactions from %s: %w", client.GetName(), err)
 				t.logger.WithError(err).WithFields(logrus.Fields{
 					"client": client.GetName(),
 					"retry":  retry + 1,
 				}).Debug("failed to fetch transactions, retrying")
+
 				continue
 			}
 
@@ -77,20 +87,9 @@ func (t *TxIndexer) fetchBlockData(ctx context.Context, ref *BlockRef) (*blockDa
 			transactions = txs
 			blockNumber = bn
 			blockHash = bh
+			baseFee = bf
 			feeRecipient = coinbase
 			withdrawals = wdt
-			// Store Type 5 From addresses for later use (will be added to blockData)
-			if len(type5From) > 0 {
-				type5FromAddresses = type5From
-			}
-			// Store Type 5 original hash mappings
-			if len(type5Hashes) > 0 {
-				type5OriginalHashes = type5Hashes
-			}
-			// Store Type 5 original types
-			if len(type5TxTypes) > 0 {
-				type5Types = type5TxTypes
-			}
 		}
 		// blockHash is now set either from beacon block extraction or EL fetch
 
@@ -106,24 +105,125 @@ func (t *TxIndexer) fetchBlockData(ctx context.Context, ref *BlockRef) (*blockDa
 		}
 
 		// Extract additional data from beacon block if available
-		totalPriorityFees := t.calculateTotalPriorityFees(transactions, receipts)
+		totalPriorityFees := t.calculateTotalPriorityFees(transactions, receipts, baseFee)
+
+		data := &blockData{
+			BlockNumber:       blockNumber,
+			BlockHash:         blockHash,
+			Transactions:      transactions,
+			Receipts:          receipts,
+			FeeRecipient:      feeRecipient,
+			Withdrawals:       withdrawals,
+			TotalPriorityFees: totalPriorityFees,
+		}
+
+		// What a frame transaction is made of is only in the transaction, and what its
+		// frames did is only on its receipt. Clients differ on whether they report either,
+		// and an answer without them is a well-formed response rather than an error.
+		// Indexing it records the transaction without that content for good, so another
+		// client is asked first and the poorer answer only taken once none is left.
+		if retry+1 < len(clients) {
+			incompleteTxs := undecodedTransactions(transactions)
+
+			if incompleteTxs || missingFrameResults(transactions, receipts) {
+				if fallback == nil {
+					fallback = data
+					fallbackClient = client
+				}
+
+				t.logger.WithFields(logrus.Fields{
+					"client":        client.GetName(),
+					"retry":         retry + 1,
+					"incompleteTxs": incompleteTxs,
+				}).Debug("client reports incomplete frame data, trying another client")
+
+				// The frame content is part of the transaction, so another client's answer
+				// only helps if its transactions are read as well.
+				if incompleteTxs {
+					transactions = nil
+				}
+
+				continue
+			}
+		}
 
 		// Success
-		return &blockData{
-			BlockNumber:         blockNumber,
-			BlockHash:           blockHash,
-			Transactions:        transactions,
-			Receipts:            receipts,
-			FeeRecipient:        feeRecipient,
-			Withdrawals:         withdrawals,
-			TotalPriorityFees:   totalPriorityFees,
-			Type5FromAddresses:  type5FromAddresses,
-			Type5OriginalHashes: type5OriginalHashes,
-			Type5Types:          type5Types,
-		}, client, nil
+		return data, client, nil
+	}
+
+	if fallback != nil {
+		return fallback, fallbackClient, nil
 	}
 
 	return nil, nil, fmt.Errorf("all retries failed: %w", lastErr)
+}
+
+// undecodedTransaction reports whether the transaction is of a type this build can decode
+// that nonetheless arrived without the fields that type is made of.
+//
+// A client may report such a transaction without an error of its own: EIP-8141 specifies
+// no JSON-RPC encoding for a frame transaction, so one reported without its frames is a
+// well-formed object, and a blob or set-code transaction reported without the recipient
+// its type requires is a malformed one. Either way what is left decodes as a transaction
+// of an unknown type - the generic fields the node reported, and none of the type's own
+// content - so nothing the transaction does can be read off it, and nothing absent from it
+// can be taken to mean anything.
+func undecodedTransaction(tx *txtypes.Transaction) bool {
+	_, unknown := tx.Inner().(*txtypes.UnknownTx)
+
+	return unknown && txtypes.IsTxTypeSupported(tx.Type())
+}
+
+// undecodedTransactions reports whether the list holds a transaction that arrived without
+// the fields its type is made of. Another client may report the same transaction in full.
+func undecodedTransactions(transactions []*txtypes.Transaction) bool {
+	for _, tx := range transactions {
+		if undecodedTransaction(tx) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// missingFrameResults reports whether the block holds a frame transaction with no
+// per-frame results to index.
+//
+// EIP-8141 specifies no JSON-RPC encoding for those results, and clients differ on
+// whether they report them at all: an answer without them is a well-formed receipt rather
+// than an error, so the difference only shows once the receipt is decoded.
+//
+// Receipts are paired with transactions by hash, as they are when the block is processed:
+// a transaction the client reports in a shape that cannot be decoded is left out of the
+// transaction list while its receipt stays in the receipt list, so the two are not
+// index-aligned. A frame transaction with no receipt of its own has no frame results
+// either, which is the same answer as a receipt that carries none.
+func missingFrameResults(transactions []*txtypes.Transaction, receipts []*txtypes.Receipt) bool {
+	var byHash map[common.Hash]*txtypes.Receipt
+
+	for _, tx := range transactions {
+		if tx.Type() != txtypes.FrameTxType {
+			continue
+		}
+
+		if byHash == nil {
+			byHash = make(map[common.Hash]*txtypes.Receipt, len(receipts))
+			for _, receipt := range receipts {
+				byHash[receipt.TxHash] = receipt
+			}
+		}
+
+		receipt := byHash[tx.Hash()]
+		if receipt == nil {
+			return true
+		}
+
+		if extra := receipt.FrameExtra(); extra == nil || len(extra.Frames) == 0 {
+			return true
+		}
+	}
+
+	return false
 }
 
 // getClientsForBlock returns appropriate EL clients for fetching block data.
@@ -165,44 +265,82 @@ func (t *TxIndexer) getClientsForBlock(ref *BlockRef) []*execution.Client {
 }
 
 // extractTransactionsFromBeaconBlock extracts transactions from a beacon block's execution payload.
-// Returns nil if the block has no execution payload (pre-merge) or transactions cannot be extracted.
-func (t *TxIndexer) extractTransactionsFromBeaconBlock(block *beacon.Block) ([]*types.Transaction, uint64, common.Hash) {
+// Returns nil if the block has no execution payload (pre-merge, or a payload that was never
+// revealed) or if any transaction in the payload could not be decoded, in which case the caller
+// fetches the block from an EL client instead.
+//
+// This is the path a block is expected to take: the payload carries the transactions as the
+// chain itself encodes them, while an EL client describes them in a JSON shape it chooses,
+// which for a type the client renders incompletely loses what the transaction is made of.
+func (t *TxIndexer) beaconBlockPayload(block *beacon.Block) *all.ExecutionPayload {
+	if block == nil {
+		return nil
+	}
+
 	beaconBlock := block.GetBlock(t.ctx)
-	if beaconBlock == nil {
-		return nil, 0, common.Hash{}
+	if beaconBlock == nil || beaconBlock.Message == nil || beaconBlock.Message.Body == nil {
+		return nil
 	}
 
-	payload, err := beaconBlock.ExecutionPayload()
-	if err != nil || payload == nil {
-		return nil, 0, common.Hash{}
-	}
-
-	blockNumber, err := payload.BlockNumber()
-	if err != nil {
-		return nil, 0, common.Hash{}
-	}
-
-	blockHash, err := payload.BlockHash()
-	if err != nil {
-		return nil, 0, common.Hash{}
-	}
-
-	payloadTxs, err := payload.Transactions()
-	if err != nil {
-		return nil, 0, common.Hash{}
-	}
-
-	transactions := make([]*types.Transaction, 0, len(payloadTxs))
-	for _, txBytes := range payloadTxs {
-		tx := &types.Transaction{}
-		if err := tx.UnmarshalBinary(txBytes); err != nil {
-			t.logger.WithError(err).Debug("failed to unmarshal transaction from beacon block")
-			continue
+	// Up to Gloas the payload is part of the block body. From Gloas on the body commits to
+	// it with a bid and the payload is revealed in an envelope of its own, which the beacon
+	// indexer resolves while building the block index every block here has gone through.
+	payload := beaconBlock.Message.Body.ExecutionPayload
+	if payload == nil {
+		if envelope := block.GetExecutionPayload(t.ctx); envelope != nil && envelope.Message != nil {
+			payload = envelope.Message.Payload
 		}
+	}
+
+	return payload
+}
+
+// payloadBaseFee returns the payload's base fee per gas in wei. Bellatrix and Capella
+// payloads carry it as little-endian bytes, later forks as a uint256.
+func payloadBaseFee(payload *all.ExecutionPayload) *big.Int {
+	if payload.BaseFeePerGas != nil {
+		return payload.BaseFeePerGas.ToBig()
+	}
+
+	baseFee := make([]byte, len(payload.BaseFeePerGasLE))
+	for i, b := range payload.BaseFeePerGasLE {
+		baseFee[len(baseFee)-1-i] = b
+	}
+
+	return new(big.Int).SetBytes(baseFee)
+}
+
+func (t *TxIndexer) extractTransactionsFromBeaconBlock(block *beacon.Block) ([]*txtypes.Transaction, uint64, common.Hash, *big.Int) {
+	payload := t.beaconBlockPayload(block)
+	if payload == nil {
+		t.logger.WithFields(logrus.Fields{
+			"slot": block.Slot,
+			"root": fmt.Sprintf("%x", block.Root[:]),
+		}).Debug("beacon block carries no execution payload, falling back to EL client")
+
+		return nil, 0, common.Hash{}, nil
+	}
+
+	transactions := make([]*txtypes.Transaction, 0, len(payload.Transactions))
+	for idx, txBytes := range payload.Transactions {
+		tx, err := txtypes.DecodeTx(txBytes)
+		if err != nil {
+			// The payload carries a transaction this build cannot parse from its wire
+			// bytes. Keeping the rest would index the block short of transactions, so
+			// the payload is discarded in favour of asking an EL client, where a type
+			// with no decoder still yields the generic fields the node reports.
+			t.logger.WithError(err).WithFields(logrus.Fields{
+				"blockNumber": payload.BlockNumber,
+				"txIndex":     idx,
+			}).Debug("cannot decode transaction from beacon block, falling back to EL client")
+
+			return nil, 0, common.Hash{}, nil
+		}
+
 		transactions = append(transactions, tx)
 	}
 
-	return transactions, blockNumber, common.Hash(blockHash)
+	return transactions, payload.BlockNumber, common.Hash(payload.BlockHash), payloadBaseFee(payload)
 }
 
 // fetchBlockTransactions fetches transactions from an EL client using raw JSON parsing
@@ -211,10 +349,10 @@ func (t *TxIndexer) fetchBlockTransactions(
 	ctx context.Context,
 	rpcClient *exerpc.ExecutionClient,
 	blockHash []byte,
-) ([]*types.Transaction, uint64, common.Hash, common.Address, []WithdrawalData, map[common.Hash]common.Address, map[common.Hash]common.Hash, map[common.Hash]uint8, error) {
+) ([]*txtypes.Transaction, uint64, common.Hash, *big.Int, common.Address, []WithdrawalData, error) {
 	ethClient := rpcClient.GetEthClient()
 	if ethClient == nil {
-		return nil, 0, common.Hash{}, common.Address{}, nil, nil, nil, nil, fmt.Errorf("ethclient not available")
+		return nil, 0, common.Hash{}, nil, common.Address{}, nil, fmt.Errorf("ethclient not available")
 	}
 
 	hash := common.BytesToHash(blockHash)
@@ -223,112 +361,78 @@ func (t *TxIndexer) fetchBlockTransactions(
 	var raw json.RawMessage
 	err := ethClient.Client().CallContext(ctx, &raw, "eth_getBlockByHash", hash, true)
 	if err != nil {
-		return nil, 0, common.Hash{}, common.Address{}, nil, nil, nil, nil, fmt.Errorf("eth_getBlockByHash failed: %w", err)
+		return nil, 0, common.Hash{}, nil, common.Address{}, nil, fmt.Errorf("eth_getBlockByHash failed: %w", err)
 	}
 
 	// Check if block exists
 	if len(raw) == 0 || string(raw) == "null" {
-		return nil, 0, common.Hash{}, common.Address{}, nil, nil, nil, nil, fmt.Errorf("block not found")
+		return nil, 0, common.Hash{}, nil, common.Address{}, nil, fmt.Errorf("block not found")
 	}
 
 	// Parse header fields and transactions in a single pass to avoid
-	// unmarshaling the (potentially large) raw JSON twice.
+	// unmarshalling the (potentially large) raw JSON twice.
 	var block struct {
 		Number       *hexutil.Big        `json:"number"`
 		Hash         common.Hash         `json:"hash"`
 		GasLimit     *hexutil.Big        `json:"gasLimit"`
+		BaseFee      *hexutil.Big        `json:"baseFeePerGas"`
 		Coinbase     common.Address      `json:"miner"`
 		Withdrawals  []*types.Withdrawal `json:"withdrawals"`
 		Transactions []json.RawMessage   `json:"transactions"`
 	}
 	if err := json.Unmarshal(raw, &block); err != nil {
-		return nil, 0, common.Hash{}, common.Address{}, nil, nil, nil, nil, fmt.Errorf("unmarshal block: %w", err)
+		return nil, 0, common.Hash{}, nil, common.Address{}, nil, fmt.Errorf("unmarshal block: %w", err)
 	}
 
 	// Free the raw JSON now that we've parsed what we need.
 	raw = nil
 
 	if block.Number == nil {
-		return nil, 0, common.Hash{}, common.Address{}, nil, nil, nil, nil, fmt.Errorf("block number is nil")
+		return nil, 0, common.Hash{}, nil, common.Address{}, nil, fmt.Errorf("block number is nil")
 	}
 
-	transactions := make([]*types.Transaction, 0, len(block.Transactions))
-	type5FromAddresses := make(map[common.Hash]common.Address)
-	type5OriginalHashes := make(map[common.Hash]common.Hash)
-	type5Types := make(map[common.Hash]uint8)
+	// A client may answer a request for a block it does not know with
+	// another block, such as the canonical one at the same height.
+	if block.Hash != hash {
+		return nil, 0, common.Hash{}, nil, common.Address{}, nil, fmt.Errorf("block is %s, not %s", block.Hash.Hex(), hash.Hex())
+	}
 
+	transactions := make([]*txtypes.Transaction, 0, len(block.Transactions))
 	for idx, rawTx := range block.Transactions {
-		// Check transaction type for compatibility
-		var txHeader struct {
-			Type hexutil.Uint64 `json:"type"`
+		tx, derived, err := decodeBlockTransaction(rawTx)
+		if err != nil {
+			t.logger.WithError(err).WithFields(logrus.Fields{
+				"blockHash": hash.Hex(),
+				"txIndex":   idx,
+			}).Debug("skipping transaction")
+
+			continue
 		}
 
-		isValid := false
-		if err := json.Unmarshal(rawTx, &txHeader); err == nil {
-			switch txHeader.Type {
-			case types.LegacyTxType, types.AccessListTxType, types.DynamicFeeTxType,
-				types.BlobTxType, types.SetCodeTxType:
-				isValid = true
-			case 0x05:
-				// Type 5 is a native AA transaction (similar structure to Type 2 DynamicFee)
-				// We'll handle it separately below
-				isValid = true
-			case 0x06:
-				// Type 6 is EIP-8141 FrameTx (similar structure to Type 2 DynamicFee with frames)
-				// We'll handle it separately below
-				isValid = true
-			}
-		}
-
-		if !isValid {
+		if derived != (common.Hash{}) {
 			t.logger.WithFields(logrus.Fields{
-				"txIndex": idx,
-				"txType":  txHeader.Type,
-			}).Debug("skipping unsupported transaction type")
-			continue
+				"blockHash": hash.Hex(),
+				"txIndex":   idx,
+				"reported":  tx.Hash().Hex(),
+				"derived":   derived.Hex(),
+			}).Warn("transaction does not re-encode to the hash reported for it, indexing it as reported")
 		}
 
-		// Handle Type 5 (native AA) transactions separately since go-ethereum doesn't support them
-		if txHeader.Type == 0x05 {
-			tx, from, originalHash, err := t.parseType5Transaction(rawTx)
-			if err != nil {
-				t.logger.WithError(err).WithField("txIndex", idx).Debug("failed to parse Type 5 transaction")
-				continue
-			}
-			transactions = append(transactions, tx)
-			// Store From address using original hash as key
-			type5FromAddresses[originalHash] = from
-			// Store mapping from computed hash to original hash
-			type5OriginalHashes[tx.Hash()] = originalHash
-			// Store original type (always 5 for native AA)
-			type5Types[originalHash] = 0x05
-			continue
+		// A type this build can decode that did not decode arrived without the fields it
+		// is made of. It cannot be re-encoded either, so the check above says nothing
+		// about it. Whether it ends up indexed that way is decided by the caller, which
+		// asks another client first, so this notes the client's answer rather than the
+		// outcome.
+		if undecodedTransaction(tx) {
+			t.logger.WithFields(logrus.Fields{
+				"blockHash": hash.Hex(),
+				"txIndex":   idx,
+				"txHash":    tx.Hash().Hex(),
+				"txType":    tx.Type(),
+			}).Debug("client reported a transaction without the content its type carries")
 		}
 
-		// Handle Type 6 (EIP-8141 FrameTx) transactions separately since go-ethereum doesn't support them
-		if txHeader.Type == 0x06 {
-			tx, from, originalHash, err := t.parseType6Transaction(rawTx)
-			if err != nil {
-				t.logger.WithError(err).WithField("txIndex", idx).Debug("failed to parse Type 6 (FrameTx) transaction")
-				continue
-			}
-			transactions = append(transactions, tx)
-			// Store From address using original hash as key
-			type5FromAddresses[originalHash] = from
-			// Store mapping from computed hash to original hash
-			type5OriginalHashes[tx.Hash()] = originalHash
-			// Store original type (6 for FrameTx)
-			type5Types[originalHash] = 0x06
-			continue
-		}
-
-		var tx types.Transaction
-		if err := json.Unmarshal(rawTx, &tx); err != nil {
-			t.logger.WithError(err).WithField("txIndex", idx).Debug("failed to unmarshal transaction")
-			continue
-		}
-
-		transactions = append(transactions, &tx)
+		transactions = append(transactions, tx)
 	}
 
 	withdrawals := make([]WithdrawalData, 0, len(block.Withdrawals))
@@ -341,25 +445,91 @@ func (t *TxIndexer) fetchBlockTransactions(
 		})
 	}
 
-	return transactions, block.Number.ToInt().Uint64(), block.Hash, block.Coinbase, withdrawals, type5FromAddresses, type5OriginalHashes, type5Types, nil
+	var baseFee *big.Int
+	if block.BaseFee != nil {
+		baseFee = block.BaseFee.ToInt()
+	}
+
+	return transactions, block.Number.ToInt().Uint64(), block.Hash, baseFee, block.Coinbase, withdrawals, nil
+}
+
+// decodeBlockTransaction rebuilds a transaction from one entry of an eth_getBlockBy*
+// response. It returns the transaction, and the hash the decoded fields re-encode to when
+// that disagrees with the hash the client reported.
+//
+// The transaction keeps the reported hash either way: it is the chain's identity for the
+// transaction, and everything else - receipts, traces, the transaction the user follows a
+// link to - is keyed by it. A disagreement means this build encodes the transaction
+// differently from the client that produced it, which says nothing about which of the two
+// is right, so it is reported and the transaction is indexed as reported rather than
+// dropped. Fields the decoder derives rather than reads - the sender recovered from the
+// signature, whether the transaction creates a contract - may be wrong in that case.
+//
+// A transaction of a type this build has no decoder for carries only the generic fields
+// the node reported and cannot be re-encoded, so there is nothing to compare.
+func decodeBlockTransaction(rawTx json.RawMessage) (*txtypes.Transaction, common.Hash, error) {
+	tx, err := exerpc.DecodeReportedTransaction(rawTx)
+	if err != nil {
+		return nil, common.Hash{}, fmt.Errorf("unmarshal transaction: %w", err)
+	}
+
+	encoded, err := tx.MarshalBinary()
+	if err != nil {
+		return tx, common.Hash{}, nil
+	}
+
+	if derived := crypto.Keccak256Hash(encoded); derived != tx.Hash() {
+		return tx, derived, nil
+	}
+
+	return tx, common.Hash{}, nil
 }
 
 // fetchBlockReceipts fetches receipts for a block from an EL client.
+//
+// The response is decoded from raw JSON rather than through the typed ethclient so that
+// type-specific receipt content survives: an EIP-8141 frame transaction reports its result
+// per frame, and names the payer that actually settled it, neither of which a
+// go-ethereum receipt can hold.
 func (t *TxIndexer) fetchBlockReceipts(
 	ctx context.Context,
 	rpcClient *exerpc.ExecutionClient,
 	blockHash common.Hash,
-) ([]*types.Receipt, error) {
+) ([]*txtypes.Receipt, error) {
 	ethClient := rpcClient.GetEthClient()
 	if ethClient == nil {
 		return nil, fmt.Errorf("ethclient not available")
 	}
 
-	receipts, err := ethClient.BlockReceipts(ctx, rpc.BlockNumberOrHash{
-		BlockHash: &blockHash,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("BlockReceipts failed: %w", err)
+	var raw json.RawMessage
+	if err := ethClient.Client().CallContext(ctx, &raw, "eth_getBlockReceipts", blockHash); err != nil {
+		return nil, fmt.Errorf("eth_getBlockReceipts failed: %w", err)
+	}
+
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, fmt.Errorf("block receipts not found")
+	}
+
+	var rows []json.RawMessage
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, fmt.Errorf("unmarshal block receipts: %w", err)
+	}
+	receipts := make([]*txtypes.Receipt, 0, len(rows))
+	for index, row := range rows {
+		receipt, err := exerpc.DecodeReportedReceipt(row)
+		if err != nil {
+			return nil, fmt.Errorf("unmarshal block receipt %d: %w", index, err)
+		}
+		receipts = append(receipts, receipt)
+	}
+
+	// A client that does not know the block may answer with the receipts of
+	// the canonical block at the same height. Those belong to other
+	// transactions, apart from the ones both blocks happen to share.
+	for _, receipt := range receipts {
+		if receipt.BlockHash != (common.Hash{}) && receipt.BlockHash != blockHash {
+			return nil, fmt.Errorf("block receipts are for block %s, not %s", receipt.BlockHash.Hex(), blockHash.Hex())
+		}
 	}
 
 	return receipts, nil
@@ -367,29 +537,16 @@ func (t *TxIndexer) fetchBlockReceipts(
 
 // extractBeaconBlockData extracts fee recipient and withdrawals from beacon block.
 func (t *TxIndexer) extractBeaconBlockData(block *beacon.Block) (common.Address, []WithdrawalData) {
-	if block == nil {
-		return common.Address{}, nil
-	}
-
-	beaconBlock := block.GetBlock(t.ctx)
-	if beaconBlock == nil {
-		return common.Address{}, nil
-	}
-
 	var feeRecipient common.Address
 	var withdrawals []WithdrawalData
 
 	// Extract fee recipient from execution payload
-	payload, err := beaconBlock.ExecutionPayload()
-	if err == nil && payload != nil {
-		if recipient, err := payload.FeeRecipient(); err == nil {
-			feeRecipient = common.Address(recipient)
-		}
+	if payload := t.beaconBlockPayload(block); payload != nil {
+		feeRecipient = common.Address(payload.FeeRecipient)
 
-		// Extract withdrawals
-		if beaconWithdrawals, err := payload.Withdrawals(); err == nil && beaconWithdrawals != nil {
-			withdrawals = make([]WithdrawalData, 0, len(beaconWithdrawals))
-			for _, w := range beaconWithdrawals {
+		if len(payload.Withdrawals) > 0 {
+			withdrawals = make([]WithdrawalData, 0, len(payload.Withdrawals))
+			for _, w := range payload.Withdrawals {
 				withdrawals = append(withdrawals, WithdrawalData{
 					Index:     uint64(w.Index),
 					Validator: uint64(w.ValidatorIndex),
@@ -403,45 +560,43 @@ func (t *TxIndexer) extractBeaconBlockData(block *beacon.Block) (common.Address,
 	return feeRecipient, withdrawals
 }
 
-// calculateTotalPriorityFees calculates the total priority fees paid in the block.
-func (t *TxIndexer) calculateTotalPriorityFees(transactions []*types.Transaction, receipts []*types.Receipt) *big.Int {
-	if len(transactions) != len(receipts) {
-		return big.NewInt(0)
+// calculateTotalPriorityFees sums the priority fees the block's transactions paid to
+// the fee recipient: (effective gas price - base fee) x gas used per transaction, which
+// is the tip of a dynamic-fee transaction capped by its fee cap and the price above the
+// base fee of a legacy one. Receipts are matched by hash; a transaction without its
+// receipt or a receipt without its effective gas price contributes nothing.
+func (t *TxIndexer) calculateTotalPriorityFees(transactions []*txtypes.Transaction, receipts []*txtypes.Receipt, baseFee *big.Int) *big.Int {
+	receiptMap := make(map[common.Hash]*txtypes.Receipt, len(receipts))
+	for _, receipt := range receipts {
+		receiptMap[receipt.TxHash] = receipt
 	}
 
-	totalPriorityFees := big.NewInt(0)
+	if baseFee == nil {
+		baseFee = new(big.Int)
+	}
 
-	for i, tx := range transactions {
-		receipt := receipts[i]
-		if receipt.TxHash != tx.Hash() {
-			// Receipts and transactions don't match, skip calculation
+	totalPriorityFees := new(big.Int)
+	for _, tx := range transactions {
+		receipt := receiptMap[tx.Hash()]
+		if receipt == nil || receipt.EffectiveGasPrice == nil {
 			continue
 		}
 
-		// Calculate priority fee = min(tip, gasFeeCap - baseFee) * gasUsed
-		// For legacy transactions, priority fee = 0
-		if tx.GasTipCap() != nil && tx.GasFeeCap() != nil {
-			// EIP-1559+ transaction
-			tipCap := tx.GasTipCap()
-
-			// Priority fee per gas = min(tipCap, gasFeeCap - baseFee)
-			// Since we don't have baseFee here, we use the effective gas price from receipt
-			// effectiveGasPrice = baseFee + min(tipCap, gasFeeCap - baseFee)
-			// So: priorityFeePerGas = effectiveGasPrice - baseFee
-			// But without baseFee, we approximate with tipCap (which is the max priority fee)
-			priorityFeePerGas := new(big.Int).Set(tipCap)
-
-			// Total priority fee for this transaction
-			txPriorityFee := new(big.Int).Mul(priorityFeePerGas, big.NewInt(int64(receipt.GasUsed)))
-			totalPriorityFees.Add(totalPriorityFees, txPriorityFee)
+		priorityFeePerGas := new(big.Int).Sub(receipt.EffectiveGasPrice, baseFee)
+		if priorityFeePerGas.Sign() <= 0 {
+			continue
 		}
+
+		txPriorityFee := priorityFeePerGas.Mul(priorityFeePerGas, new(big.Int).SetUint64(receipt.GasUsed))
+		totalPriorityFees.Add(totalPriorityFees, txPriorityFee)
 	}
 
 	return totalPriorityFees
 }
 
 // fetchBlockTraces fetches call traces for a block using debug_traceBlockByHash.
-// Tries the primary client first, then retries with up to 2 other clients on failure.
+// Tries the primary client first (unless Besu), then other clients in priority order.
+// Besu clients are de-prioritized due to high resource usage for trace calls.
 // Returns nil (no error) if traces are not configured or if all clients fail,
 // allowing the block to proceed with events only.
 func (t *TxIndexer) fetchBlockTraces(
@@ -456,31 +611,55 @@ func (t *TxIndexer) fetchBlockTraces(
 
 	clients := t.getTraceClients(primaryClient, ref)
 
-	for i, client := range clients {
-		results, err := client.GetRPCClient().TraceBlockByHash(ctx, blockHash)
-		if err != nil {
-			t.logger.WithError(err).WithFields(logrus.Fields{
-				"blockHash": blockHash.Hex(),
-				"client":    client.GetName(),
-				"attempt":   i + 1,
-			}).Debug("failed to fetch block traces, trying next client")
+	var lastErr error
 
-			continue
+	for i, client := range clients {
+		results, err := client.GetRPCClient().TraceBlockByHash(
+			ctx, blockHash, bdbtypes.TracePayloadLimit,
+		)
+		if err == nil {
+			return results, nil
 		}
 
-		return results, nil
+		lastErr = err
+
+		t.logger.WithError(err).WithFields(logrus.Fields{
+			"blockHash": blockHash.Hex(),
+			"client":    client.GetName(),
+			"attempt":   i + 1,
+		}).Debug("failed to fetch block traces, trying next client")
+
+		if !shouldRetryOnOtherClient(ctx, err) {
+			break
+		}
 	}
 
-	t.logger.WithField("blockHash", blockHash.Hex()).Warn(
-		"all clients failed to fetch block traces, proceeding without traces",
+	t.logger.WithError(lastErr).WithField("blockHash", blockHash.Hex()).Warn(
+		"could not fetch block traces, proceeding without traces",
 	)
 
 	return nil, nil
 }
 
+// shouldRetryOnOtherClient reports whether a failed tracer call is worth
+// repeating against another client. A cancelled context means the deadline
+// shared by all attempts is already gone, and a decode failure means the
+// response arrived but could not be parsed - the next client returns the same
+// shape and would only burn another timeout on it.
+func shouldRetryOnOtherClient(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+
+	var decodeErr *exerpc.ResponseDecodeError
+
+	return !errors.As(err, &decodeErr)
+}
+
 // fetchBlockStateDiffs fetches per-tx state diffs (storage changes) for a block
 // using debug_traceBlockByHash with prestateTracer in diffMode.
-// Tries the primary client first, then retries with up to 2 other clients on failure.
+// Tries the primary client first (unless Besu), then other clients in priority order.
+// Besu clients are de-prioritized due to high resource usage for trace calls.
 // Returns nil (no error) if traces are not configured or if all clients fail,
 // allowing the block to proceed without state diffs.
 func (t *TxIndexer) fetchBlockStateDiffs(
@@ -495,30 +674,38 @@ func (t *TxIndexer) fetchBlockStateDiffs(
 
 	clients := t.getTraceClients(primaryClient, ref)
 
+	var lastErr error
+
 	for i, client := range clients {
 		results, err := client.GetRPCClient().TraceBlockStateDiffsByHash(ctx, blockHash)
-		if err != nil {
-			t.logger.WithError(err).WithFields(logrus.Fields{
-				"blockHash": blockHash.Hex(),
-				"client":    client.GetName(),
-				"attempt":   i + 1,
-			}).Debug("failed to fetch block state diffs, trying next client")
-
-			continue
+		if err == nil {
+			return results, nil
 		}
 
-		return results, nil
+		lastErr = err
+
+		t.logger.WithError(err).WithFields(logrus.Fields{
+			"blockHash": blockHash.Hex(),
+			"client":    client.GetName(),
+			"attempt":   i + 1,
+		}).Debug("failed to fetch block state diffs, trying next client")
+
+		if !shouldRetryOnOtherClient(ctx, err) {
+			break
+		}
 	}
 
-	t.logger.WithField("blockHash", blockHash.Hex()).Warn(
-		"all clients failed to fetch block state diffs, proceeding without state diffs",
+	t.logger.WithError(lastErr).WithField("blockHash", blockHash.Hex()).Warn(
+		"could not fetch block state diffs, proceeding without state diffs",
 	)
 
 	return nil, nil
 }
 
-// getTraceClients returns clients to try for trace fetching: the primary client
-// first, then up to 2 additional clients sorted by priority.
+// getTraceClients returns clients to try for trace fetching.
+// The primary client is preferred first (since it already has block data loaded),
+// unless it's a Besu client - in which case it's used as the last option.
+// Besu clients are de-prioritized due to high resource usage for trace calls.
 func (t *TxIndexer) getTraceClients(
 	primaryClient *execution.Client,
 	ref *BlockRef,
@@ -527,224 +714,70 @@ func (t *TxIndexer) getTraceClients(
 
 	allClients := t.getClientsForBlock(ref)
 
-	sort.Slice(allClients, func(i, j int) bool {
-		return t.indexerCtx.SortClients(allClients[i], allClients[j], false)
-	})
-
-	clients := make([]*execution.Client, 0, maxTraceClients)
-	clients = append(clients, primaryClient)
+	// Separate clients into non-Besu and Besu lists (excluding primaryClient).
+	// Besu clients are de-prioritized for trace calls due to high resource usage.
+	nonBesuClients := make([]*execution.Client, 0, len(allClients))
+	besuClients := make([]*execution.Client, 0)
 
 	for _, c := range allClients {
-		if len(clients) >= maxTraceClients {
+		if c == primaryClient {
+			continue
+		}
+
+		if c.GetClientType() == execution.BesuClient {
+			besuClients = append(besuClients, c)
+		} else {
+			nonBesuClients = append(nonBesuClients, c)
+		}
+	}
+
+	// Sort each list by priority.
+	sort.Slice(nonBesuClients, func(i, j int) bool {
+		return t.indexerCtx.SortClients(nonBesuClients[i], nonBesuClients[j], false)
+	})
+	sort.Slice(besuClients, func(i, j int) bool {
+		return t.indexerCtx.SortClients(besuClients[i], besuClients[j], false)
+	})
+
+	// Build result list based on whether primaryClient is Besu or not.
+	// Primary client is always included since it's the only one guaranteed to have the block.
+	clients := make([]*execution.Client, 0, maxTraceClients)
+	primaryIsBesu := primaryClient.GetClientType() == execution.BesuClient
+
+	// If primary is not Besu, use it first.
+	if !primaryIsBesu {
+		clients = append(clients, primaryClient)
+	}
+
+	// Determine how many slots to fill before adding primary (if Besu).
+	// Reserve one slot for primary if it's Besu so it's always included.
+	fillLimit := maxTraceClients
+	if primaryIsBesu {
+		fillLimit = maxTraceClients - 1
+	}
+
+	// Add non-Besu clients.
+	for _, c := range nonBesuClients {
+		if len(clients) >= fillLimit {
 			break
 		}
 
-		if c != primaryClient {
-			clients = append(clients, c)
+		clients = append(clients, c)
+	}
+
+	// Add Besu clients (excluding primary - handled separately).
+	for _, c := range besuClients {
+		if len(clients) >= fillLimit {
+			break
 		}
+
+		clients = append(clients, c)
+	}
+
+	// If primary is Besu, add it as the last option.
+	if primaryIsBesu {
+		clients = append(clients, primaryClient)
 	}
 
 	return clients
-}
-
-// parseType5Transaction parses a Type 5 (native AA) transaction.
-// Type 5 has a similar structure to Type 2 (DynamicFee) but with type 0x05.
-// go-ethereum doesn't natively support Type 5, so we parse it manually.
-// Returns the transaction, From address, original hash, and error.
-// Note: The returned transaction's Hash() will be different from the original hash
-// because go-ethereum computes it as Type 2. Use the returned originalHash for matching.
-func (t *TxIndexer) parseType5Transaction(rawTx json.RawMessage) (*types.Transaction, common.Address, common.Hash, error) {
-	var txData struct {
-		Hash                 *common.Hash        `json:"hash"`
-		ChainID              *hexutil.Big        `json:"chainId"`
-		Nonce                hexutil.Uint64      `json:"nonce"`
-		Gas                  hexutil.Uint64      `json:"gas"`
-		GasPrice             *hexutil.Big        `json:"gasPrice"`
-		MaxFeePerGas         *hexutil.Big        `json:"maxFeePerGas"`
-		MaxPriorityFeePerGas *hexutil.Big        `json:"maxPriorityFeePerGas"`
-		Value                *hexutil.Big        `json:"value"`
-		Input                hexutil.Bytes       `json:"input"`
-		From                 common.Address      `json:"from"`
-		To                   *common.Address     `json:"to"`
-		AccessList           types.AccessList    `json:"accessList"`
-		V                    *hexutil.Big        `json:"v"`
-		R                    *hexutil.Big        `json:"r"`
-		S                    *hexutil.Big        `json:"s"`
-		YParity              *hexutil.Uint64     `json:"yParity"`
-	}
-
-	if err := json.Unmarshal(rawTx, &txData); err != nil {
-		return nil, common.Address{}, common.Hash{}, fmt.Errorf("unmarshal Type 5 tx: %w", err)
-	}
-
-	// Get original hash from JSON
-	var originalHash common.Hash
-	if txData.Hash != nil {
-		originalHash = *txData.Hash
-	}
-
-	// Build a DynamicFeeTx (Type 2) structure, then we'll modify the type
-	chainID := big.NewInt(0)
-	if txData.ChainID != nil {
-		chainID = txData.ChainID.ToInt()
-	}
-
-	value := big.NewInt(0)
-	if txData.Value != nil {
-		value = txData.Value.ToInt()
-	}
-
-	gasFeeCap := big.NewInt(0)
-	if txData.MaxFeePerGas != nil {
-		gasFeeCap = txData.MaxFeePerGas.ToInt()
-	}
-
-	tip := big.NewInt(0)
-	if txData.MaxPriorityFeePerGas != nil {
-		tip = txData.MaxPriorityFeePerGas.ToInt()
-	}
-
-	// Create the inner DynamicFeeTx
-	inner := &types.DynamicFeeTx{
-		ChainID:    chainID,
-		Nonce:      uint64(txData.Nonce),
-		GasFeeCap:  gasFeeCap,
-		GasTipCap:  tip,
-		Gas:        uint64(txData.Gas),
-		To:         txData.To,
-		Value:      value,
-		Data:       txData.Input,
-		AccessList: txData.AccessList,
-	}
-
-	// Set signature values (may be 0 for native AA transactions)
-	v := big.NewInt(0)
-	r := big.NewInt(0)
-	s := big.NewInt(0)
-	if txData.V != nil {
-		v = txData.V.ToInt()
-	}
-	if txData.R != nil {
-		r = txData.R.ToInt()
-	}
-	if txData.S != nil {
-		s = txData.S.ToInt()
-	}
-
-	// Create the transaction with Type 5 by using types.NewTx with a custom wrapper
-	// Since go-ethereum doesn't support Type 5, we create a Type 2 transaction first
-	// The type field will be set correctly when marshaling
-	tx := types.NewTx(inner)
-
-	// Re-sign with the provided signature values (or zeros for AA)
-	if v.Sign() != 0 || r.Sign() != 0 || s.Sign() != 0 {
-		tx, _ = tx.WithSignature(types.NewLondonSigner(chainID), append(
-			append(r.Bytes(), s.Bytes()...),
-			byte(v.Int64()-27),
-		))
-	}
-
-	return tx, txData.From, originalHash, nil
-}
-
-// parseType6Transaction parses a Type 6 (EIP-8141 FrameTx) transaction.
-// Type 6 has a similar structure to Type 2 (DynamicFee) but with type 0x06 and optional frames field.
-// go-ethereum doesn't natively support Type 6, so we parse it manually.
-// Returns the transaction, From address, original hash, and error.
-// Note: The returned transaction's Hash() will be different from the original hash
-// because go-ethereum computes it as Type 2. Use the returned originalHash for matching.
-func (t *TxIndexer) parseType6Transaction(rawTx json.RawMessage) (*types.Transaction, common.Address, common.Hash, error) {
-	var txData struct {
-		Hash                 *common.Hash        `json:"hash"`
-		ChainID              *hexutil.Big        `json:"chainId"`
-		Nonce                hexutil.Uint64      `json:"nonce"`
-		Gas                  hexutil.Uint64      `json:"gas"`
-		GasPrice             *hexutil.Big        `json:"gasPrice"`
-		MaxFeePerGas         *hexutil.Big        `json:"maxFeePerGas"`
-		MaxPriorityFeePerGas *hexutil.Big        `json:"maxPriorityFeePerGas"`
-		Value                *hexutil.Big        `json:"value"`
-		Input                hexutil.Bytes       `json:"input"`
-		From                 common.Address      `json:"from"`
-		To                   *common.Address     `json:"to"`
-		AccessList           types.AccessList    `json:"accessList"`
-		V                    *hexutil.Big        `json:"v"`
-		R                    *hexutil.Big        `json:"r"`
-		S                    *hexutil.Big        `json:"s"`
-		YParity              *hexutil.Uint64     `json:"yParity"`
-		Frames               json.RawMessage     `json:"frames"` // EIP-8141 frames field (preserved but not parsed)
-	}
-
-	if err := json.Unmarshal(rawTx, &txData); err != nil {
-		return nil, common.Address{}, common.Hash{}, fmt.Errorf("unmarshal Type 6 (FrameTx) tx: %w", err)
-	}
-
-	// Get original hash from JSON
-	var originalHash common.Hash
-	if txData.Hash != nil {
-		originalHash = *txData.Hash
-	}
-
-	// Build a DynamicFeeTx (Type 2) structure as a proxy for the FrameTx
-	// The frames field is preserved in the raw JSON but go-ethereum doesn't understand it
-	chainID := big.NewInt(0)
-	if txData.ChainID != nil {
-		chainID = txData.ChainID.ToInt()
-	}
-
-	value := big.NewInt(0)
-	if txData.Value != nil {
-		value = txData.Value.ToInt()
-	}
-
-	gasFeeCap := big.NewInt(0)
-	if txData.MaxFeePerGas != nil {
-		gasFeeCap = txData.MaxFeePerGas.ToInt()
-	}
-
-	tip := big.NewInt(0)
-	if txData.MaxPriorityFeePerGas != nil {
-		tip = txData.MaxPriorityFeePerGas.ToInt()
-	}
-
-	// Create the inner DynamicFeeTx
-	inner := &types.DynamicFeeTx{
-		ChainID:    chainID,
-		Nonce:      uint64(txData.Nonce),
-		GasFeeCap:  gasFeeCap,
-		GasTipCap:  tip,
-		Gas:        uint64(txData.Gas),
-		To:         txData.To,
-		Value:      value,
-		Data:       txData.Input,
-		AccessList: txData.AccessList,
-	}
-
-	// Set signature values (may be 0 for some FrameTx)
-	v := big.NewInt(0)
-	r := big.NewInt(0)
-	s := big.NewInt(0)
-	if txData.V != nil {
-		v = txData.V.ToInt()
-	}
-	if txData.R != nil {
-		r = txData.R.ToInt()
-	}
-	if txData.S != nil {
-		s = txData.S.ToInt()
-	}
-
-	// Create the transaction with Type 2 as a proxy
-	// Since go-ethereum doesn't support Type 6, we create a Type 2 transaction
-	// The original hash is preserved for correct identification
-	tx := types.NewTx(inner)
-
-	// Re-sign with the provided signature values (or zeros)
-	if v.Sign() != 0 || r.Sign() != 0 || s.Sign() != 0 {
-		tx, _ = tx.WithSignature(types.NewLondonSigner(chainID), append(
-			append(r.Bytes(), s.Bytes()...),
-			byte(v.Int64()-27),
-		))
-	}
-
-	return tx, txData.From, originalHash, nil
 }

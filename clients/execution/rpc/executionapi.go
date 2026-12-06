@@ -2,17 +2,19 @@ package rpc
 
 import (
 	"context"
-	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"net/url"
 	"strconv"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/p2p"
 	"github.com/ethereum/go-ethereum/rpc"
+	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/sirupsen/logrus"
 	"golang.org/x/crypto/ssh"
 
@@ -193,13 +195,26 @@ func (ec *ExecutionClient) UninstallBlockFilter(ctx context.Context, filterId Bl
 	return result, err
 }
 
-func (ec *ExecutionClient) GetLatestHeader(ctx context.Context) (*types.Header, error) {
-	header, err := ec.ethClient.HeaderByNumber(ctx, nil)
-	if err != nil {
-		return nil, err
+// GetLatestHead returns the latest block's number and hash as reported by the
+// execution node. The hash is read from the node's response rather than
+// recomputed from the header locally, which would be wrong whenever the header
+// carries fields the local go-ethereum types do not know about.
+func (ec *ExecutionClient) GetLatestHead(ctx context.Context) (uint64, common.Hash, error) {
+	var head struct {
+		Number *hexutil.Big `json:"number"`
+		Hash   common.Hash  `json:"hash"`
 	}
 
-	return header, nil
+	err := ec.rpcClient.CallContext(ctx, &head, "eth_getBlockByNumber", "latest", false)
+	if err != nil {
+		return 0, common.Hash{}, err
+	}
+
+	if head.Number == nil {
+		return 0, common.Hash{}, fmt.Errorf("no latest block returned")
+	}
+
+	return head.Number.ToInt().Uint64(), head.Hash, nil
 }
 
 func (ec *ExecutionClient) GetLatestBlock(ctx context.Context) (*types.Block, error) {
@@ -246,308 +261,62 @@ func (ec *ExecutionClient) GetBalanceAt(ctx context.Context, wallet common.Addre
 	return ec.ethClient.BalanceAt(ctx, wallet, blockNumber)
 }
 
-func (ec *ExecutionClient) GetTransactionReceipt(ctx context.Context, txHash common.Hash) (*types.Receipt, error) {
-	return ec.ethClient.TransactionReceipt(ctx, txHash)
+// GetTransactionByHash looks up a single transaction and reports whether it is still
+// pending.
+//
+// The response is decoded from raw JSON rather than through the typed ethclient: a
+// transaction of a type go-ethereum cannot represent - an EIP-8141 frame transaction,
+// or whatever the next fork adds - still yields the fields the node reported instead of
+// failing the lookup outright.
+func (ec *ExecutionClient) GetTransactionByHash(ctx context.Context, txHash common.Hash) (*txtypes.Transaction, bool, error) {
+	var raw json.RawMessage
+	if err := ec.rpcClient.CallContext(ctx, &raw, "eth_getTransactionByHash", txHash); err != nil {
+		return nil, false, fmt.Errorf("eth_getTransactionByHash failed: %w", err)
+	}
+
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, false, fmt.Errorf("transaction %s not found", txHash.Hex())
+	}
+
+	tx, err := DecodeReportedTransaction(raw)
+	if err != nil {
+		return nil, false, fmt.Errorf("unmarshal transaction %s: %w", txHash.Hex(), err)
+	}
+
+	// A transaction that names no block has not been included yet.
+	var inclusion struct {
+		BlockHash *common.Hash `json:"blockHash"`
+	}
+	if err := json.Unmarshal(raw, &inclusion); err != nil {
+		return nil, false, fmt.Errorf("unmarshal transaction %s inclusion: %w", txHash.Hex(), err)
+	}
+
+	return tx, inclusion.BlockHash == nil, nil
+}
+
+// GetTransactionReceipt looks up a single transaction receipt.
+//
+// Like GetTransactionByHash it decodes raw JSON, which additionally preserves
+// type-specific receipt content such as an EIP-8141 transaction's per-frame results and
+// the payer that settled it.
+func (ec *ExecutionClient) GetTransactionReceipt(ctx context.Context, txHash common.Hash) (*txtypes.Receipt, error) {
+	var raw json.RawMessage
+	if err := ec.rpcClient.CallContext(ctx, &raw, "eth_getTransactionReceipt", txHash); err != nil {
+		return nil, fmt.Errorf("eth_getTransactionReceipt failed: %w", err)
+	}
+
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, fmt.Errorf("receipt for transaction %s not found", txHash.Hex())
+	}
+
+	receipt := &txtypes.Receipt{}
+	if err := json.Unmarshal(raw, receipt); err != nil {
+		return nil, fmt.Errorf("unmarshal receipt for transaction %s: %w", txHash.Hex(), err)
+	}
+
+	return receipt, nil
 }
 
 func (ec *ExecutionClient) SendTransaction(ctx context.Context, tx *types.Transaction) error {
 	return ec.ethClient.SendTransaction(ctx, tx)
-}
-
-// BlockInfo contains basic block information without full transaction data
-type BlockInfo struct {
-	Number        *big.Int
-	Hash          common.Hash
-	ParentHash    common.Hash
-	StateRoot     common.Hash
-	ReceiptsRoot  common.Hash
-	GasUsed       uint64
-	GasLimit      uint64
-	Coinbase      common.Address
-	Timestamp     uint64
-	BaseFeePerGas *big.Int
-	ExtraData     []byte
-	PrevRandao    common.Hash
-	LogsBloom     []byte
-	Transactions  int
-}
-
-// GetBlockInfoByHash gets block info by hash using raw JSON-RPC to avoid transaction parsing issues
-// with unsupported transaction types (e.g., EIP-7702)
-func (ec *ExecutionClient) GetBlockInfoByHash(ctx context.Context, hash common.Hash) (*BlockInfo, error) {
-	var result struct {
-		Number        string   `json:"number"`
-		Hash          string   `json:"hash"`
-		ParentHash    string   `json:"parentHash"`
-		StateRoot     string   `json:"stateRoot"`
-		ReceiptsRoot  string   `json:"receiptsRoot"`
-		GasUsed       string   `json:"gasUsed"`
-		GasLimit      string   `json:"gasLimit"`
-		Miner         string   `json:"miner"`
-		Timestamp     string   `json:"timestamp"`
-		BaseFeePerGas string   `json:"baseFeePerGas"`
-		ExtraData     string   `json:"extraData"`
-		Difficulty    string   `json:"difficulty"`
-		LogsBloom     string   `json:"logsBloom"`
-		Transactions  []string `json:"transactions"`
-	}
-
-	err := ec.rpcClient.CallContext(ctx, &result, "eth_getBlockByHash", hash.Hex(), false)
-	if err != nil {
-		return nil, err
-	}
-
-	if result.Number == "" {
-		return nil, fmt.Errorf("block not found")
-	}
-
-	number, ok := new(big.Int).SetString(result.Number[2:], 16)
-	if !ok {
-		return nil, fmt.Errorf("invalid block number")
-	}
-
-	gasUsed, _ := new(big.Int).SetString(result.GasUsed[2:], 16)
-	gasLimit, _ := new(big.Int).SetString(result.GasLimit[2:], 16)
-	timestamp, _ := new(big.Int).SetString(result.Timestamp[2:], 16)
-	var baseFeePerGas *big.Int
-	if result.BaseFeePerGas != "" {
-		baseFeePerGas, _ = new(big.Int).SetString(result.BaseFeePerGas[2:], 16)
-	}
-	var extraData []byte
-	if result.ExtraData != "" {
-		extraData, _ = hex.DecodeString(result.ExtraData[2:])
-	}
-	var prevRandao common.Hash
-	if result.Difficulty != "" {
-		diffBytes, _ := hex.DecodeString(result.Difficulty[2:])
-		copy(prevRandao[:], diffBytes)
-	}
-	var logsBloom []byte
-	if result.LogsBloom != "" {
-		logsBloom, _ = hex.DecodeString(result.LogsBloom[2:])
-	}
-
-	return &BlockInfo{
-		Number:        number,
-		Hash:          common.HexToHash(result.Hash),
-		ParentHash:    common.HexToHash(result.ParentHash),
-		StateRoot:     common.HexToHash(result.StateRoot),
-		ReceiptsRoot:  common.HexToHash(result.ReceiptsRoot),
-		GasUsed:       gasUsed.Uint64(),
-		GasLimit:      gasLimit.Uint64(),
-		Coinbase:      common.HexToAddress(result.Miner),
-		Timestamp:     timestamp.Uint64(),
-		BaseFeePerGas: baseFeePerGas,
-		ExtraData:     extraData,
-		PrevRandao:    prevRandao,
-		LogsBloom:     logsBloom,
-		Transactions:  len(result.Transactions),
-	}, nil
-}
-
-// GetBlockTransactionsByHash fetches transaction details from an EL block.
-// Returns a slice of TransactionDetail for rendering.
-// This is used for Gloas/Heze blocks where transactions are not available in the beacon block.
-func (ec *ExecutionClient) GetBlockTransactionsByHash(ctx context.Context, hash common.Hash) ([]TransactionDetail, error) {
-	// Use raw JSON-RPC to get block with full transaction objects
-	var result struct {
-		Transactions []jsonTxDetail `json:"transactions"`
-	}
-	err := ec.rpcClient.CallContext(ctx, &result, "eth_getBlockByHash", hash.Hex(), true)
-	if err != nil {
-		return nil, fmt.Errorf("eth_getBlockByHash failed: %w", err)
-	}
-
-	transactions := make([]TransactionDetail, 0, len(result.Transactions))
-	for i, tx := range result.Transactions {
-		detail := TransactionDetail{
-			Index: uint64(i),
-		}
-		
-		// Parse hash
-		if len(tx.Hash) > 2 {
-			hashBytes, _ := hex.DecodeString(tx.Hash[2:])
-			if len(hashBytes) == 32 {
-				detail.Hash = common.BytesToHash(hashBytes)
-			}
-		}
-		
-		// Parse from
-		if len(tx.From) > 2 {
-			fromBytes, _ := hex.DecodeString(tx.From[2:])
-			detail.From = common.BytesToAddress(fromBytes)
-		}
-		
-		// Parse to
-		if tx.To != nil && len(*tx.To) > 2 {
-			toBytes, _ := hex.DecodeString((*tx.To)[2:])
-			toAddr := common.BytesToAddress(toBytes)
-			detail.To = &toAddr
-		}
-		
-		// Parse value
-		if len(tx.Value) > 2 {
-			detail.Value = new(big.Int)
-			detail.Value.SetString(tx.Value[2:], 16)
-		}
-		
-		// Parse gas
-		if len(tx.Gas) > 2 {
-			gasVal, _ := new(big.Int).SetString(tx.Gas[2:], 16)
-			if gasVal != nil {
-				detail.Gas = gasVal.Uint64()
-			}
-		}
-		
-		// Parse input
-		if len(tx.Input) > 2 {
-			detail.Input, _ = hex.DecodeString(tx.Input[2:])
-		}
-		
-		// Parse type
-		if len(tx.Type) > 2 {
-			typeVal, _ := new(big.Int).SetString(tx.Type[2:], 16)
-			if typeVal != nil {
-				detail.Type = typeVal.Uint64()
-			}
-		}
-		
-		// Parse chainId
-		if len(tx.ChainID) > 2 {
-			detail.ChainID = new(big.Int)
-			detail.ChainID.SetString(tx.ChainID[2:], 16)
-		}
-		
-		// Parse nonce
-		if len(tx.Nonce) > 2 {
-			nonceVal, _ := new(big.Int).SetString(tx.Nonce[2:], 16)
-			if nonceVal != nil {
-				detail.Nonce = nonceVal.Uint64()
-			}
-		}
-		
-		// Parse gasPrice
-		if len(tx.GasPrice) > 2 {
-			detail.GasPrice = new(big.Int)
-			detail.GasPrice.SetString(tx.GasPrice[2:], 16)
-		}
-		
-		transactions = append(transactions, detail)
-	}
-
-	return transactions, nil
-}
-
-// TransactionDetail represents transaction details from EL JSON-RPC response
-type TransactionDetail struct {
-	Index    uint64
-	Hash     common.Hash
-	From     common.Address
-	To       *common.Address
-	Value    *big.Int
-	Gas      uint64
-	Input    []byte
-	Type     uint64
-	ChainID  *big.Int
-	Nonce    uint64
-	GasPrice *big.Int
-}
-
-// GetTransactionByHash fetches a single transaction by hash using raw JSON-RPC.
-// This supports all transaction types including Type 5 (native AA) which go-ethereum doesn't support.
-func (ec *ExecutionClient) GetTransactionByHash(ctx context.Context, hash common.Hash) (*TransactionDetail, error) {
-	var tx jsonTxDetail
-	err := ec.rpcClient.CallContext(ctx, &tx, "eth_getTransactionByHash", hash.Hex())
-	if err != nil {
-		return nil, fmt.Errorf("eth_getTransactionByHash failed: %w", err)
-	}
-	if tx.Hash == "" {
-		return nil, fmt.Errorf("transaction not found")
-	}
-
-	detail := &TransactionDetail{}
-
-	// Parse hash
-	if len(tx.Hash) > 2 {
-		hashBytes, _ := hex.DecodeString(tx.Hash[2:])
-		if len(hashBytes) == 32 {
-			detail.Hash = common.BytesToHash(hashBytes)
-		}
-	}
-
-	// Parse from
-	if len(tx.From) > 2 {
-		fromBytes, _ := hex.DecodeString(tx.From[2:])
-		detail.From = common.BytesToAddress(fromBytes)
-	}
-
-	// Parse to
-	if tx.To != nil && len(*tx.To) > 2 {
-		toBytes, _ := hex.DecodeString((*tx.To)[2:])
-		toAddr := common.BytesToAddress(toBytes)
-		detail.To = &toAddr
-	}
-
-	// Parse value
-	if len(tx.Value) > 2 {
-		detail.Value = new(big.Int)
-		detail.Value.SetString(tx.Value[2:], 16)
-	}
-
-	// Parse gas
-	if len(tx.Gas) > 2 {
-		gasVal, _ := new(big.Int).SetString(tx.Gas[2:], 16)
-		if gasVal != nil {
-			detail.Gas = gasVal.Uint64()
-		}
-	}
-
-	// Parse input
-	if len(tx.Input) > 2 {
-		detail.Input, _ = hex.DecodeString(tx.Input[2:])
-	}
-
-	// Parse type
-	if len(tx.Type) > 2 {
-		typeVal, _ := new(big.Int).SetString(tx.Type[2:], 16)
-		if typeVal != nil {
-			detail.Type = typeVal.Uint64()
-		}
-	}
-
-	// Parse chainId
-	if len(tx.ChainID) > 2 {
-		detail.ChainID = new(big.Int)
-		detail.ChainID.SetString(tx.ChainID[2:], 16)
-	}
-
-	// Parse nonce
-	if len(tx.Nonce) > 2 {
-		nonceVal, _ := new(big.Int).SetString(tx.Nonce[2:], 16)
-		if nonceVal != nil {
-			detail.Nonce = nonceVal.Uint64()
-		}
-	}
-
-	// Parse gasPrice
-	if len(tx.GasPrice) > 2 {
-		detail.GasPrice = new(big.Int)
-		detail.GasPrice.SetString(tx.GasPrice[2:], 16)
-	}
-
-	return detail, nil
-}
-
-// jsonTxDetail represents a transaction in JSON-RPC response
-type jsonTxDetail struct {
-	Hash     string  `json:"hash"`
-	From     string  `json:"from"`
-	To       *string `json:"to"`
-	Value    string  `json:"value"`
-	Gas      string  `json:"gas"`
-	Input    string  `json:"input"`
-	Type     string  `json:"type"`
-	ChainID  string  `json:"chainId"`
-	Nonce    string  `json:"nonce"`
-	GasPrice string  `json:"gasPrice"`
 }

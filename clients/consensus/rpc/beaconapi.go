@@ -3,6 +3,7 @@ package rpc
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"github.com/ethpandaops/dora/dbtypes"
@@ -13,14 +14,14 @@ import (
 	"strings"
 	"time"
 
-	eth2client "github.com/attestantio/go-eth2-client"
-	"github.com/attestantio/go-eth2-client/api"
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/http"
-	"github.com/attestantio/go-eth2-client/spec"
-	"github.com/attestantio/go-eth2-client/spec/capella"
-	"github.com/attestantio/go-eth2-client/spec/deneb"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
+	eth2client "github.com/ethpandaops/go-eth2-client"
+	"github.com/ethpandaops/go-eth2-client/api"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/http"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
+	"github.com/ethpandaops/go-eth2-client/spec/capella"
+	"github.com/ethpandaops/go-eth2-client/spec/deneb"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/rs/zerolog"
 	"github.com/sirupsen/logrus"
 	"golang.org/x/crypto/ssh"
@@ -296,11 +297,12 @@ func (bc *BeaconClient) GetConfigSpecs(ctx context.Context) (map[string]interfac
 		return nil, fmt.Errorf("error retrieving specs: %v", err)
 	}
 
-	if specs["data"] == nil {
-		return nil, fmt.Errorf("specs data is nil")
+	dataMap, ok := specs["data"].(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("specs data is not an object (got %T)", specs["data"])
 	}
 
-	parsedSpecs := utils.ParseSpecMap(specs["data"].(map[string]interface{}))
+	parsedSpecs := utils.ParseSpecMap(dataMap)
 
 	return parsedSpecs, nil
 }
@@ -384,13 +386,13 @@ func (bc *BeaconClient) GetBlockHeaderBySlot(ctx context.Context, slot phase0.Sl
 	return result.Data, nil
 }
 
-func (bc *BeaconClient) GetBlockBodyByBlockroot(ctx context.Context, blockroot phase0.Root) (*spec.VersionedSignedBeaconBlock, error) {
+func (bc *BeaconClient) GetBlockBodyByBlockroot(ctx context.Context, blockroot phase0.Root) (*all.SignedBeaconBlock, error) {
 	provider, isProvider := bc.clientSvc.(eth2client.SignedBeaconBlockProvider)
 	if !isProvider {
 		return nil, fmt.Errorf("get signed beacon block not supported")
 	}
 
-	result, err := provider.SignedBeaconBlock(ctx, &api.SignedBeaconBlockOpts{
+	result, err := provider.AgnosticSignedBeaconBlock(ctx, &api.SignedBeaconBlockOpts{
 		Block: fmt.Sprintf("0x%x", blockroot),
 		Common: api.CommonOpts{
 			Timeout: 0,
@@ -407,13 +409,36 @@ func (bc *BeaconClient) GetBlockBodyByBlockroot(ctx context.Context, blockroot p
 	return result.Data, nil
 }
 
-func (bc *BeaconClient) GetState(ctx context.Context, stateRef string) (*spec.VersionedBeaconState, error) {
+func (bc *BeaconClient) GetExecutionPayloadByBlockroot(ctx context.Context, blockroot phase0.Root) (*all.SignedExecutionPayloadEnvelope, error) {
+	provider, isProvider := bc.clientSvc.(eth2client.ExecutionPayloadProvider)
+	if !isProvider {
+		return nil, fmt.Errorf("get execution payload not supported")
+	}
+
+	result, err := provider.AgnosticSignedExecutionPayloadEnvelope(ctx, &api.SignedExecutionPayloadEnvelopeOpts{
+		Block: fmt.Sprintf("0x%x", blockroot),
+	})
+	if err != nil {
+		// A 404 means the block has no execution payload envelope (e.g. an empty
+		// slot or a block whose payload was never revealed). This is a valid state
+		// in ePBS, so report it as a missing payload rather than a hard error.
+		if strings.HasPrefix(err.Error(), "GET failed with status 404") {
+			return nil, nil
+		}
+
+		return nil, err
+	}
+
+	return result.Data, nil
+}
+
+func (bc *BeaconClient) GetState(ctx context.Context, stateRef string) (*all.BeaconState, error) {
 	provider, isProvider := bc.clientSvc.(eth2client.BeaconStateProvider)
 	if !isProvider {
 		return nil, fmt.Errorf("get beacon state not supported")
 	}
 
-	result, err := provider.BeaconState(ctx, &api.BeaconStateOpts{
+	result, err := provider.AgnosticBeaconState(ctx, &api.BeaconStateOpts{
 		State: stateRef,
 		Common: api.CommonOpts{
 			Timeout: 0,
@@ -438,6 +463,50 @@ func (bc *BeaconClient) GetBlobSidecarsByBlockroot(ctx context.Context, blockroo
 		return nil, err
 	}
 	return result.Data, nil
+}
+
+// decodeExecutionProofEnvelope turns a signed proof envelope as the nodes serialize it
+// into an ExecutionProof.
+func decodeExecutionProofEnvelope(envelope *executionProofEnvelope) (*ExecutionProof, error) {
+	proof, err := decodeExecutionProofMessage(uint8(envelope.Message.ProofType), envelope.Message.ProofData)
+	if err != nil {
+		return nil, err
+	}
+	root, err := decodeHexBytes(envelope.Message.BeaconBlockRoot)
+	if err != nil || len(root) != len(proof.BeaconBlockRoot) {
+		return nil, fmt.Errorf("invalid beacon block root %q", envelope.Message.BeaconBlockRoot)
+	}
+	copy(proof.BeaconBlockRoot[:], root)
+
+	validatorIndex, err := strconv.ParseUint(envelope.ValidatorIndex, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid validator index %q: %w", envelope.ValidatorIndex, err)
+	}
+	signature, err := decodeHexBytes(envelope.Signature)
+	if err != nil || len(signature) != len(proof.Signature) {
+		return nil, fmt.Errorf("invalid proof signature %q", envelope.Signature)
+	}
+	proof.ValidatorIndex = validatorIndex
+	copy(proof.Signature[:], signature)
+
+	return proof, nil
+}
+
+func decodeExecutionProofMessage(proofType uint8, proofData string) (*ExecutionProof, error) {
+	data, err := decodeHexBytes(proofData)
+	if err != nil {
+		return nil, fmt.Errorf("invalid proof data: %w", err)
+	}
+
+	return &ExecutionProof{
+		ProofType: proofType,
+		ProofData: data,
+	}, nil
+}
+
+// decodeHexBytes decodes a 0x-prefixed hex string.
+func decodeHexBytes(value string) ([]byte, error) {
+	return hex.DecodeString(strings.TrimPrefix(value, "0x"))
 }
 
 func (bc *BeaconClient) GetBlobsByBlockroot(ctx context.Context, blockroot []byte) ([]*deneb.Blob, error) {
