@@ -343,9 +343,12 @@ func buildTransactionPageDataFromDB(ctx context.Context, pageData *models.Transa
 		if block == nil {
 			continue
 		}
+		if !block.HasRevealedExecutionPayload(chainState.IsEip7732Enabled(chainState.EpochOfSlot(phase0.Slot(slot)))) {
+			continue
+		}
 
 		blockTime := chainState.SlotToTime(phase0.Slot(slot))
-		isOrphaned := block.Status == dbtypes.Orphaned
+		isOrphaned := block.Status == dbtypes.Orphaned || block.PayloadStatus == dbtypes.PayloadStatusOrphaned
 		isCanonical := !isOrphaned
 
 		inclusionBlock := &models.TransactionPageDataBlock{
@@ -1633,8 +1636,14 @@ func loadFullTransactionData(ctx context.Context, pageData *models.TransactionPa
 	// Parse the transaction to get input data and JSON representation
 	ethTx, err := txtypes.DecodeTx(rlpData)
 	if err != nil {
-		logrus.WithError(err).Debug("failed to parse transaction RLP")
-		return
+		// The frozen private six-field wire is deliberately different from
+		// the public Frame codec. Keep its exact RLP above, and obtain display
+		// fields from a matching confirmed RPC transaction in that profile.
+		ethTx = loadPrivateFrameDisplay(ctx, tx.TxHash)
+		if ethTx == nil {
+			logrus.WithError(err).Debug("failed to parse transaction RLP")
+			return
+		}
 	}
 
 	// Set input data from parsed transaction
@@ -1676,6 +1685,32 @@ func loadFullTransactionData(ctx context.Context, pageData *models.TransactionPa
 	if ethTx.Type() == txtypes.AccessListTxType {
 		loadAccessListData(pageData, ethTx)
 	}
+}
+
+func loadPrivateFrameDisplay(ctx context.Context, hash []byte) *txtypes.Transaction {
+	chain := services.GlobalBeaconService.GetChainState()
+	if chain.GetSpecs() == nil || chain.GetSpecs().ConsensusProfile != "pq8288-87000095-sighash-v1" {
+		return nil
+	}
+	indexer := services.GlobalBeaconService.GetTxIndexer()
+	if indexer == nil {
+		return nil
+	}
+	expected := common.BytesToHash(hash)
+	for _, client := range indexer.GetReadyClients() {
+		rpc := client.GetRPCClient()
+		if rpc == nil {
+			continue
+		}
+		value, pending, err := rpc.GetTransactionByHash(ctx, expected)
+		if err != nil || pending || value == nil || value.Hash() != expected {
+			continue
+		}
+		if _, ok := value.Inner().(*txtypes.FrameTx); ok {
+			return value
+		}
+	}
+	return nil
 }
 
 // loadBlobData populates blob-related data for type 3 (blob) transactions.

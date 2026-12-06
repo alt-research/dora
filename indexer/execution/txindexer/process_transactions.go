@@ -443,6 +443,9 @@ func (ctx *txProcessingContext) processTransaction(
 		EffGasPrice: effGasPrice,
 	}
 	result.reverted = receipt.Status == 0
+	if gas, ok := ctx.blockData.ReportedGasLimits[txHash]; ok {
+		result.transaction.GasLimit = gas
+	}
 
 	// A frame transaction has no revert of its own: it reaches the chain only once its
 	// validation frames succeed, so a receipt status of failure means that frames within it
