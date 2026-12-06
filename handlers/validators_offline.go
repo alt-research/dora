@@ -9,13 +9,14 @@ import (
 	"strings"
 	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/indexer/beacon"
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types/models"
+	"github.com/ethpandaops/dora/utils"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -57,6 +58,9 @@ func ValidatorsOffline(w http.ResponseWriter, r *http.Request) {
 		} else {
 			groupBy = 1
 		}
+	}
+	if groupBy < 1 || groupBy > 4 {
+		groupBy = 1
 	}
 
 	var groupKey string
@@ -133,12 +137,31 @@ func buildValidatorsOfflinePageData(ctx context.Context, pageIdx uint64, pageSiz
 		groupName = fmt.Sprintf("%v - %v", groupIdx*10000, (groupIdx+1)*10000)
 	case 3:
 		groupName = groupKey
+	case 4:
+		if groupKey == "no-address" {
+			groupName = "no address"
+		} else {
+			withdrawalAddress, withdrawalCreds, err := utils.ParseWithdrawalAddressOrCredentials(groupKey)
+			if err == nil {
+				if len(withdrawalAddress) > 0 {
+					groupKey = fmt.Sprintf("%x", withdrawalAddress)
+					groupName = fmt.Sprintf("0x%x", withdrawalAddress)
+				} else {
+					groupKey = fmt.Sprintf("%x", withdrawalCreds)
+					groupName = fmt.Sprintf("0x%x", withdrawalCreds)
+				}
+			} else {
+				groupName = groupKey
+			}
+		}
 	}
 	pageData.GroupName = groupName
+	pageData.GroupKey = groupKey
 
 	// collect offline validators
 	offlineIndices := []phase0.ValidatorIndex{}
 	currentEpoch := services.GlobalBeaconService.GetChainState().CurrentEpoch()
+	livenessCounts := services.GlobalBeaconService.GetValidatorLivenessCounts(3)
 
 	services.GlobalBeaconService.StreamActiveValidatorData(true, func(index phase0.ValidatorIndex, validatorFlags uint16, activeData *beacon.ValidatorData, validator *phase0.Validator) error {
 		var validatorGroupKey string
@@ -152,6 +175,10 @@ func buildValidatorsOfflinePageData(ctx context.Context, pageIdx uint64, pageSiz
 			validatorGroupKey = fmt.Sprintf("%06d", groupIdx)
 		case 3:
 			validatorGroupKey = strings.ToLower(services.GlobalBeaconService.GetValidatorName(uint64(index)))
+		case 4:
+			if validator != nil {
+				validatorGroupKey, _ = utils.WithdrawalCredentialsGroup(validator.WithdrawalCredentials)
+			}
 		}
 
 		if validatorGroupKey != groupKey {
@@ -164,7 +191,7 @@ func buildValidatorsOfflinePageData(ctx context.Context, pageIdx uint64, pageSiz
 
 		if activeData != nil && activeData.ActivationEpoch <= currentEpoch {
 			if activeData.ExitEpoch > currentEpoch {
-				votingActivity := services.GlobalBeaconService.GetValidatorLiveness(index, 3)
+				votingActivity := services.ValidatorLivenessAt(livenessCounts, index)
 
 				if votingActivity == 0 {
 					// This is an offline validator
@@ -289,8 +316,11 @@ func buildValidatorsOfflinePageData(ctx context.Context, pageIdx uint64, pageSiz
 		pageData.LastPageIndex = pageData.TotalPages - 1
 	}
 
+	// PrevPageIndex is the 1-based number of the previous page (0 = none), while the
+	// page links use the 0-based page index
+	var prevPageIdx uint64
 	if pageIdx > 0 {
-		pageData.PrevPageIndex = pageIdx - 1
+		prevPageIdx = pageIdx - 1
 	}
 
 	sortingArg := ""
@@ -300,7 +330,7 @@ func buildValidatorsOfflinePageData(ctx context.Context, pageIdx uint64, pageSiz
 
 	pageData.ViewPageLink = fmt.Sprintf("/validators/offline?%v&c=%v", filterArgs.Encode(), pageData.PageSize)
 	pageData.FirstPageLink = fmt.Sprintf("/validators/offline?%v%v&c=%v", filterArgs.Encode(), sortingArg, pageData.PageSize)
-	pageData.PrevPageLink = fmt.Sprintf("/validators/offline?%v%v&c=%v&s=%v", filterArgs.Encode(), sortingArg, pageData.PageSize, pageData.PrevPageIndex)
+	pageData.PrevPageLink = fmt.Sprintf("/validators/offline?%v%v&c=%v&s=%v", filterArgs.Encode(), sortingArg, pageData.PageSize, prevPageIdx)
 	pageData.NextPageLink = fmt.Sprintf("/validators/offline?%v%v&c=%v&s=%v", filterArgs.Encode(), sortingArg, pageData.PageSize, pageData.NextPageIndex)
 	pageData.LastPageLink = fmt.Sprintf("/validators/offline?%v%v&c=%v&s=%v", filterArgs.Encode(), sortingArg, pageData.PageSize, pageData.LastPageIndex)
 

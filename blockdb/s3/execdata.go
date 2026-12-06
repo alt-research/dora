@@ -3,10 +3,10 @@ package s3
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/minio/minio-go/v7"
@@ -17,7 +17,7 @@ import (
 // getExecDataKey builds the S3 object key for execution data.
 // Format: {pathPrefix}/{slot/10000}/{slot_padded}_{blockRootHex}_exec
 func (e *S3Engine) getExecDataKey(slot uint64, blockRoot []byte) string {
-	rootHex := hex.EncodeToString(blockRoot[:4])
+	rootHex := encodeRootPrefix(blockRoot)
 	return path.Join(
 		e.pathPrefix,
 		fmt.Sprintf("%06d", slot/10000),
@@ -28,6 +28,7 @@ func (e *S3Engine) getExecDataKey(slot uint64, blockRoot []byte) string {
 // AddExecData stores execution data for a block. Returns stored size.
 func (e *S3Engine) AddExecData(ctx context.Context, slot uint64, blockHash []byte, data []byte) (int64, error) {
 	key := e.getExecDataKey(slot, blockHash)
+	e.putCount.Add(1)
 
 	_, err := e.client.PutObject(
 		ctx,
@@ -41,12 +42,14 @@ func (e *S3Engine) AddExecData(ctx context.Context, slot uint64, blockHash []byt
 		return 0, fmt.Errorf("failed to upload exec data: %w", err)
 	}
 
+	e.putBytes.Add(int64(len(data)))
 	return int64(len(data)), nil
 }
 
 // GetExecData retrieves full execution data for a block.
 func (e *S3Engine) GetExecData(ctx context.Context, slot uint64, blockHash []byte) ([]byte, error) {
 	key := e.getExecDataKey(slot, blockHash)
+	e.getCount.Add(1)
 
 	obj, err := e.client.GetObject(ctx, e.bucket, key, minio.GetObjectOptions{})
 	if err != nil {
@@ -65,6 +68,7 @@ func (e *S3Engine) GetExecData(ctx context.Context, slot uint64, blockHash []byt
 		return nil, fmt.Errorf("failed to read exec data: %w", err)
 	}
 
+	e.getBytes.Add(int64(len(data)))
 	return data, nil
 }
 
@@ -164,6 +168,7 @@ func (e *S3Engine) GetExecDataTxSections(ctx context.Context, slot uint64, block
 // HasExecData checks if execution data exists for a block.
 func (e *S3Engine) HasExecData(ctx context.Context, slot uint64, blockHash []byte) (bool, error) {
 	key := e.getExecDataKey(slot, blockHash)
+	e.statCount.Add(1)
 
 	stat, err := e.client.StatObject(ctx, e.bucket, key, minio.StatObjectOptions{})
 	if err != nil {
@@ -240,6 +245,8 @@ func (e *S3Engine) PruneExecDataBefore(ctx context.Context, maxSlot uint64) (int
 // rangeRead performs an S3 range read and returns the bytes.
 // Returns nil, nil if the object is not found.
 func (e *S3Engine) rangeRead(ctx context.Context, key string, offset int64, length int64) ([]byte, error) {
+	e.getCount.Add(1)
+
 	opts := minio.GetObjectOptions{}
 	if err := opts.SetRange(offset, offset+length-1); err != nil {
 		return nil, fmt.Errorf("failed to set range: %w", err)
@@ -262,6 +269,7 @@ func (e *S3Engine) rangeRead(ctx context.Context, key string, offset int64, leng
 		return nil, fmt.Errorf("failed to read range: %w", err)
 	}
 
+	e.getBytes.Add(int64(len(data)))
 	return data, nil
 }
 
@@ -274,19 +282,17 @@ func isNotFound(err error) bool {
 // Expected format: .../NNNNNNNNNN_HHHHHHHH[_exec]
 // Returns 0 if parsing fails (safe default - won't match any pruning threshold).
 func parseSlotFromKey(key string) uint64 {
-	parts := strings.Split(key, "/")
-	if len(parts) == 0 {
-		return 0
+	filenameStart := strings.LastIndexByte(key, '/')
+	if filenameStart >= 0 {
+		key = key[filenameStart+1:]
 	}
-	filename := parts[len(parts)-1]
 
-	underscoreIdx := strings.Index(filename, "_")
+	underscoreIdx := strings.IndexByte(key, '_')
 	if underscoreIdx <= 0 {
 		return 0
 	}
 
-	var slot uint64
-	_, err := fmt.Sscanf(filename[:underscoreIdx], "%d", &slot)
+	slot, err := strconv.ParseUint(key[:underscoreIdx], 10, 64)
 	if err != nil {
 		return 0
 	}

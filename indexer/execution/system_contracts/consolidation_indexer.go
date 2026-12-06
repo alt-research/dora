@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
+	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/jmoiron/sqlx"
 	"github.com/sirupsen/logrus"
 
@@ -51,11 +52,13 @@ func NewConsolidationIndexer(indexer *execution.IndexerCtx) *ConsolidationIndexe
 		indexer,
 		indexer.Logger.WithField("contract-indexer", "consolidations"),
 		&contractIndexerOptions[dbtypes.ConsolidationRequestTx]{
-			stateKey:        "indexer.consolidationindexer",
-			batchSize:       batchSize,
-			contractAddress: ci.indexerCtx.GetSystemContractAddress(rpc.ConsolidationRequestContract),
-			deployBlock:     uint64(utils.Config.ExecutionApi.ElectraDeployBlock),
-			dequeueRate:     specs.MaxConsolidationRequestsPerPayload,
+			stateKey:  "indexer.consolidationindexer",
+			batchSize: batchSize,
+			contractAddress: func() common.Address {
+				return ci.indexerCtx.GetSystemContractAddress(rpc.ConsolidationRequestContract)
+			},
+			deployBlock: uint64(utils.Config.ExecutionApi.ElectraDeployBlock),
+			dequeueRate: specs.MaxConsolidationRequestsPerPayload,
 
 			processFinalTx:  ci.processFinalTx,
 			processRecentTx: ci.processRecentTx,
@@ -109,13 +112,13 @@ func (ci *ConsolidationIndexer) runConsolidationIndexerLoop() {
 
 // processFinalTx is the callback for the contract indexer for finalized transactions
 // it parses the transaction and returns the corresponding consolidation request transaction
-func (ci *ConsolidationIndexer) processFinalTx(log *types.Log, tx *types.Transaction, header *types.Header, txFrom common.Address, dequeueBlock uint64, _ []*dbtypes.ConsolidationRequestTx) (*dbtypes.ConsolidationRequestTx, error) {
+func (ci *ConsolidationIndexer) processFinalTx(log *types.Log, tx *txtypes.Transaction, header *types.Header, txFrom common.Address, dequeueBlock uint64, _ []*dbtypes.ConsolidationRequestTx) (*dbtypes.ConsolidationRequestTx, error) {
 	requestTx := ci.parseRequestLog(log)
 	if requestTx == nil {
 		return nil, fmt.Errorf("invalid consolidation log")
 	}
 
-	txTo := *tx.To()
+	txTo := txRecipient(tx, log)
 
 	requestTx.BlockTime = header.Time
 	requestTx.TxSender = txFrom[:]
@@ -127,13 +130,13 @@ func (ci *ConsolidationIndexer) processFinalTx(log *types.Log, tx *types.Transac
 
 // processRecentTx is the callback for the contract indexer for recent transactions
 // it parses the transaction and returns the corresponding consolidation request transaction
-func (ci *ConsolidationIndexer) processRecentTx(log *types.Log, tx *types.Transaction, header *types.Header, txFrom common.Address, dequeueBlock uint64, fork *execution.ForkWithClients, _ []*dbtypes.ConsolidationRequestTx) (*dbtypes.ConsolidationRequestTx, error) {
+func (ci *ConsolidationIndexer) processRecentTx(log *types.Log, tx *txtypes.Transaction, header *types.Header, txFrom common.Address, dequeueBlock uint64, fork *execution.ForkWithClients, _ []*dbtypes.ConsolidationRequestTx) (*dbtypes.ConsolidationRequestTx, error) {
 	requestTx := ci.parseRequestLog(log)
 	if requestTx == nil {
 		return nil, fmt.Errorf("invalid consolidation log")
 	}
 
-	txTo := *tx.To()
+	txTo := txRecipient(tx, log)
 
 	requestTx.BlockTime = header.Time
 	requestTx.TxSender = txFrom[:]

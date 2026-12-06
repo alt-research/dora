@@ -18,7 +18,7 @@ type BlobsPageData struct {
 	BlobGasLast7d          uint64                 `json:"blob_gas_last_7d"`
 	BlobGasLast18d         uint64                 `json:"blob_gas_last_18d"`
 	LatestBlobBlocks       []*LatestBlobBlock     `json:"latest_blob_blocks"`
-	StorageCalculator      *StorageCalculatorData `json:"storage_calculator"`
+	StorageCalculator      *StorageCalculatorData `json:"storage_calculator" ssz-type:"optional"`
 }
 
 type LatestBlobBlock struct {
@@ -28,7 +28,7 @@ type LatestBlobBlock struct {
 	BlobCount    uint64    `json:"blob_count"`
 	Proposer     uint64    `json:"proposer"`
 	ProposerName string    `json:"proposer_name"`
-	BlockRoot    []byte    `json:"block_root"`
+	BlockRoot    []byte    `json:"block_root" ssz-size:"32"`
 	Finalized    bool      `json:"finalized"`
 }
 

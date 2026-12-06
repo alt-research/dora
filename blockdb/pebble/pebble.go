@@ -1,25 +1,31 @@
 package pebble
 
 import (
-	"context"
 	"encoding/binary"
 
 	"github.com/cockroachdb/pebble"
+
 	"github.com/ethpandaops/dora/blockdb/types"
 	dtypes "github.com/ethpandaops/dora/types"
 )
 
+// Key namespaces. Every Pebble key begins with a 2-byte big-endian namespace
+// prefix. Namespace 2 is shared by exec-data objects and the block-component LRU
+// records; they never collide because their keys differ in length.
 const (
-	KeyNamespaceBlock uint16 = 1
-)
-
-const (
-	BlockTypeHeader uint16 = 1
-	BlockTypeBody   uint16 = 2
+	KeyNamespaceBlock       uint16 = 1 // block components: [ns1][root][blockType]
+	KeyNamespaceExecData    uint16 = 2 // execution data (DXTX blobs): [ns2][slot][hash4]
+	KeyNamespaceLRU         uint16 = 2 // block-component LRU records: [ns2][root]
+	KeyNamespaceDuties      uint16 = 3 // per-epoch duties: [ns3][firstSlot][type][slotIdx]
+	KeyNamespaceTxHash      uint16 = 4 // tx-hash index lookup: [ns4][prefix10][tx_uid8]
+	KeyNamespaceTxHashPrune uint16 = 5 // tx-hash index prune-order: [ns5][tx_uid8]
+	KeyNamespaceAccessTrack uint16 = 6 // exec/duties access records: [ns6][entityNs][slot][tail]
+	KeyNamespaceMeta        uint16 = 7 // per-slot meta objects: [ns7][slot]
 )
 
 type PebbleEngine struct {
-	db *pebble.DB
+	db     *pebble.DB
+	config dtypes.PebbleBlockDBConfig
 }
 
 func NewPebbleEngine(config dtypes.PebbleBlockDBConfig) (types.BlockDbEngine, error) {
@@ -34,153 +40,42 @@ func NewPebbleEngine(config dtypes.PebbleBlockDBConfig) (types.BlockDbEngine, er
 	}
 
 	return &PebbleEngine{
-		db: db,
+		db:     db,
+		config: config,
 	}, nil
 }
 
+// GetDB returns the underlying pebble database for metrics collection.
+func (e *PebbleEngine) GetDB() *pebble.DB {
+	return e.db
+}
+
 func (e *PebbleEngine) Close() error {
-	err := e.db.Close()
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return e.db.Close()
 }
 
-func (e *PebbleEngine) getBlockHeader(root []byte) ([]byte, uint64, error) {
-	key := make([]byte, 2+len(root)+2)
-	binary.BigEndian.PutUint16(key[:2], KeyNamespaceBlock)
-	copy(key[2:], root)
-	binary.BigEndian.PutUint16(key[2+len(root):], BlockTypeHeader)
-
-	res, closer, err := e.db.Get(key)
-	if err != nil && err != pebble.ErrNotFound {
-		return nil, 0, err
-	}
-	defer closer.Close()
-
-	if err == pebble.ErrNotFound || len(res) == 0 {
-		return nil, 0, nil
-	}
-
-	version := binary.BigEndian.Uint64(res[:8])
-	header := make([]byte, len(res)-8)
-	copy(header, res[8:])
-
-	return header, version, nil
+// GetConfig returns the engine configuration.
+func (e *PebbleEngine) GetConfig() dtypes.PebbleBlockDBConfig {
+	return e.config
 }
 
-func (e *PebbleEngine) getBlockBody(root []byte, parser func(uint64, []byte) (interface{}, error)) (interface{}, uint64, error) {
-	key := make([]byte, 2+len(root)+2)
-	binary.BigEndian.PutUint16(key[:2], KeyNamespaceBlock)
-	copy(key[2:], root)
-	binary.BigEndian.PutUint16(key[2+len(root):], BlockTypeBody)
-
-	res, closer, err := e.db.Get(key)
-	if err != nil && err != pebble.ErrNotFound {
-		return nil, 0, err
-	}
-	defer closer.Close()
-
-	if err == pebble.ErrNotFound || len(res) == 0 {
-		return nil, 0, nil
-	}
-
-	version := binary.BigEndian.Uint64(res[:8])
-	block := res[8:]
-
-	body, err := parser(version, block)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	return body, version, nil
+// makeNamespaceRangeStart returns the range start key for a namespace.
+func makeNamespaceRangeStart(ns uint16) []byte {
+	key := make([]byte, 2)
+	binary.BigEndian.PutUint16(key[0:2], ns)
+	return key
 }
 
-func (e *PebbleEngine) GetBlock(_ context.Context, _ uint64, root []byte, parseBlock func(uint64, []byte) (interface{}, error)) (*types.BlockData, error) {
-	header, header_ver, err := e.getBlockHeader(root)
-	if err != nil {
-		return nil, err
-	}
-
-	blockData := &types.BlockData{
-		HeaderVersion: header_ver,
-		HeaderData:    header,
-	}
-
-	if parseBlock == nil {
-		parseBlock = func(version uint64, block []byte) (interface{}, error) {
-			blockData.BodyData = make([]byte, len(block))
-			copy(blockData.BodyData, block)
-			return nil, nil
-		}
-	}
-
-	body, body_ver, err := e.getBlockBody(root, parseBlock)
-	if err != nil {
-		return nil, err
-	}
-
-	blockData.Body = body
-	blockData.BodyVersion = body_ver
-
-	return blockData, nil
+// makeNamespaceSlotKey returns [namespace:2][slot:8] for range operations.
+func makeNamespaceSlotKey(ns uint16, slot uint64) []byte {
+	key := make([]byte, 10)
+	binary.BigEndian.PutUint16(key[0:2], ns)
+	binary.BigEndian.PutUint64(key[2:10], slot)
+	return key
 }
 
-func (e *PebbleEngine) checkBlock(key []byte) bool {
-	res, closer, err := e.db.Get(key)
-	if err == nil && len(res) > 0 {
-		closer.Close()
-		return true
-	}
-
-	return false
-}
-
-func (e *PebbleEngine) addBlockHeader(key []byte, version uint64, header []byte) error {
-	data := make([]byte, 8+len(header))
-	binary.BigEndian.PutUint64(data[:8], version)
-
-	return e.db.Set(key, data, nil)
-}
-
-func (e *PebbleEngine) addBlockBody(root []byte, version uint64, block []byte) error {
-	key := make([]byte, 2+len(root)+2)
-	binary.BigEndian.PutUint16(key[:2], KeyNamespaceBlock)
-	copy(key[2:], root)
-	binary.BigEndian.PutUint16(key[2+len(root):], BlockTypeBody)
-
-	data := make([]byte, 8+len(block))
-	binary.BigEndian.PutUint64(data[:8], version)
-	copy(data[8:], block)
-
-	return e.db.Set(key, data, nil)
-}
-
-func (e *PebbleEngine) AddBlock(_ context.Context, _ uint64, root []byte, dataCb func() (*types.BlockData, error)) (bool, error) {
-	key := make([]byte, 2+len(root)+2)
-	binary.BigEndian.PutUint16(key[:2], KeyNamespaceBlock)
-	copy(key[2:], root)
-	binary.BigEndian.PutUint16(key[2+len(root):], BlockTypeHeader)
-
-	if e.checkBlock(key) {
-		return false, nil
-	}
-
-	blockData, err := dataCb()
-	if err != nil {
-		return false, err
-	}
-
-	err = e.addBlockHeader(key, blockData.HeaderVersion, blockData.HeaderData)
-	if err != nil {
-		return false, err
-	}
-
-	err = e.addBlockBody(root, blockData.BodyVersion, blockData.BodyData)
-	if err != nil {
-		return false, err
-	}
-
-	return true, nil
+// copyHashPrefix copies up to n bytes from src to dst.
+func copyHashPrefix(dst []byte, src []byte, n int) {
+	l := min(len(src), n)
+	copy(dst[:l], src[:l])
 }

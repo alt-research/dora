@@ -9,13 +9,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/attestantio/go-eth2-client/spec"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/blockdb"
 	"github.com/ethpandaops/dora/clients/consensus"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/utils"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/jmoiron/sqlx"
 	"github.com/sirupsen/logrus"
 )
@@ -31,6 +31,9 @@ type synchronizer struct {
 	stateMutex   sync.Mutex
 	running      bool
 	currentEpoch phase0.Epoch
+	// sync progress before the current run lowered it to re-sync earlier epochs;
+	// restored when the run ends without having synced anything
+	resumeEpoch phase0.Epoch
 
 	cachedSlot   phase0.Slot
 	cachedBlocks map[phase0.Slot]*Block
@@ -81,6 +84,7 @@ func (s *synchronizer) startSync(startEpoch phase0.Epoch) {
 		s.logger.Errorf("cannot start synchronizer: already running")
 		return
 	}
+	s.resumeEpoch = s.currentEpoch
 	if startEpoch < s.currentEpoch {
 		s.currentEpoch = startEpoch
 	}
@@ -130,6 +134,7 @@ func (s *synchronizer) runSync() {
 	s.cachedSlot = 0
 	isComplete := false
 	retryCount := 0
+	syncedEpochs := 0
 
 	s.logger.Infof("synchronization started. head epoch: %v", s.currentEpoch)
 
@@ -176,6 +181,7 @@ func (s *synchronizer) runSync() {
 				s.logger.Errorf("synchronization of epoch %v failed: %v - skipping epoch", syncEpoch, err)
 			}
 			retryCount = 0
+			syncedEpochs++
 			s.stateMutex.Lock()
 			syncEpoch++
 			s.currentEpoch = syncEpoch
@@ -196,6 +202,16 @@ func (s *synchronizer) runSync() {
 	}
 
 	if isComplete {
+		// a run that was started below the stored progress but found nothing to sync
+		// (the indexer's finalization position is not ahead of its start epoch) must not
+		// regress the stored progress, or the next start re-syncs everything above it.
+		s.stateMutex.Lock()
+		if syncedEpochs == 0 && s.currentEpoch < s.resumeEpoch {
+			s.logger.Warnf("synchronization from epoch %v found nothing to sync, keeping sync state at epoch %v", s.currentEpoch, s.resumeEpoch)
+			s.currentEpoch = s.resumeEpoch
+		}
+		s.stateMutex.Unlock()
+
 		s.logger.Infof("synchronization complete. Head epoch: %v", s.currentEpoch)
 		db.RunDBTransaction(func(tx *sqlx.Tx) error {
 			return db.SetExplorerState(s.syncCtx, tx, "indexer.syncstate", &dbtypes.IndexerSyncState{
@@ -263,10 +279,17 @@ func (s *synchronizer) loadBlockHeader(client *Client, slot phase0.Slot) (*phase
 	return header, root, err
 }
 
-func (s *synchronizer) loadBlockBody(client *Client, root phase0.Root) (*spec.VersionedSignedBeaconBlock, error) {
-	ctx, cancel := context.WithTimeout(s.syncCtx, beaconHeaderRequestTimeout)
+func (s *synchronizer) loadBlockBody(client *Client, root phase0.Root) (*all.SignedBeaconBlock, error) {
+	ctx, cancel := context.WithTimeout(s.syncCtx, beaconBodyRequestTimeout)
 	defer cancel()
+
 	return LoadBeaconBlock(ctx, client, root)
+}
+
+func (s *synchronizer) loadBlockPayload(client *Client, root phase0.Root) (*all.SignedExecutionPayloadEnvelope, error) {
+	ctx, cancel := context.WithTimeout(s.syncCtx, executionPayloadRequestTimeout)
+	defer cancel()
+	return LoadExecutionPayload(ctx, client, root)
 }
 
 func (s *synchronizer) syncEpoch(syncEpoch phase0.Epoch, client *Client, lastTry bool) (bool, error) {
@@ -327,6 +350,17 @@ func (s *synchronizer) syncEpoch(syncEpoch phase0.Epoch, client *Client, lastTry
 				block.SetBlock(blockBody)
 			}
 
+			if slot > 0 && chainState.IsEip7732Enabled(chainState.EpochOfSlot(slot)) {
+				blockPayload, err := s.loadBlockPayload(client, phase0.Root(blockRoot))
+				if err != nil && !lastTry {
+					return false, fmt.Errorf("error fetching slot %v execution payload: %v", slot, err)
+				}
+
+				if blockPayload != nil {
+					block.SetExecutionPayload(blockPayload)
+				}
+			}
+
 			s.cachedBlocks[slot] = block
 		}
 
@@ -338,7 +372,9 @@ func (s *synchronizer) syncEpoch(syncEpoch phase0.Epoch, client *Client, lastTry
 			canonicalBlocks = append(canonicalBlocks, s.cachedBlocks[slot])
 			canonicalBlockRoots = append(canonicalBlockRoots, s.cachedBlocks[slot].Root[:])
 			if blockIndex := s.cachedBlocks[slot].GetBlockIndex(s.indexer.ctx); blockIndex != nil {
-				canonicalBlockHashes = append(canonicalBlockHashes, blockIndex.ExecutionHash[:])
+				if !chainState.IsEip7732Enabled(chainState.EpochOfSlot(slot)) || s.cachedBlocks[slot].HasExecutionPayload() {
+					canonicalBlockHashes = append(canonicalBlockHashes, blockIndex.ExecutionHash[:])
+				}
 			}
 		} else {
 			nextEpochCanonicalBlocks = append(nextEpochCanonicalBlocks, s.cachedBlocks[slot])
@@ -364,8 +400,10 @@ func (s *synchronizer) syncEpoch(syncEpoch phase0.Epoch, client *Client, lastTry
 		dependentRoot = phase0.Root(depRoot)
 	}
 
-	epochState := newEpochState(dependentRoot)
+	epochState := newEpochState(dependentRoot, syncEpoch)
+	t1 := time.Now()
 	state, err := epochState.loadState(s.syncCtx, client, nil)
+	loadDuration := time.Since(t1)
 	if (err != nil || epochState.loadingStatus != 2) && !lastTry {
 		return false, fmt.Errorf("error fetching epoch %v state: %v", syncEpoch, err)
 	}
@@ -374,10 +412,7 @@ func (s *synchronizer) syncEpoch(syncEpoch phase0.Epoch, client *Client, lastTry
 	if state == nil {
 		s.logger.Warnf("state for epoch %v not found", syncEpoch)
 	} else {
-		validatorSet, err = state.Validators()
-		if err != nil {
-			s.logger.Warnf("error getting validator set from state %v: %v", dependentRoot.String(), err)
-		}
+		validatorSet = state.Validators
 	}
 
 	var epochStats *EpochStats
@@ -385,7 +420,7 @@ func (s *synchronizer) syncEpoch(syncEpoch phase0.Epoch, client *Client, lastTry
 	if epochState != nil && epochState.loadingStatus == 2 {
 		epochStats = newEpochStats(syncEpoch, dependentRoot)
 		epochStats.dependentState = epochState
-		epochStats.processState(s.indexer, validatorSet)
+		epochStats.processState(s.indexer, validatorSet, loadDuration)
 		epochStatsValues = epochStats.GetValues(false)
 	}
 
@@ -408,6 +443,31 @@ func (s *synchronizer) syncEpoch(syncEpoch phase0.Epoch, client *Client, lastTry
 	sim := newStateSimulator(s.indexer, epochStats)
 	if sim != nil {
 		sim.validatorSet = validatorSet
+	}
+
+	allCanonicalBlocks := append(canonicalBlocks, nextEpochCanonicalBlocks...)
+	for i, block := range canonicalBlocks {
+		if !chainState.IsEip7732Enabled(chainState.EpochOfSlot(block.Slot)) {
+			continue
+		}
+
+		blockIndex := block.GetBlockIndex(s.indexer.ctx)
+		if blockIndex == nil || bytes.Equal(blockIndex.ExecutionHash[:], zeroHash[:]) {
+			continue // no execution commitment
+		}
+
+		// Find the next canonical block
+		var nextBlock *Block
+		if i+1 < len(allCanonicalBlocks) {
+			nextBlock = allCanonicalBlocks[i+1]
+		}
+
+		if nextBlock != nil {
+			nextBlockIndex := nextBlock.GetBlockIndex(s.indexer.ctx)
+			if nextBlockIndex != nil {
+				block.isPayloadOrphaned = !bytes.Equal(nextBlockIndex.ExecutionParentHash[:], blockIndex.ExecutionHash[:])
+			}
+		}
 	}
 
 	// save blocks
@@ -466,7 +526,27 @@ func (s *synchronizer) syncEpoch(syncEpoch phase0.Epoch, client *Client, lastTry
 				}
 			}(block)
 		}
+
+		// store the epoch's resolved duties alongside the block writes
+		var dutiesSize int64
+		wg.Add(1)
+		go func(values *EpochStatsValues) {
+			defer wg.Done()
+			size, err := s.indexer.writeEpochDutiesToBlockDb(s.indexer.ctx, syncEpoch, dependentRoot, values)
+			if err != nil {
+				s.logger.Errorf("error writing epoch %v duties to blockdb: %v", syncEpoch, err)
+				return
+			}
+			dutiesSize = size
+		}(epochStatsValues)
+
 		wg.Wait()
+
+		if dutiesSize > 0 {
+			if err := db.UpdateEpochDutiesSize(s.indexer.ctx, uint64(syncEpoch), uint64(dutiesSize)); err != nil {
+				s.logger.Errorf("error updating epoch %v duties size: %v", syncEpoch, err)
+			}
+		}
 	}
 
 	// cleanup cache (remove blocks from this epoch)

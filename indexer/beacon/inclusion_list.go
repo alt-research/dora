@@ -9,6 +9,7 @@ import (
 	"github.com/attestantio/go-eth2-client/spec"
 	"github.com/attestantio/go-eth2-client/spec/gloas"
 	"github.com/attestantio/go-eth2-client/spec/phase0"
+	currentspec "github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/sirupsen/logrus"
 )
 
@@ -36,8 +37,6 @@ type InclusionListIndexer struct {
 
 	// committeeCache stores committee assignments: slot -> committeeRoot
 	committeeCache map[uint64]*ILCommitteeInfo
-	// committeeCacheMutex protects committeeCache
-	committeeCacheMutex sync.RWMutex
 }
 
 // ILSatisfactionStatus represents the IL satisfaction status for a block.
@@ -63,7 +62,7 @@ func NewInclusionListIndexer(indexer *Indexer, logger logrus.FieldLogger) *Inclu
 		indexer:        indexer,
 		logger:         logger,
 		ilCache:        make(map[uint64]map[uint64]*gloas.SignedInclusionList),
-		ilEquivocated: make(map[uint64]map[uint64]bool),
+		ilEquivocated:  make(map[uint64]map[uint64]bool),
 		ilSatisfaction: make(map[phase0.Root]*ILSatisfactionStatus),
 		committeeCache: make(map[uint64]*ILCommitteeInfo),
 	}
@@ -195,11 +194,11 @@ func (ili *InclusionListIndexer) ProcessBlockILData(block *Block) {
 
 	// Get the block's versioned signed block
 	versionedBlock := block.GetBlock(ili.indexer.ctx)
-	if versionedBlock == nil || versionedBlock.Heze == nil {
+	if versionedBlock == nil || versionedBlock.Version != currentspec.DataVersionHeze {
 		return // Not a Heze block
 	}
 
-	hezeBlock := versionedBlock.Heze
+	hezeBlock := versionedBlock
 	if hezeBlock.Message == nil || hezeBlock.Message.Body == nil {
 		return
 	}
@@ -211,7 +210,8 @@ func (ili *InclusionListIndexer) ProcessBlockILData(block *Block) {
 	}
 
 	bid := signedBid.Message
-	ilBits := bid.GetInclusionListBits()
+	var ilBits gloas.InclusionListBits
+	copy(ilBits[:], bid.InclusionListBits)
 	satisfiedCount := ilBits.SetCount()
 
 	// Get ILs from previous slot
@@ -221,8 +221,8 @@ func (ili *InclusionListIndexer) ProcessBlockILData(block *Block) {
 
 	// Store satisfaction status
 	status := &ILSatisfactionStatus{
-		BlockRoot:         block.Root,
-		Slot:              block.Slot,
+		BlockRoot:         phase0.Root(block.Root),
+		Slot:              phase0.Slot(block.Slot),
 		InclusionListBits: ilBits,
 		SatisfiedCount:    satisfiedCount,
 		TotalILs:          totalILs,
@@ -230,7 +230,7 @@ func (ili *InclusionListIndexer) ProcessBlockILData(block *Block) {
 	}
 
 	ili.ilSatisfactionMutex.Lock()
-	ili.ilSatisfaction[block.Root] = status
+	ili.ilSatisfaction[phase0.Root(block.Root)] = status
 	ili.ilSatisfactionMutex.Unlock()
 
 	// Update ILs in cache with satisfaction status
@@ -242,7 +242,7 @@ func (ili *InclusionListIndexer) ProcessBlockILData(block *Block) {
 	ili.logger.WithFields(logrus.Fields{
 		"slot":           block.Slot,
 		"block_root":     block.Root.String(),
-		"satisfied":       satisfiedCount,
+		"satisfied":      satisfiedCount,
 		"total_ils":      totalILs,
 		"inclusion_bits": ilBits[:],
 	}).Debug("Processed IL satisfaction for block")
@@ -304,7 +304,7 @@ func (ili *InclusionListIndexer) persistSatisfaction(blockRoot []byte, slot uint
 	ili.logger.WithFields(logrus.Fields{
 		"slot":           slot,
 		"block_root":     fmt.Sprintf("%x", blockRoot[:8]),
-		"satisfied":       satisfiedCount,
+		"satisfied":      satisfiedCount,
 		"total_ils":      totalILs,
 		"inclusion_bits": fmt.Sprintf("%x", bits[:]),
 	}).Debug("Persisting IL satisfaction")
@@ -362,10 +362,10 @@ func (ili *InclusionListIndexer) GetStats() map[string]interface{} {
 	ili.ilSatisfactionMutex.RUnlock()
 
 	return map[string]interface{}{
-		"slots_with_ils":     slotsWithILs,
-		"total_ils":          totalILs,
-		"equivocated_count":  equivocatedCount,
-		"blocks_processed":   blocksProcessed,
+		"slots_with_ils":    slotsWithILs,
+		"total_ils":         totalILs,
+		"equivocated_count": equivocatedCount,
+		"blocks_processed":  blocksProcessed,
 	}
 }
 

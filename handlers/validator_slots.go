@@ -3,11 +3,12 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/gorilla/mux"
 	"github.com/sirupsen/logrus"
 
@@ -106,6 +107,12 @@ func buildValidatorSlotsPageData(ctx context.Context, validator uint64, pageIdx 
 		WithOrphaned:  1,
 		WithMissing:   1,
 	}, pageIdx, uint32(pageSize), chainState.GetSpecs().SlotsPerEpoch)
+	upgradeMin, upgradeMax := uint64(math.MaxUint64), uint64(0)
+	for _, dbBlock := range dbBlocks {
+		upgradeMin, upgradeMax = min(upgradeMin, dbBlock.Slot), max(upgradeMax, dbBlock.Slot)
+	}
+	upgrades := services.GlobalBeaconService.GetUpgradeWindows(ctx, upgradeMin, upgradeMax, &validator)
+
 	haveMore := false
 	for idx, blockAssignment := range dbBlocks {
 		if idx >= int(pageSize) {
@@ -113,16 +120,18 @@ func buildValidatorSlotsPageData(ctx context.Context, validator uint64, pageIdx 
 			break
 		}
 		slot := blockAssignment.Slot
+		epoch := chainState.EpochOfSlot(phase0.Slot(slot))
 
 		slotData := &models.ValidatorSlotsPageDataSlot{
 			Slot:         slot,
-			Epoch:        uint64(chainState.EpochOfSlot(phase0.Slot(slot))),
+			Epoch:        uint64(epoch),
 			Ts:           chainState.SlotToTime(phase0.Slot(slot)),
-			Finalized:    finalizedEpoch >= chainState.EpochOfSlot(phase0.Slot(slot)),
+			Finalized:    finalizedEpoch >= epoch,
 			Status:       uint8(0),
 			Proposer:     validator,
 			ProposerName: pageData.Name,
 		}
+		slotData.UpgradeLink, slotData.UpgradeTitle, slotData.UpgradeIcon = upgrades.Marker(slot, validator)
 
 		if blockAssignment.Block != nil {
 			dbBlock := blockAssignment.Block
@@ -141,6 +150,12 @@ func buildValidatorSlotsPageData(ctx context.Context, validator uint64, pageIdx 
 				slotData.WithEthBlock = true
 				slotData.EthBlockNumber = *dbBlock.EthBlockNumber
 			}
+
+			payloadStatus := dbBlock.PayloadStatus
+			if !chainState.IsEip7732Enabled(epoch) {
+				payloadStatus = dbtypes.PayloadStatusCanonical
+			}
+			slotData.PayloadStatus = uint8(payloadStatus)
 		}
 		pageData.Slots = append(pageData.Slots, slotData)
 	}

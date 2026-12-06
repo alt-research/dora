@@ -9,12 +9,13 @@ type PageData struct {
 	Data                    interface{}
 	Version                 string
 	BuildTime               string
+	ServerTime              int64
 	Year                    int
 	ExplorerLogo            string
 	ExplorerTitle           string
 	ExplorerSubtitle        string
 	ChainSlotsPerEpoch      uint64
-	ChainSecondsPerSlot     uint64
+	ChainSlotDurationMs     uint64
 	ChainGenesisTimestamp   uint64
 	CurrentEpoch            uint64
 	LatestFinalizedEpoch    uint64
@@ -32,6 +33,7 @@ type PageData struct {
 	MainMenuItems           []MainMenuItem
 	ApiEnabled              bool
 	ExecutionIndexerEnabled bool
+	EnsSearchEnabled        bool
 }
 
 type MainMenuItem struct {
@@ -75,4 +77,9 @@ type Empty struct {
 type NamedValidator struct {
 	Index uint64 `json:"index"`
 	Name  string `json:"name"`
+}
+
+type SystemContract struct {
+	Address string `json:"address"`
+	Name    string `json:"name"`
 }

@@ -67,131 +67,6 @@ func GetElAccountByAddress(ctx context.Context, address []byte) (*dbtypes.ElAcco
 	return account, nil
 }
 
-func GetElAccountsByFunder(ctx context.Context, funderID uint64, offset uint64, limit uint32) ([]*dbtypes.ElAccount, uint64, error) {
-	var sql strings.Builder
-	args := []any{funderID}
-
-	fmt.Fprint(&sql, `
-	WITH cte AS (
-		SELECT id, address, funder_id, funded, is_contract, last_nonce, last_block_uid
-		FROM el_accounts
-		WHERE funder_id = $1
-	)`)
-
-	args = append(args, limit)
-	fmt.Fprintf(&sql, `
-	SELECT
-		count(*) AS id,
-		null AS address,
-		0 AS funder_id,
-		0 AS funded,
-		false AS is_contract,
-		0 AS last_nonce,
-		0 AS last_block_uid
-	FROM cte
-	UNION ALL SELECT * FROM (
-	SELECT * FROM cte
-	ORDER BY funded DESC
-	LIMIT $%v`, len(args))
-
-	if offset > 0 {
-		args = append(args, offset)
-		fmt.Fprintf(&sql, " OFFSET $%v", len(args))
-	}
-	fmt.Fprint(&sql, ") AS t1")
-
-	accounts := []*dbtypes.ElAccount{}
-	err := ReaderDb.SelectContext(ctx, &accounts, sql.String(), args...)
-	if err != nil {
-		logger.Errorf("Error while fetching el accounts by funder: %v", err)
-		return nil, 0, err
-	}
-
-	if len(accounts) == 0 {
-		return []*dbtypes.ElAccount{}, 0, nil
-	}
-
-	count := accounts[0].ID
-	return accounts[1:], count, nil
-}
-
-func GetElAccountsFiltered(ctx context.Context, offset uint64, limit uint32, filter *dbtypes.ElAccountFilter) ([]*dbtypes.ElAccount, uint64, error) {
-	var sql strings.Builder
-	args := []any{}
-
-	fmt.Fprint(&sql, `
-	WITH cte AS (
-		SELECT id, address, funder_id, funded, is_contract, last_nonce, last_block_uid
-		FROM el_accounts
-	`)
-
-	filterOp := "WHERE"
-	if filter.FunderID > 0 {
-		args = append(args, filter.FunderID)
-		fmt.Fprintf(&sql, " %v funder_id = $%v", filterOp, len(args))
-		filterOp = "AND"
-	}
-	if filter.IsContract != nil {
-		args = append(args, *filter.IsContract)
-		fmt.Fprintf(&sql, " %v is_contract = $%v", filterOp, len(args))
-		filterOp = "AND"
-	}
-	if filter.MinFunded > 0 {
-		args = append(args, filter.MinFunded)
-		fmt.Fprintf(&sql, " %v funded >= $%v", filterOp, len(args))
-		filterOp = "AND"
-	}
-	if filter.MaxFunded > 0 {
-		args = append(args, filter.MaxFunded)
-		fmt.Fprintf(&sql, " %v funded <= $%v", filterOp, len(args))
-		filterOp = "AND"
-	}
-
-	fmt.Fprint(&sql, ")")
-
-	args = append(args, limit)
-	fmt.Fprintf(&sql, `
-	SELECT
-		count(*) AS id,
-		null AS address,
-		0 AS funder_id,
-		0 AS funded,
-		false AS is_contract,
-		0 AS last_nonce,
-		0 AS last_block_uid
-	FROM cte
-	UNION ALL SELECT * FROM (
-	SELECT * FROM cte
-	ORDER BY funded DESC
-	LIMIT $%v`, len(args))
-
-	if offset > 0 {
-		args = append(args, offset)
-		fmt.Fprintf(&sql, " OFFSET $%v", len(args))
-	}
-	fmt.Fprint(&sql, ") AS t1")
-
-	accounts := []*dbtypes.ElAccount{}
-	err := ReaderDb.SelectContext(ctx, &accounts, sql.String(), args...)
-	if err != nil {
-		logger.Errorf("Error while fetching filtered el accounts: %v", err)
-		return nil, 0, err
-	}
-
-	if len(accounts) == 0 {
-		return []*dbtypes.ElAccount{}, 0, nil
-	}
-
-	count := accounts[0].ID
-	return accounts[1:], count, nil
-}
-
-func UpdateElAccount(ctx context.Context, dbTx *sqlx.Tx, account *dbtypes.ElAccount) error {
-	_, err := dbTx.ExecContext(ctx, "UPDATE el_accounts SET funder_id = $1, funded = $2, is_contract = $3, last_nonce = $4, last_block_uid = $5 WHERE id = $6",
-		account.FunderID, account.Funded, account.IsContract, account.LastNonce, account.LastBlockUid, account.ID)
-	return err
-}
-
 // UpdateElAccountsLastNonce batch updates last_nonce and last_block_uid for multiple accounts by ID.
 // Uses VALUES clause for efficient batch update - 10-50x faster than individual updates.
 func UpdateElAccountsLastNonce(ctx context.Context, dbTx *sqlx.Tx, accounts []*dbtypes.ElAccount) error {
@@ -275,11 +150,6 @@ func UpdateElAccountsLastNonce(ctx context.Context, dbTx *sqlx.Tx, accounts []*d
 	return err
 }
 
-func DeleteElAccount(ctx context.Context, dbTx *sqlx.Tx, id uint64) error {
-	_, err := dbTx.ExecContext(ctx, "DELETE FROM el_accounts WHERE id = $1", id)
-	return err
-}
-
 // GetElAccountsByAddresses retrieves multiple accounts by their addresses in a single query.
 // Returns a map from address (as hex string) to account for efficient lookup.
 func GetElAccountsByAddresses(ctx context.Context, addresses [][]byte) (map[string]*dbtypes.ElAccount, error) {
@@ -292,12 +162,9 @@ func GetElAccountsByAddresses(ctx context.Context, addresses [][]byte) (map[stri
 
 	fmt.Fprint(&sql, "SELECT id, address, funder_id, funded, is_contract, last_nonce, last_block_uid FROM el_accounts WHERE address IN (")
 	for i, addr := range addresses {
-		if i > 0 {
-			fmt.Fprint(&sql, ", ")
-		}
-		fmt.Fprintf(&sql, "$%d", i+1)
 		args[i] = addr
 	}
+	appendDollarPlaceholders(&sql, 1, len(addresses), ", ")
 	fmt.Fprint(&sql, ")")
 
 	accounts := []*dbtypes.ElAccount{}
@@ -310,9 +177,7 @@ func GetElAccountsByAddresses(ctx context.Context, addresses [][]byte) (map[stri
 	// Build map from address to account
 	result := make(map[string]*dbtypes.ElAccount, len(accounts))
 	for _, account := range accounts {
-		// Use hex string of address as key for efficient lookup
-		key := fmt.Sprintf("%x", account.Address)
-		result[key] = account
+		result[byteSliceMapKey(account.Address)] = account
 	}
 	return result, nil
 }
@@ -328,12 +193,9 @@ func GetElAccountsByIDs(ctx context.Context, ids []uint64) ([]*dbtypes.ElAccount
 
 	fmt.Fprint(&sql, "SELECT id, address, funder_id, funded, is_contract, last_nonce, last_block_uid FROM el_accounts WHERE id IN (")
 	for i, id := range ids {
-		if i > 0 {
-			fmt.Fprint(&sql, ", ")
-		}
-		fmt.Fprintf(&sql, "$%d", i+1)
 		args[i] = id
 	}
+	appendDollarPlaceholders(&sql, 1, len(ids), ", ")
 	fmt.Fprint(&sql, ")")
 
 	accounts := []*dbtypes.ElAccount{}

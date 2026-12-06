@@ -88,7 +88,13 @@
     formatEth: function(x) { return formatFloat(x / 1000000000, 4); },
     formatFloat: function(x) { return formatFloat(x, 2); },
     formatValidator: function(idx, name) { return formatValidator(idx, name); },
+    formatProposerWithBuildSource: function(status, idx, name, hasBuilder, builderIdx, builderUrl) { return formatProposerWithBuildSource(status, idx, name, hasBuilder, builderIdx, builderUrl); },
     hexstr: function(x) { return "0x" + base64ToHex(x); },
+    slotStatusTooltip: function(status, payloadStatus) {
+      var bs = ["Missed", "Canonical", "Orphaned"][status] || "Unknown";
+      var ps = ["Missing", "Revealed", "Orphaned"][payloadStatus] || "Unknown";
+      return "Block: " + bs + "<br>Payload: " + ps;
+    },
   };
 
   function scheduleLoop() {
@@ -122,7 +128,10 @@
     isRefreshing = true;
 
     try {
-      var pageData = await $.get("/index/data");
+      // timestamp param busts CDN/proxy caches (e.g. cloudflare) on the refresh endpoint
+      var jqXHR = $.get("/index/data?t=" + Date.now());
+      var pageData = await jqXHR;
+      window.explorer.updateServerTime(jqXHR.getResponseHeader("X-Server-Time"));
       updateModel(pageData);
 
       //console.log(pageData)
@@ -203,6 +212,8 @@
 
   function formatValidator(idx, name) {
     var icon = "fa-male mr-2";
+    // MaxInt64 = "unknown proposer" sentinel. It exceeds 2^53, so JSON.parse rounds it;
+    // >= against the exact BigInt matches the rounded value (== would never match).
     if(idx >= 9223372036854775807n) {
       return `<span class="validator-label validator-index"><i class="fas ` + icon + `"></i> unknown</span>`;
     }
@@ -210,6 +221,40 @@
       return `<span class="validator-label validator-name" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="` + idx + `"><i class="fas ` + icon + `"></i> <a href="/validator/` + idx + `">` + escapeHtml(name) + `</a></span>`;
     }
     return `<span class="validator-label validator-index"><i class="fas ` + icon + `"></i> <a href="/validator/` + idx + `">` + idx + `</a></span>`
+  }
+
+  // mirrors utils.FormatProposerWithBuildSource: house = self-built payload,
+  // hard-hat (linking to the builder) = builder-built payload
+  function formatProposerWithBuildSource(status, idx, name, hasBuilder, builderIdx, builderName) {
+    if(status == 0 || idx >= 9223372036854775807n) {
+      if(idx >= 9223372036854775807n) {
+        return `<span class="validator-label validator-index">unknown</span>`;
+      }
+      if(name != "") {
+        return `<span class="validator-label validator-name"><a href="/validator/` + idx + `">` + escapeHtml(name) + `</a></span>`;
+      }
+      return `<span class="validator-label validator-index"><a href="/validator/` + idx + `">` + idx + `</a></span>`;
+    }
+
+    if(!hasBuilder) {
+      return formatValidator(idx, name);
+    }
+
+    var iconHtml;
+    // MaxUint64 = "self-built payload" sentinel (db builder_index -1); rounded by JSON.parse
+    // above 2^53 like the proposer sentinel, hence >= against the exact BigInt.
+    if(builderIdx >= 18446744073709551615n) {
+      iconHtml = `<i class="fas fa-house mr-2" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="Self-built payload"></i>`;
+    } else {
+      // the icon links to the builder details page; the tooltip names the builder when known
+      var builderLabel = builderName ? escapeHtml(builderName) + " (" + builderIdx + ")" : "builder " + builderIdx;
+      iconHtml = `<a href="/builder/` + builderIdx + `" class="builder-source-link" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="Builder-built payload by ` + builderLabel + `"><i class="fas fa-hard-hat mr-2"></i></a>`;
+    }
+
+    if(name != "") {
+      return `<span class="validator-label validator-name">` + iconHtml + ` <a href="/validator/` + idx + `">` + escapeHtml(name) + `</a></span>`;
+    }
+    return `<span class="validator-label validator-index">` + iconHtml + ` <a href="/validator/` + idx + `">` + idx + `</a></span>`;
   }
 
   function base64ToHex(str) {
@@ -278,7 +323,7 @@
     
     
     if (timestamp) {
-      var now = Math.floor(Date.now() / 1000);
+      var now = Math.floor(window.explorer.serverNow() / 1000);
       var diff = timestamp - now;
       
       // Only show countdown if time is in the future (for genesis) or future and inactive (for forks)
@@ -312,7 +357,7 @@
         
         // Update countdown every second
         function updateCountdown() {
-          var currentTime = Math.floor(Date.now() / 1000);
+          var currentTime = Math.floor(window.explorer.serverNow() / 1000);
           var remaining = timestamp - currentTime;
           
           if (remaining <= 0) {

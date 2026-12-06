@@ -6,19 +6,21 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/clients/execution"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/indexer/beacon"
+	"github.com/ethpandaops/dora/indexer/beacon/statetransition"
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types/models"
 	"github.com/ethpandaops/dora/utils"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -93,6 +95,8 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 		}
 	}
 	if len(displayMap) == 0 {
+		cs := services.GlobalBeaconService.GetChainState()
+		gloasActive := cs.IsEip7732Enabled(cs.EpochOfSlot(cs.CurrentSlot()))
 		displayMap = map[uint64]bool{
 			1:  true,
 			2:  true,
@@ -109,10 +113,12 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 			13: true,
 			14: true,
 			15: true,
-			16: true,
+			16: !gloasActive, // MEV Block (replaced by Builder once gloas is active)
 			17: true,
 			18: false,
 			19: false,
+			20: gloasActive, // Builder (shown once gloas is active)
+			21: false,       // Builder Payment quorum (opt-in; Gloas only)
 		}
 	}
 
@@ -147,6 +153,9 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 	pageData.DisplayBlockSize = displayMap[17]
 	pageData.DisplayRecvDelay = displayMap[18]
 	pageData.DisplayExecTime = displayMap[19]
+	pageData.DisplayBuilder = displayMap[20]
+	pageData.DisplayBuilderPayment = displayMap[21]
+	pageData.BuilderPaymentQuorum = statetransition.BuilderPaymentQuorumPercent
 	pageData.DisplayColCount = uint64(len(displayMap))
 
 	chainState := services.GlobalBeaconService.GetChainState()
@@ -185,10 +194,10 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 	pageData.LastPageSlot = pageSize - 1
 
 	// Populate UrlParams for page jump functionality
-	pageData.UrlParams = make(map[string]string)
-	pageData.UrlParams["c"] = fmt.Sprintf("%v", pageData.PageSize)
+	pageData.UrlParams = make([]models.UrlParam, 0)
+	pageData.UrlParams = append(pageData.UrlParams, models.UrlParam{Key: "c", Value: fmt.Sprintf("%v", pageData.PageSize)})
 	if displayColumns != 0 {
-		pageData.UrlParams["d"] = fmt.Sprintf("0x%x", displayMask)
+		pageData.UrlParams = append(pageData.UrlParams, models.UrlParam{Key: "d", Value: fmt.Sprintf("0x%x", displayMask)})
 	}
 	pageData.MaxSlot = uint64(maxSlot)
 
@@ -209,6 +218,9 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 
 	// Get slot assignments
 	firstEpoch := chainState.EpochOfSlot(phase0.Slot(firstSlot))
+
+	safeSlot, _, lastFastConfirmation := chainState.GetFastConfirmedBlock()
+	fcrEnabled := !lastFastConfirmation.IsZero()
 
 	// load blocks
 	pageData.Blocks = make([]*models.BlocksPageDataSlot, 0)
@@ -238,6 +250,8 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 		}
 	}
 
+	upgrades := services.GlobalBeaconService.GetUpgradeWindows(ctx, lastSlot, firstSlot, nil)
+
 	for slotIdx := int64(firstSlot); slotIdx >= int64(lastSlot); slotIdx-- {
 		slot := uint64(slotIdx)
 		finalized := finalizedEpoch > 0 && finalizedEpoch >= chainState.EpochOfSlot(phase0.Slot(slot))
@@ -249,16 +263,24 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 			dbSlot := dbBlocks[dbIdx]
 			dbIdx++
 
+			epoch := chainState.EpochOfSlot(phase0.Slot(slot))
+			payloadStatus := dbSlot.PayloadStatus
+			if !chainState.IsEip7732Enabled(phase0.Epoch(epoch)) {
+				payloadStatus = dbtypes.PayloadStatusCanonical
+			}
+
 			slotData := &models.BlocksPageDataSlot{
 				Slot:                  slot,
-				Epoch:                 uint64(chainState.EpochOfSlot(phase0.Slot(slot))),
+				Epoch:                 uint64(epoch),
 				Ts:                    chainState.SlotToTime(phase0.Slot(slot)),
 				Finalized:             finalized,
 				Status:                uint8(dbSlot.Status),
+				PayloadStatus:         uint8(payloadStatus),
+				Safe:                  fcrEnabled && dbSlot.Status == dbtypes.Canonical && slot <= uint64(safeSlot),
 				Scheduled:             slot >= uint64(currentSlot) && dbSlot.Status == dbtypes.Missing,
 				Synchronized:          dbSlot.SyncParticipation != -1,
 				Proposer:              dbSlot.Proposer,
-				ProposerName:          services.GlobalBeaconService.GetValidatorName(dbSlot.Proposer),
+				ProposerName:          services.GlobalBeaconService.GetValidatorNameAt(dbSlot.Proposer, phase0.Slot(dbSlot.Slot)),
 				AttestationCount:      dbSlot.AttestationCount,
 				DepositCount:          dbSlot.DepositCount,
 				ExitCount:             dbSlot.ExitCount,
@@ -277,6 +299,7 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 				RecvDelay:             dbSlot.RecvDelay,
 				ForkGraph:             make([]*models.BlocksPageDataForkGraph, 0),
 			}
+			slotData.UpgradeLink, slotData.UpgradeTitle, slotData.UpgradeIcon = upgrades.Marker(slot, dbSlot.Proposer)
 			if dbSlot.EthBlockNumber != nil {
 				slotData.WithEthBlock = true
 				slotData.EthBlockNumber = *dbSlot.EthBlockNumber
@@ -295,6 +318,32 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 					}
 					slotData.MevBlockRelays = strings.Join(relays, ", ")
 				}
+			}
+
+			// Add builder info (needed for the Builder column and the proposer build-source icon).
+			// Only blocks that actually exist (proposed or orphaned) carry a build source.
+			if (pageData.DisplayBuilder || pageData.DisplayProposer) && dbSlot.Status > 0 {
+				if dbSlot.BuilderIndex == -1 {
+					slotData.HasBuilder = true
+					slotData.BuilderIndex = math.MaxUint64
+				} else if dbSlot.BuilderIndex >= 0 {
+					slotData.HasBuilder = true
+					slotData.BuilderIndex = uint64(dbSlot.BuilderIndex)
+					slotData.BuilderName = services.GlobalBeaconService.GetValidatorName(uint64(dbSlot.BuilderIndex) | services.BuilderIndexFlag)
+					slotData.BuilderURL = services.GlobalBeaconService.GetBuilderURL(uint64(dbSlot.BuilderIndex))
+				}
+			}
+
+			// Gloas builder-payment quorum (same-slot attester balance vs per-slot base). Only
+			// meaningful for builder-built blocks; the base is recovered from weight/percent.
+			if pageData.DisplayBuilderPayment && dbSlot.Status > 0 && chainState.IsEip7732Enabled(phase0.Epoch(epoch)) {
+				slotData.HasBuilderPayment = true
+				slotData.BuilderPaymentWeight = dbSlot.BuilderPaymentWeight
+				slotData.BuilderPaymentPercent = float64(dbSlot.BuilderPaymentPercent)
+				if dbSlot.BuilderPaymentPercent > 0 {
+					slotData.BuilderPaymentBase = uint64(float64(dbSlot.BuilderPaymentWeight) / float64(dbSlot.BuilderPaymentPercent) * 100)
+				}
+				slotData.BuilderPaymentMetQuorum = float64(dbSlot.BuilderPaymentPercent) >= statetransition.BuilderPaymentQuorumPercent
 			}
 
 			// Add execution times if available
@@ -343,7 +392,7 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 	pageData.SlotCount = uint64(blockCount)
 	pageData.FirstSlot = firstSlot
 	pageData.LastSlot = lastSlot
-	pageData.ForkTreeWidth = (maxOpenFork * 20) + 20
+	pageData.ForkTreeWidth = int32((maxOpenFork * 20) + 20)
 
 	var cacheTimeout time.Duration
 
@@ -379,15 +428,22 @@ func buildBlocksPageSlotGraph(ctx context.Context, pageData *models.BlocksPageDa
 		} else {
 			for graphCount <= forkIdx {
 				forkGraph = &models.BlocksPageDataForkGraph{
-					Index: graphCount,
-					Left:  10 + (graphCount * 20),
-					Tiles: map[string]bool{},
+					Index: int32(graphCount),
+					Left:  int32(10 + (graphCount * 20)),
+					Tiles: make([]string, 0),
 				}
 				slotData.ForkGraph = append(slotData.ForkGraph, forkGraph)
 				graphCount++
 			}
 		}
 		return forkGraph
+	}
+
+	addTile := func(forkGraph *models.BlocksPageDataForkGraph, tile string) {
+		if slices.Contains(forkGraph.Tiles, tile) {
+			return
+		}
+		forkGraph.Tiles = append(forkGraph.Tiles, tile)
 	}
 
 	for forkIdx := 0; forkIdx < *maxOpenFork; forkIdx++ {
@@ -398,7 +454,7 @@ func buildBlocksPageSlotGraph(ctx context.Context, pageData *models.BlocksPageDa
 			}
 			continue
 		} else {
-			forkGraph.Tiles["vline"] = true
+			addTile(forkGraph, "vline")
 			if bytes.Equal(openForks[forkIdx], slotData.BlockRoot) {
 				if forkGraphIdx != -1 {
 					continue
@@ -413,14 +469,14 @@ func buildBlocksPageSlotGraph(ctx context.Context, pageData *models.BlocksPageDa
 					for idx := forkIdx + 1; idx <= targetIdx; idx++ {
 						splitGraph := getForkGraph(slotData, idx)
 						if idx == targetIdx {
-							splitGraph.Tiles["tline"] = true
-							splitGraph.Tiles["lline"] = true
-							splitGraph.Tiles["fork"] = true
+							addTile(splitGraph, "tline")
+							addTile(splitGraph, "lline")
+							addTile(splitGraph, "fork")
 						} else {
-							splitGraph.Tiles["hline"] = true
+							addTile(splitGraph, "hline")
 						}
 					}
-					forkGraph.Tiles["rline"] = true
+					addTile(forkGraph, "rline")
 					openForks[targetIdx] = nil
 				}
 			}
@@ -445,11 +501,11 @@ func buildBlocksPageSlotGraph(ctx context.Context, pageData *models.BlocksPageDa
 						graphIdx := *maxOpenFork
 						*maxOpenFork++
 						splitGraph := getForkGraph(slotData, graphIdx)
-						splitGraph.Tiles["tline"] = true
-						splitGraph.Tiles["lline"] = true
-						splitGraph.Tiles["fork"] = true
+						addTile(splitGraph, "tline")
+						addTile(splitGraph, "lline")
+						addTile(splitGraph, "fork")
 						if idx < refBlockCount-1 {
-							splitGraph.Tiles["hline"] = true
+							addTile(splitGraph, "hline")
 						}
 					}
 				}
@@ -461,7 +517,7 @@ func buildBlocksPageSlotGraph(ctx context.Context, pageData *models.BlocksPageDa
 					}
 					for idx := 0; idx < refBlockCount; idx++ {
 						splitGraph := getForkGraph(slot, freeForkIdx+idx)
-						splitGraph.Tiles["vline"] = true
+						addTile(splitGraph, "vline")
 					}
 				}
 			}
@@ -475,12 +531,12 @@ func buildBlocksPageSlotGraph(ctx context.Context, pageData *models.BlocksPageDa
 		forkGraph := getForkGraph(slotData, freeForkIdx)
 		forkGraph.Block = true
 		if hasHead {
-			forkGraph.Tiles["vline"] = true
+			addTile(forkGraph, "vline")
 			if hasForks {
-				forkGraph.Tiles["rline"] = true
+				addTile(forkGraph, "rline")
 			}
 		} else {
-			forkGraph.Tiles["bline"] = true
+			addTile(forkGraph, "bline")
 		}
 	}
 }

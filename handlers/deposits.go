@@ -6,11 +6,8 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
@@ -18,6 +15,7 @@ import (
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types/models"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -136,10 +134,15 @@ func buildDepositsPageData(ctx context.Context, firstEpoch uint64, pageSize uint
 
 		pageData.EnteringValidatorCount = queuedDeposits.TotalNew
 		pageData.EnteringEtherAmount = uint64(queuedDeposits.TotalGwei)
-		pageData.EtherChurnPerEpoch = chainState.GetActivationExitChurnLimit(totalEligibleEther)
+		// Deposits consume the activation-only churn budget from Gloas on (EIP-8061).
+		pageData.EtherChurnPerEpoch = chainState.GetActivationChurnLimit(currentEpoch, totalEligibleEther)
 		pageData.EtherChurnPerDay = pageData.EtherChurnPerEpoch * 225
 
-		pageData.NewDepositProcessAfter = chainState.EpochToTime(queuedDeposits.QueueEstimation)
+		// QueueEstimation is 0 for an empty or all-postponed queue; leave the time unset so
+		// the UI shows "--" instead of a bogus estimate.
+		if queuedDeposits.QueueEstimation > 0 {
+			pageData.NewDepositProcessAfter = chainState.EpochToTime(queuedDeposits.QueueEstimation)
+		}
 	} else {
 		// pre-electra
 		pageData.ValidatorsPerEpoch = chainState.GetValidatorChurnLimit(activeValidatorCount)
@@ -155,6 +158,9 @@ func buildDepositsPageData(ctx context.Context, firstEpoch uint64, pageSize uint
 		// load initiated deposits
 		dbDepositTxs := db.GetDepositTxs(ctx, 0, 20)
 		for _, depositTx := range dbDepositTxs {
+			// Check if this is a builder deposit (0xB0 withdrawal credentials)
+			isBuilder := len(depositTx.WithdrawalCredentials) > 0 && depositTx.WithdrawalCredentials[0] == 0xB0
+
 			depositTxData := &models.DepositsPageDataInitiatedDeposit{
 				Index:                 depositTx.Index,
 				Address:               depositTx.TxSender,
@@ -166,42 +172,30 @@ func buildDepositsPageData(ctx context.Context, firstEpoch uint64, pageSize uint
 				Block:                 depositTx.BlockNumber,
 				Orphaned:              depositTx.Orphaned,
 				Valid:                 depositTx.ValidSignature == 1 || depositTx.ValidSignature == 2,
+				IsBuilder:             isBuilder,
 			}
 
-			validatorIndex, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(phase0.BLSPubKey(depositTx.PublicKey))
-			if !found {
-				depositTxData.ValidatorStatus = "Deposited"
-				depositTxData.ValidatorExists = false
-			} else {
+			owner := resolveDepositPubkeyOwner(phase0.BLSPubKey(depositTx.PublicKey))
+			switch {
+			case owner.Validator != nil:
 				depositTxData.ValidatorExists = true
-				depositTxData.ValidatorIndex = uint64(validatorIndex)
-				depositTxData.ValidatorName = services.GlobalBeaconService.GetValidatorName(uint64(validatorIndex))
-
-				validator := services.GlobalBeaconService.GetValidatorByIndex(validatorIndex, false)
-				if validator == nil {
-					depositTxData.ValidatorStatus = "Deposited"
-				} else if strings.HasPrefix(validator.Status.String(), "pending") {
-					depositTxData.ValidatorStatus = "Pending"
-				} else if validator.Status == v1.ValidatorStateActiveOngoing {
-					depositTxData.ShowUpcheck = true
-				} else if validator.Status == v1.ValidatorStateActiveExiting {
-					depositTxData.ValidatorStatus = "Exiting"
-					depositTxData.ShowUpcheck = true
-				} else if validator.Status == v1.ValidatorStateActiveSlashed {
-					depositTxData.ValidatorStatus = "Slashed"
-					depositTxData.ShowUpcheck = true
-				} else if validator.Status == v1.ValidatorStateExitedUnslashed {
-					depositTxData.ValidatorStatus = "Exited"
-				} else if validator.Status == v1.ValidatorStateExitedSlashed {
-					depositTxData.ValidatorStatus = "Slashed"
-				} else {
-					depositTxData.ValidatorStatus = validator.Status.String()
-				}
+				depositTxData.ValidatorIndex = uint64(owner.ValidatorIndex)
+				depositTxData.ProjectedIndex = owner.IsProjected
+				depositTxData.IsBuilder = false
+				depositTxData.ValidatorName = services.GlobalBeaconService.GetValidatorNameAtTime(uint64(owner.ValidatorIndex), int64(depositTx.BlockTime))
+				depositTxData.ValidatorStatus, depositTxData.ShowUpcheck = depositValidatorStatus(owner.Validator)
 
 				if depositTxData.ShowUpcheck {
-					depositTxData.UpcheckActivity = uint8(services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3))
+					depositTxData.UpcheckActivity = uint8(services.GlobalBeaconService.GetValidatorLiveness(owner.Validator.Index, 3))
 					depositTxData.UpcheckMaximum = uint8(3)
 				}
+			case owner.Builder != nil:
+				depositTxData.IsBuilder = true
+				depositTxData.ValidatorExists = true
+				depositTxData.ValidatorIndex = uint64(owner.BuilderIndex)
+				depositTxData.ValidatorStatus = depositBuilderStatus(owner.Builder, chainState.CurrentEpoch())
+			default:
+				depositTxData.ValidatorStatus = "Deposited"
 			}
 
 			pageData.InitiatedDeposits = append(pageData.InitiatedDeposits, depositTxData)
@@ -209,24 +203,33 @@ func buildDepositsPageData(ctx context.Context, firstEpoch uint64, pageSize uint
 		pageData.InitiatedDepositCount = uint64(len(pageData.InitiatedDeposits))
 
 	case "included":
-		// load included deposits
+		// load included deposits. Show all forks (WithOrphaned: 1) like the dedicated
+		// included-deposits page's default view — recent blocks holding freshly included
+		// deposits may not be marked canonical yet, and canonical-only filtering would
+		// hide them on the overview while the filtered page still shows them.
 		depositFilter := &services.CombinedDepositRequestFilter{
 			Filter: &dbtypes.DepositTxFilter{
-				WithOrphaned: 0,
+				WithOrphaned: 1,
+				WithValid:    1, // no signature-validity filter; cached deposits have unknown validity
 			},
 		}
 
 		dbDeposits, _ := services.GlobalBeaconService.GetDepositRequestsByFilter(ctx, depositFilter, 0, uint32(20))
 		for _, deposit := range dbDeposits {
+			// Check if this is a builder deposit (0xB0 withdrawal credentials)
+			wdCreds := deposit.WithdrawalCredentials()
+			isBuilder := len(wdCreds) > 0 && wdCreds[0] == 0xB0
+
 			depositData := &models.DepositsPageDataIncludedDeposit{
 				PublicKey:             deposit.PublicKey(),
-				Withdrawalcredentials: deposit.WithdrawalCredentials(),
+				Withdrawalcredentials: wdCreds,
 				Amount:                deposit.Amount(),
 				Time:                  chainState.SlotToTime(phase0.Slot(deposit.Request.SlotNumber)),
 				SlotNumber:            deposit.Request.SlotNumber,
 				SlotRoot:              deposit.Request.SlotRoot,
 				Orphaned:              deposit.RequestOrphaned,
 				DepositorAddress:      deposit.SourceAddress(),
+				IsBuilder:             isBuilder,
 			}
 
 			if deposit.IsQueued {
@@ -255,40 +258,27 @@ func buildDepositsPageData(ctx context.Context, firstEpoch uint64, pageSize uint
 				}
 			}
 
-			validatorIndex, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(phase0.BLSPubKey(deposit.PublicKey()))
-			if !found {
-				depositData.ValidatorStatus = "Deposited"
-			} else {
+			owner := resolveDepositPubkeyOwner(phase0.BLSPubKey(deposit.PublicKey()))
+			switch {
+			case owner.Validator != nil:
 				depositData.ValidatorExists = true
-				depositData.ValidatorIndex = uint64(validatorIndex)
-				depositData.ValidatorName = services.GlobalBeaconService.GetValidatorName(uint64(validatorIndex))
-
-				validator := services.GlobalBeaconService.GetValidatorByIndex(validatorIndex, false)
-				if validator == nil {
-					depositData.ValidatorStatus = "Deposited"
-				} else if strings.HasPrefix(validator.Status.String(), "pending") {
-					depositData.ValidatorStatus = "Pending"
-				} else if validator.Status == v1.ValidatorStateActiveOngoing {
-					depositData.ValidatorStatus = "Active"
-					depositData.ShowUpcheck = true
-				} else if validator.Status == v1.ValidatorStateActiveExiting {
-					depositData.ValidatorStatus = "Exiting"
-					depositData.ShowUpcheck = true
-				} else if validator.Status == v1.ValidatorStateActiveSlashed {
-					depositData.ValidatorStatus = "Slashed"
-					depositData.ShowUpcheck = true
-				} else if validator.Status == v1.ValidatorStateExitedUnslashed {
-					depositData.ValidatorStatus = "Exited"
-				} else if validator.Status == v1.ValidatorStateExitedSlashed {
-					depositData.ValidatorStatus = "Slashed"
-				} else {
-					depositData.ValidatorStatus = validator.Status.String()
-				}
+				depositData.ValidatorIndex = uint64(owner.ValidatorIndex)
+				depositData.ProjectedIndex = owner.IsProjected
+				depositData.IsBuilder = false
+				depositData.ValidatorName = services.GlobalBeaconService.GetValidatorNameAt(uint64(owner.ValidatorIndex), phase0.Slot(deposit.Request.SlotNumber))
+				depositData.ValidatorStatus, depositData.ShowUpcheck = depositValidatorStatus(owner.Validator)
 
 				if depositData.ShowUpcheck {
-					depositData.UpcheckActivity = uint8(services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3))
+					depositData.UpcheckActivity = uint8(services.GlobalBeaconService.GetValidatorLiveness(owner.Validator.Index, 3))
 					depositData.UpcheckMaximum = uint8(3)
 				}
+			case owner.Builder != nil:
+				depositData.IsBuilder = true
+				depositData.ValidatorExists = true
+				depositData.ValidatorIndex = uint64(owner.BuilderIndex)
+				depositData.ValidatorStatus = depositBuilderStatus(owner.Builder, chainState.CurrentEpoch())
+			default:
+				depositData.ValidatorStatus = "Deposited"
 			}
 
 			pageData.IncludedDeposits = append(pageData.IncludedDeposits, depositData)
@@ -318,47 +308,48 @@ func buildDepositsPageData(ctx context.Context, firstEpoch uint64, pageSize uint
 			}
 
 			for _, queueEntry := range queuedDeposits.Queue[:limit] {
-				depositData := &models.DepositsPageDataQueuedDeposit{
-					QueuePosition:         queueEntry.QueuePos,
-					EstimatedTime:         chainState.EpochToTime(queueEntry.EpochEstimate),
-					PublicKey:             queueEntry.PendingDeposit.Pubkey[:],
-					Withdrawalcredentials: queueEntry.PendingDeposit.WithdrawalCredentials[:],
-					Amount:                uint64(queueEntry.PendingDeposit.Amount),
+				// Check if this is a builder deposit (0xB0 withdrawal credentials)
+				wdCreds := queueEntry.PendingDeposit.WithdrawalCredentials[:]
+				isBuilder := len(wdCreds) > 0 && wdCreds[0] == 0xB0
+
+				// EpochEstimate is the churn-based epoch for normal deposits and the
+				// validator's withdrawable epoch for postponed ones; 0 means unknown.
+				var estimatedTime time.Time
+				if queueEntry.EpochEstimate > 0 {
+					estimatedTime = chainState.EpochToTime(queueEntry.EpochEstimate)
 				}
 
-				if validatorIdx, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(phase0.BLSPubKey(depositData.PublicKey)); !found {
-					depositData.ValidatorStatus = "Deposited"
-				} else {
-					depositData.ValidatorExists = true
-					depositData.ValidatorIndex = uint64(validatorIdx)
-					depositData.ValidatorName = services.GlobalBeaconService.GetValidatorName(uint64(validatorIdx))
+				depositData := &models.DepositsPageDataQueuedDeposit{
+					QueuePosition:         queueEntry.QueuePos,
+					EstimatedTime:         estimatedTime,
+					PublicKey:             queueEntry.PendingDeposit.Pubkey[:],
+					Withdrawalcredentials: wdCreds,
+					Amount:                uint64(queueEntry.PendingDeposit.Amount),
+					IsBuilder:             isBuilder,
+					Postponed:             queueEntry.Postponed,
+				}
 
-					validator := services.GlobalBeaconService.GetValidatorByIndex(validatorIdx, false)
-					if validator == nil {
-						depositData.ValidatorStatus = "Deposited"
-					} else if strings.HasPrefix(validator.Status.String(), "pending") {
-						depositData.ValidatorStatus = "Pending"
-					} else if validator.Status == v1.ValidatorStateActiveOngoing {
-						depositData.ValidatorStatus = "Active"
-						depositData.ShowUpcheck = true
-					} else if validator.Status == v1.ValidatorStateActiveExiting {
-						depositData.ValidatorStatus = "Exiting"
-						depositData.ShowUpcheck = true
-					} else if validator.Status == v1.ValidatorStateActiveSlashed {
-						depositData.ValidatorStatus = "Slashed"
-						depositData.ShowUpcheck = true
-					} else if validator.Status == v1.ValidatorStateExitedUnslashed {
-						depositData.ValidatorStatus = "Exited"
-					} else if validator.Status == v1.ValidatorStateExitedSlashed {
-						depositData.ValidatorStatus = "Slashed"
-					} else {
-						depositData.ValidatorStatus = validator.Status.String()
-					}
+				owner := resolveDepositPubkeyOwner(phase0.BLSPubKey(depositData.PublicKey))
+				switch {
+				case owner.Validator != nil:
+					depositData.ValidatorExists = true
+					depositData.ValidatorIndex = uint64(owner.ValidatorIndex)
+					depositData.ProjectedIndex = owner.IsProjected
+					depositData.IsBuilder = false
+					depositData.ValidatorName = services.GlobalBeaconService.GetValidatorName(uint64(owner.ValidatorIndex))
+					depositData.ValidatorStatus, depositData.ShowUpcheck = depositValidatorStatus(owner.Validator)
 
 					if depositData.ShowUpcheck {
-						depositData.UpcheckActivity = uint8(services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3))
+						depositData.UpcheckActivity = uint8(services.GlobalBeaconService.GetValidatorLiveness(owner.Validator.Index, 3))
 						depositData.UpcheckMaximum = uint8(3)
 					}
+				case owner.Builder != nil:
+					depositData.IsBuilder = true
+					depositData.ValidatorExists = true
+					depositData.ValidatorIndex = uint64(owner.BuilderIndex)
+					depositData.ValidatorStatus = depositBuilderStatus(owner.Builder, chainState.CurrentEpoch())
+				default:
+					depositData.ValidatorStatus = "Deposited"
 				}
 
 				if queueEntry.DepositIndex != nil {
@@ -368,7 +359,6 @@ func buildDepositsPageData(ctx context.Context, firstEpoch uint64, pageSize uint
 					if tx, txFound := txDetailsMap[depositData.Index]; txFound {
 						depositData.HasTransaction = true
 						depositData.TransactionHash = tx.TxHash
-						depositData.Withdrawalcredentials = tx.WithdrawalCredentials
 						depositData.TransactionDetails = &models.DepositsPageDataQueuedDepositTxDetails{
 							BlockNumber: tx.BlockNumber,
 							BlockHash:   fmt.Sprintf("%#x", tx.BlockRoot),
@@ -385,6 +375,23 @@ func buildDepositsPageData(ctx context.Context, firstEpoch uint64, pageSize uint
 			pageData.QueuedDepositCount = uint64(len(pageData.QueuedDeposits))
 		}
 	}
+
+	ensAddrs := make([][]byte, 0, len(pageData.InitiatedDeposits)+len(pageData.IncludedDeposits))
+	for _, deposit := range pageData.InitiatedDeposits {
+		ensAddrs = append(ensAddrs, deposit.Address)
+	}
+	for _, deposit := range pageData.IncludedDeposits {
+		ensAddrs = append(ensAddrs, deposit.DepositorAddress)
+		if deposit.TransactionDetails != nil {
+			ensAddrs = appendEnsHexAddrs(ensAddrs, deposit.TransactionDetails.TxOrigin, deposit.TransactionDetails.TxTarget)
+		}
+	}
+	for _, deposit := range pageData.QueuedDeposits {
+		if deposit.TransactionDetails != nil {
+			ensAddrs = appendEnsHexAddrs(ensAddrs, deposit.TransactionDetails.TxOrigin, deposit.TransactionDetails.TxTarget)
+		}
+	}
+	pageData.SetEnsNames(resolveEnsNames(ctx, ensAddrs))
 
 	return pageData, 1 * time.Minute
 }

@@ -112,6 +112,19 @@
                     </select>
                   </div>
                 </div>
+                <div class="row mt-1">
+                  <div class="col-sm-12 col-md-6 col-lg-4">
+                    <nobr>Credential Type</nobr>
+                  </div>
+                  <div class="col-sm-12 col-md-6 col-lg-8">
+                    <select name="f.cred" multiple="multiple" class="filter-multiselect">
+                      <option value="0" {{ if inUint8List .FilterCredTypes 0 }}selected{{ end }}>0x00 (BLS)</option>
+                      <option value="1" {{ if inUint8List .FilterCredTypes 1 }}selected{{ end }}>0x01 (Execution)</option>
+                      <option value="2" {{ if inUint8List .FilterCredTypes 2 }}selected{{ end }}>0x02 (Compounding)</option>
+                      <option value="176" {{ if inUint8List .FilterCredTypes 176 }}selected{{ end }}>0xB0 (Builder)</option>
+                    </select>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -194,7 +207,11 @@
                       <div class="d-flex">
                         <span class="flex-grow-1 text-truncate" style="max-width: 150px;">
                           {{ if $deposit.ValidatorExists }}
-                            {{ formatValidatorWithIndex $deposit.ValidatorIndex $deposit.ValidatorName }}
+                            {{ if $deposit.IsBuilder }}
+                              {{ formatBuilderWithIndex $deposit.ValidatorIndex $deposit.ValidatorName }}
+                            {{ else }}
+                              {{ formatValidatorWithIndex $deposit.ValidatorIndex $deposit.ValidatorName }}{{ if $deposit.ProjectedIndex }} <i class="fas fa-exclamation-circle text-warning" data-bs-toggle="tooltip" data-bs-placement="top" title="This deposit has not been processed yet — the validator index is projected (estimated) and not yet reserved on-chain."></i>{{ end }}
+                            {{ end }}
                           {{ else }}
                             0x{{ printf "%x" $deposit.PublicKey }}
                           {{ end }}
@@ -362,9 +379,9 @@
               <div class="d-inline-block px-2">
                 <form method="GET" style="display: inline-flex; align-items: center;" id="pageJumpForm">
                   <input type="hidden" name="f">
-                  {{ range $key, $value := .UrlParams }}
-                    {{ if ne $key "p" }}
-                      <input type="hidden" name="{{ $key }}" value="{{ $value }}">
+                  {{ range $param := .UrlParams }}
+                    {{ if ne $param.Key "p" }}
+                      <input type="hidden" name="{{ $param.Key }}" value="{{ $param.Value }}">
                     {{ end }}
                   {{ end }}
                   <div class="input-group" style="width: 120px;">
@@ -405,9 +422,19 @@
   </div>
 {{ end }}
 {{ define "js" }}
+<script src="/js/bootstrap-multiselect.js?v={{ assetVersion }}"></script>
 <script>
   $(document).ready(function() {
     var lastPopover = null;
+
+    $('#depositsFilterForm .filter-multiselect').each(function() {
+      $(this).multiselect({
+        onInitialized: function() {
+          this.$button.attr("data-bs-toggle", "dropdown");
+          this.$container.addClass("filter-multiselect-container");
+        }
+      });
+    });
 
     $('.tx-details-btn').click(function() {
       var txdetails = $(this).data('txdetails');
@@ -489,7 +516,26 @@
 </script>
 {{ end }}
 {{ define "css" }}
+<link rel="stylesheet" href="/css/bootstrap-multiselect.css?v={{ assetVersion }}">
 <style>
+.filter-multiselect-container {
+  width: 100%;
+}
+.filter-multiselect-container.btn-group>.btn {
+  text-align: left;
+}
+.filter-multiselect-container .multiselect-container {
+  width: 100%;
+}
+.filter-multiselect-container .multiselect-container>li>a>label {
+  padding: 4px 8px;
+  width: 100%;
+  white-space: nowrap;
+}
+.filter-multiselect-container .multiselect-container>li>a>label>input {
+  margin: 0 4px;
+}
+
 .tx-details-label {
   min-width: 90px;
 }

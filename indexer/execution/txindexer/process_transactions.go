@@ -3,17 +3,22 @@ package txindexer
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"math/big"
 	"sort"
+	"strings"
 	"time"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/golang/snappy"
 	"github.com/jmoiron/sqlx"
 	dynssz "github.com/pk910/dynamic-ssz"
+	"github.com/sirupsen/logrus"
 
 	bdbtypes "github.com/ethpandaops/dora/blockdb/types"
 	"github.com/ethpandaops/dora/clients/execution"
@@ -21,6 +26,7 @@ import (
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/utils"
+	"github.com/ethpandaops/spamoor/txtypes"
 )
 
 // Event topic signatures for token transfers
@@ -66,13 +72,11 @@ type txProcessingContext struct {
 	txResults []*txProcessingResult
 }
 
-// pendingSystemDeposit represents a system deposit before account IDs are resolved.
+// pendingSystemDeposit represents a fee recipient reward before account IDs are resolved.
 type pendingSystemDeposit struct {
-	depositType uint8
-	account     *pendingAccount
-	amount      float64
-	amountRaw   []byte
-	validator   *uint64
+	account   *pendingAccount
+	amount    float64
+	amountRaw []byte
 }
 
 // balanceDelta tracks cumulative balance changes for an account/token pair within a block.
@@ -126,15 +130,124 @@ type txProcessingResult struct {
 	fromAccount    *pendingAccount
 	toAccount      *pendingAccount
 
+	// Revert reason: reverted is set from the receipt status. revertReservedID is
+	// a reserved id for a well-known EVM error (else 0); revertReason is the
+	// decoded reason text for dynamic dedup (empty when not traced or none).
+	reverted         bool
+	revertReservedID uint32
+	revertReason     string
+
 	// Call trace data (populated in Mode Full + tracesEnabled)
-	internalCalls []*pendingInternalCall
-	callTraceData []bdbtypes.FlatCallFrame // Flattened call trace for blockdb serialization
+	internalAggregates map[*pendingAccount]*pendingInternalAggregate
+	callTraceData      []bdbtypes.FlatCallFrame // Flattened call trace for blockdb serialization
+
+	// Frames of an EIP-8141 frame transaction, nil for every other type, and the account
+	// its receipt names as having settled the fee.
+	frames     []*pendingFrame
+	framePayer common.Address
+
+	// internalFromFrames marks internalAggregates as derived from a frame transaction's
+	// own frames rather than from a call trace. Those come from the receipt, so they are
+	// stored whether or not tracing is enabled.
+	internalFromFrames bool
 
 	// State changes data (populated in Mode Full + tracesEnabled)
 	stateChangesData []bdbtypes.StateChangeAccount
 
 	// Receipt metadata (populated in Mode Full for receipt reconstruction)
 	receiptMeta *bdbtypes.ReceiptMetaData
+}
+
+// solidityPanicReasons maps Panic(uint256) codes to readable descriptions.
+var solidityPanicReasons = map[uint64]string{
+	0x00: "generic panic",
+	0x01: "assertion failed",
+	0x11: "arithmetic overflow or underflow",
+	0x12: "division or modulo by zero",
+	0x21: "invalid enum conversion",
+	0x22: "corrupted storage byte array",
+	0x31: "pop on empty array",
+	0x32: "array index out of bounds",
+	0x41: "memory allocation overflow",
+	0x51: "call to invalid internal function",
+}
+
+// decodeRevertReason extracts a revert reason from the root call frame. It
+// returns either a reserved revert_id for a well-known EVM error (the full text
+// stays visible in the call-trace tab) or a reason string for dynamic dedup;
+// both are empty/zero when there is no decodable reason. It decodes
+// Error(string) and Panic(uint256) payloads and reduces custom errors to their
+// 4-byte selector to keep the deduped reason set bounded.
+func decodeRevertReason(frame bdbtypes.FlatCallFrame) (reason string, reservedID uint32) {
+	out := frame.Output
+	if len(out) >= 4 {
+		switch binary.BigEndian.Uint32(out[:4]) {
+		case 0x08c379a0: // Error(string)
+			if r, err := abi.UnpackRevert(out); err == nil && r != "" {
+				return truncateRevertReason(r), 0
+			}
+		case 0x4e487b71: // Panic(uint256)
+			if len(out) >= 36 {
+				code := new(big.Int).SetBytes(out[4:36])
+				if code.IsUint64() {
+					if desc, ok := solidityPanicReasons[code.Uint64()]; ok {
+						return "Panic: " + desc, 0
+					}
+				}
+				return "Panic(0x" + code.Text(16) + ")", 0
+			}
+		default: // custom error: selector only, to bound cardinality
+			return "Custom(0x" + hex.EncodeToString(out[:4]) + ")", 0
+		}
+	}
+	if frame.Error != "" {
+		if id := reservedRevertID(frame.Error); id != 0 {
+			return "", id
+		}
+		return truncateRevertReason(frame.Error), 0
+	}
+	return "", 0
+}
+
+// reservedRevertID maps a well-known EVM execution error to a reserved revert_id
+// by substring match, or 0 if none match.
+func reservedRevertID(errText string) uint32 {
+	e := strings.ToLower(errText)
+	switch {
+	case strings.Contains(e, "out of gas"):
+		return dbtypes.RevertIDOutOfGas
+	case strings.Contains(e, "stack underflow"):
+		return dbtypes.RevertIDStackUnderflow
+	case strings.Contains(e, "invalid opcode"):
+		return dbtypes.RevertIDInvalidOpcode
+	}
+	return 0
+}
+
+func truncateRevertReason(s string) string {
+	const maxLen = 1024
+	if len(s) > maxLen {
+		s = s[:maxLen]
+	}
+	// Revert/error strings are attacker-controlled; sanitize to valid UTF-8 so
+	// the stored reason is safe to persist and render.
+	return strings.ToValidUTF8(s, "?")
+}
+
+// resolveRevertID maps a decoded revert reason to a revert_id: the "unknown"
+// sentinel when no reason was decoded, else a deduped el_revert_reason id. On
+// error it falls back to the sentinel rather than failing the block.
+func (ctx *txProcessingContext) resolveRevertID(commitCtx context.Context, dbTx *sqlx.Tx, reason string, txUid uint64) uint32 {
+	if reason == "" {
+		return dbtypes.RevertIDUnknown
+	}
+	hash := sha256.Sum256([]byte(reason))
+	id, err := db.ResolveElRevertReason(commitCtx, dbTx, reason, hash[:16], txUid)
+	if err != nil {
+		ctx.indexer.logger.WithError(err).Warn("failed to resolve revert reason")
+		return dbtypes.RevertIDUnknown
+	}
+	return id
 }
 
 // pendingTxEvent represents an event collected in-memory for event index
@@ -151,14 +264,17 @@ type pendingTxEvent struct {
 	data       []byte   // Event data
 }
 
-// pendingInternalCall represents an internal call extracted from a call trace.
-type pendingInternalCall struct {
-	txCallIdx   uint32
-	callType    uint8
-	fromAccount *pendingAccount
-	toAccount   *pendingAccount
-	value       float64
-	valueRaw    []byte
+// pendingInternalAggregate accumulates per-account internal-call stats for a
+// single transaction. One instance per touched account; updated as the call
+// tree is walked. Persisted as a single row in el_transactions_internal.
+type pendingInternalAggregate struct {
+	account      *pendingAccount
+	inCount      uint32  // calls where account = callee (clamped to uint16 max on flush)
+	outCount     uint32  // calls where account = caller (clamped to uint16 max on flush)
+	callTypeMask uint16  // bits 1<<n set when account was the callee of a CALL of type n
+	valueIn      float64 // sum of value when account was callee
+	valueOut     float64 // sum of value when account was caller
+	gasUsed      uint64  // sum of gas_used across calls involving the account
 }
 
 // pendingTokenTransfer represents a token transfer with references to its token and accounts.
@@ -195,9 +311,9 @@ func newTxProcessingContext(
 // processTransaction processes a single transaction within the context.
 // callTrace may be nil if traces are not available or not configured.
 func (ctx *txProcessingContext) processTransaction(
-	tx *types.Transaction,
-	receipt *types.Receipt,
-	callTrace *exerpc.CallTraceCall,
+	tx *txtypes.Transaction,
+	receipt *txtypes.Receipt,
+	callTrace []*exerpc.CallTraceCall,
 	stateDiff *exerpc.StateDiff,
 ) (dbCommitCallback, error) {
 	result := &txProcessingResult{
@@ -206,66 +322,60 @@ func (ctx *txProcessingContext) processTransaction(
 	}
 
 	txHash := tx.Hash()
-	// For Type 5 transactions, the computed hash differs from the original hash.
-	// Use the original hash from the mapping if available.
-	originalTxHash := txHash
-	if ctx.blockData.Type5OriginalHashes != nil {
-		if origHash, ok := ctx.blockData.Type5OriginalHashes[txHash]; ok {
-			originalTxHash = origHash
-		}
-	}
 
-	// Get the correct transaction type.
-	// For Type 5 transactions, tx.Type() returns 2 (DynamicFee) because go-ethereum
-	// doesn't support Type 5. So we need to get the original type from Type5Types.
-	txType := tx.Type()
-	if ctx.blockData.Type5Types != nil {
-		if origType, ok := ctx.blockData.Type5Types[originalTxHash]; ok {
-			txType = origType
-		}
-	}
-
-	chainID := tx.ChainId()
-	if chainID.Cmp(big.NewInt(0)) == 0 {
-		chainID = nil
-	}
-
-	// Try to get sender from signature
-	from, err := types.Sender(types.LatestSignerForChainID(chainID), tx)
+	// A transaction decoded from a client's JSON already carries the sender the node
+	// reported; one decoded from the beacon block's wire bytes has it recovered here.
+	from, err := tx.From(tx.ChainId())
 	if err != nil {
-		// For Type 5 (native AA) transactions, signature recovery fails because v,r,s are 0.
-		// In this case, use the From address from call trace or stored Type5FromAddresses.
-		// Note: Type5FromAddresses uses the original hash as key, not the computed hash.
-		lookupHash := originalTxHash
-
-		// Try call trace first
-		if callTrace != nil {
-			from = callTrace.From
-		} else if ctx.blockData.Type5FromAddresses != nil {
-			// Try stored Type5FromAddresses using the lookup hash (original hash)
-			if addr, ok := ctx.blockData.Type5FromAddresses[lookupHash]; ok {
-				from = addr
-			} else {
-				return nil, err
-			}
-		} else {
-			return nil, err
-		}
+		return nil, fmt.Errorf("resolve sender of transaction %s: %w", txHash.Hex(), err)
 	}
 
 	// 1. First ensure "from" account exists (no funder for sender)
 	fromAccount := ctx.ensureAccount(from, nil, false)
 
+	// A frame transaction addresses each of its frames separately and has no recipient
+	// of its own. What To() reports for one is the first SENDER frame's target, which is
+	// neither the transaction's recipient nor - when the transaction has no SENDER frame
+	// and To() is therefore nil - a contract creation.
+	//
+	// The type alone settles that. A client that reports a frame transaction without its
+	// frames leaves nothing to decode the frame content from, and reading the absent
+	// recipient of one as a creation would invent a contract that was never deployed.
+	isFrameTx := tx.Type() == txtypes.FrameTxType
+	frameTx, _ := tx.Inner().(*txtypes.FrameTx)
+
 	// 2. Process "to" account (funder is the "from" account)
 	var toAddr common.Address
 	var toAccount *pendingAccount
-	isContractCreation := tx.To() == nil
 
-	if isContractCreation {
+	// A creation is claimed only for a transaction this build read in full. One that
+	// arrived without the fields its type is made of is missing its recipient along with
+	// the rest - a blob or set-code transaction reports one that the type requires - so
+	// its absence is no evidence of a creation, and deriving an address from it would
+	// invent a contract that was never deployed.
+	undecoded := undecodedTransaction(tx)
+	isContractCreation := !isFrameTx && !undecoded && tx.To() == nil
+
+	switch {
+	case isFrameTx:
+		// The recipient stays unset; the targets are resolved per frame below. A
+		// transaction that reached here without its frames keeps none of them, which is
+		// what the client reported, rather than a recipient it never had.
+		if frameTx != nil {
+			result.frames = ctx.resolveFrames(frameTx, receipt, fromAccount)
+		}
+
+		if extra := receipt.FrameExtra(); extra != nil {
+			result.framePayer = extra.Payer
+		}
+	case isContractCreation:
 		// Calculate contract address for contract creation
 		toAddr = crypto.CreateAddress(from, tx.Nonce())
 		toAccount = ctx.ensureAccount(toAddr, fromAccount, true)
-	} else {
+	case tx.To() == nil:
+		// A transaction that arrived without the fields its type is made of, its recipient
+		// among them. None is recorded: the transaction is indexed with what survived.
+	default:
 		toAddr = *tx.To()
 		toAccount = ctx.ensureAccount(toAddr, fromAccount, false)
 	}
@@ -274,9 +384,17 @@ func (ctx *txProcessingContext) processTransaction(
 	txValue := tx.Value()
 	txNonce := tx.Nonce()
 
-	// Track sender's highest nonce for batch update
-	if existingNonce, exists := ctx.senderNonces[from]; !exists || txNonce > existingNonce {
-		ctx.senderNonces[from] = txNonce
+	// Track sender's highest nonce for batch update.
+	//
+	// EIP-8250 gives a frame transaction one nonce sequence per key it names. Only the
+	// zero key aliases the sender's ordinary account nonce; any other key sequences the
+	// transaction in a domain of its own, and recording that sequence as an account
+	// nonce would corrupt the account index. A frame transaction that arrived without
+	// its frames does not say which of the two it is, so it is left out either way.
+	if !isFrameTx || (frameTx != nil && frameTx.UsesLegacyNonce()) {
+		if existingNonce, exists := ctx.senderNonces[from]; !exists || txNonce > existingNonce {
+			ctx.senderNonces[from] = txNonce
+		}
 	}
 
 	// Calculate gas prices in Gwei (1 Gwei = 10^9 wei)
@@ -301,13 +419,17 @@ func (ctx *txProcessingContext) processTransaction(
 		methodID = tx.Data()[:4]
 	}
 
+	txType := tx.Type()
+	if isContractCreation {
+		txType |= dbtypes.ElTxFlagCreate
+	}
+
 	result.transaction = &dbtypes.ElTransaction{
+		TxUid:       ctx.block.BlockUID<<16 | uint64(receipt.TransactionIndex),
 		BlockUid:    ctx.block.BlockUID,
-		TxHash:      originalTxHash[:],
+		TxHash:      txHash[:],
 		FromID:      fromAccount.id,
-		ToID:        toAccount.id,
 		Nonce:       txNonce,
-		Reverted:    receipt.Status == 0,
 		Amount:      weiToFloat(txValue, 18), // ETH uses 18 decimals
 		AmountRaw:   txValue.Bytes(),
 		MethodID:    methodID,
@@ -318,16 +440,44 @@ func (ctx *txProcessingContext) processTransaction(
 		BlobCount:   blobCount,
 		BlockNumber: receipt.BlockNumber.Uint64(),
 		TxType:      txType,
-		TxIndex:     uint32(receipt.TransactionIndex),
 		EffGasPrice: effGasPrice,
+	}
+	result.reverted = receipt.Status == 0
+
+	// A frame transaction has no revert of its own: it reaches the chain only once its
+	// validation frames succeed, so a receipt status of failure means that frames within it
+	// failed. The row keeps how many, which is the only part of the per-frame results the
+	// list pages have.
+	if isFrameTx {
+		result.revertReason = frameFailureSummary(result.frames)
 	}
 
 	// Store pending accounts for resolving IDs at commit time
 	result.fromAccount = fromAccount
 	result.toAccount = toAccount
 
-	// Track ETH transfer for balance updates (only if successful and value > 0)
-	if receipt.Status == 1 && txValue.Sign() > 0 {
+	// Track ETH transfer for balance updates (only if successful and value > 0).
+	// A frame transaction moves value per frame rather than once, so each frame that
+	// carried value and durably succeeded contributes its own transfer.
+	if isFrameTx {
+		for _, frame := range result.frames {
+			if !frame.succeeded() || frame.value.Sign() == 0 {
+				continue
+			}
+
+			ctx.pendingTransfers = append(ctx.pendingTransfers, &pendingBalanceTransfer{
+				fromAddr:    from,
+				toAddr:      frame.target,
+				tokenAddr:   common.Address{}, // Zero address = native ETH
+				amount:      frame.value,
+				isERC20:     false,
+				tokenID:     0, // Native ETH
+				fromAccount: fromAccount,
+				toAccount:   frame.toAccount,
+				token:       nil,
+			})
+		}
+	} else if receipt.Status == 1 && txValue.Sign() > 0 {
 		ctx.pendingTransfers = append(ctx.pendingTransfers, &pendingBalanceTransfer{
 			fromAddr:    from,
 			toAddr:      toAddr,
@@ -353,15 +503,27 @@ func (ctx *txProcessingContext) processTransaction(
 		big.NewInt(int64(receipt.GasUsed)),
 		effectiveGasPrice,
 	)
+
+	// The fee comes out of whoever settled it. A frame transaction names that account on
+	// its receipt, and for a sponsored transaction - the reason the field exists - it is
+	// a paymaster rather than the sender.
+	feeAddr := from
+	feeAccount := fromAccount
+
+	if extra := receipt.FrameExtra(); extra != nil && extra.Payer != (common.Address{}) {
+		feeAddr = extra.Payer
+		feeAccount = ctx.ensureAccount(feeAddr, nil, false)
+	}
+
 	if txFeeWei.Sign() > 0 {
 		ctx.pendingTransfers = append(ctx.pendingTransfers, &pendingBalanceTransfer{
-			fromAddr:    from,
+			fromAddr:    feeAddr,
 			toAddr:      common.Address{}, // No receiver - fee goes to validator/burned
 			tokenAddr:   common.Address{}, // Native ETH
 			amount:      txFeeWei,
 			isERC20:     false,
 			tokenID:     0, // Native ETH
-			fromAccount: fromAccount,
+			fromAccount: feeAccount,
 			toAccount:   nil, // nil indicates fee-only deduction
 			token:       nil,
 		})
@@ -379,8 +541,47 @@ func (ctx *txProcessingContext) processTransaction(
 	}
 
 	// 6. Process call trace if available (Mode Full + tracesEnabled)
-	if callTrace != nil {
-		result.callTraceData, result.internalCalls = ctx.processCallTrace(callTrace, fromAccount)
+	framesTraced := false
+
+	if len(callTrace) > 0 {
+		if isFrameTx {
+			callTrace = frameTraceRoots(result.frames, from, callTrace)
+			framesTraced = correlateFrameTrace(result.frames, callTrace)
+		}
+
+		callTraceData, aggregates := ctx.processCallTrace(callTrace, fromAccount)
+
+		if !isFrameTx || framesTraced {
+			result.callTraceData = callTraceData
+			result.internalAggregates = aggregates
+		} else {
+			// The trace says nothing about the frames it was asked about. Keeping it
+			// would show a call the transaction never made.
+			ctx.indexer.logger.WithFields(logrus.Fields{
+				"txHash": txHash.Hex(),
+				"frames": len(result.frames),
+				"roots":  len(callTrace),
+			}).Debug("call trace does not decompose into the transaction's frames, discarding it")
+		}
+	}
+
+	// A frame transaction's frames always come from its receipt, so its account activity
+	// reads the same whether or not tracing runs and whichever client served the trace.
+	// The trace adds only the calls made from within the frames.
+	if isFrameTx {
+		result.internalAggregates = mergeInternalAggregates(
+			result.internalAggregates,
+			ctx.aggregateFrames(result.frames, fromAccount),
+		)
+		result.internalFromFrames = true
+	}
+
+	// Decode the revert reason from the root call frame (index 0 = depth 0).
+	// Only available when traces were collected; otherwise the reason stays empty
+	// and the tx maps to the "unknown" sentinel at commit time. A frame transaction's
+	// reason is its frame failure summary, set above.
+	if result.reverted && !isFrameTx && len(result.callTraceData) > 0 {
+		result.revertReason, result.revertReservedID = decodeRevertReason(result.callTraceData[0])
 	}
 
 	// 7. Process state diffs (storage changes) if available (Mode Full + tracesEnabled)
@@ -637,7 +838,7 @@ func (ctx *txProcessingContext) resolveTokensFromDB() error {
 // processEvent collects event data for the event index (DB) and blockdb storage.
 func (ctx *txProcessingContext) processEvent(
 	index uint32,
-	log *types.Log,
+	log *txtypes.Log,
 	funderAccount *pendingAccount,
 ) *pendingTxEvent {
 	// Ensure source account exists
@@ -675,7 +876,7 @@ func (ctx *txProcessingContext) processEvent(
 func (ctx *txProcessingContext) detectTokenTransfers(
 	eventIndex uint32,
 	txPos uint32,
-	log *types.Log,
+	log *txtypes.Log,
 	funderAccount *pendingAccount,
 ) []*pendingTokenTransfer {
 	if len(log.Topics) == 0 {
@@ -715,7 +916,7 @@ func (ctx *txProcessingContext) detectTokenTransfers(
 func (ctx *txProcessingContext) parseERC20or721Transfer(
 	eventIndex uint32,
 	txPos uint32,
-	log *types.Log,
+	log *txtypes.Log,
 	funderAccount *pendingAccount,
 ) *pendingTokenTransfer {
 	// Need at least 3 topics for ERC20/721
@@ -755,7 +956,7 @@ func (ctx *txProcessingContext) parseERC20or721Transfer(
 func (ctx *txProcessingContext) parseERC1155TransferSingle(
 	eventIndex uint32,
 	txPos uint32,
-	log *types.Log,
+	log *txtypes.Log,
 	funderAccount *pendingAccount,
 ) *pendingTokenTransfer {
 	// Need 4 topics and at least 64 bytes of data
@@ -781,7 +982,7 @@ func (ctx *txProcessingContext) parseERC1155TransferSingle(
 func (ctx *txProcessingContext) parseERC1155TransferBatch(
 	eventIndex uint32,
 	txPos uint32,
-	log *types.Log,
+	log *txtypes.Log,
 	funderAccount *pendingAccount,
 ) []*pendingTokenTransfer {
 	// Need 4 topics and data for arrays
@@ -798,28 +999,46 @@ func (ctx *txProcessingContext) parseERC1155TransferBatch(
 
 	// Parse dynamic arrays from data
 	// Data layout: offset_ids (32) | offset_values (32) | ids_length | ids... | values_length | values...
-	if len(log.Data) < 64 {
+	//
+	// Every word below is contract-controlled. Each bound is therefore checked by
+	// subtracting from the payload length instead of adding to an offset or
+	// length: the additions wrap for crafted words, which would let the slice
+	// expressions below run off the end of the buffer.
+	dataLen := uint64(len(log.Data)) // >= 128, checked above
+
+	idsOffset, ok := abiWordToUint64(log.Data[:32])
+	if !ok {
 		return nil
 	}
 
-	idsOffset := new(big.Int).SetBytes(log.Data[:32]).Uint64()
-	valuesOffset := new(big.Int).SetBytes(log.Data[32:64]).Uint64()
-
-	if uint64(len(log.Data)) < idsOffset+32 || uint64(len(log.Data)) < valuesOffset+32 {
+	valuesOffset, ok := abiWordToUint64(log.Data[32:64])
+	if !ok {
 		return nil
 	}
 
-	idsLength := new(big.Int).SetBytes(log.Data[idsOffset : idsOffset+32]).Uint64()
-	valuesLength := new(big.Int).SetBytes(log.Data[valuesOffset : valuesOffset+32]).Uint64()
+	// each array head must leave room for its own length word
+	if idsOffset > dataLen-32 || valuesOffset > dataLen-32 {
+		return nil
+	}
+
+	idsLength, ok := abiWordToUint64(log.Data[idsOffset : idsOffset+32])
+	if !ok {
+		return nil
+	}
+
+	valuesLength, ok := abiWordToUint64(log.Data[valuesOffset : valuesOffset+32])
+	if !ok {
+		return nil
+	}
 
 	if idsLength != valuesLength || idsLength == 0 {
 		return nil
 	}
 
-	// Verify we have enough data
-	requiredIdsEnd := idsOffset + 32 + (idsLength * 32)
-	requiredValuesEnd := valuesOffset + 32 + (valuesLength * 32)
-	if uint64(len(log.Data)) < requiredIdsEnd || uint64(len(log.Data)) < requiredValuesEnd {
+	// Verify we have enough data: bound the element count by the words actually
+	// present after each length word, so the loop below stays inside log.Data
+	// and the allocation stays proportional to the log we were given.
+	if idsLength > (dataLen-idsOffset-32)/32 || valuesLength > (dataLen-valuesOffset-32)/32 {
 		return nil
 	}
 
@@ -840,6 +1059,25 @@ func (ctx *txProcessingContext) parseERC1155TransferBatch(
 	}
 
 	return transfers
+}
+
+// abiWordToUint64 reads a 32-byte ABI word as a uint64. Words whose value does
+// not fit are rejected rather than truncated: truncation would turn an
+// out-of-range offset or length into a plausible one and let malformed data
+// through as if it were valid. A value fits exactly when the leading 24 bytes
+// are zero, so no big.Int is needed on this per-log path.
+func abiWordToUint64(word []byte) (uint64, bool) {
+	if len(word) != 32 {
+		return 0, false
+	}
+
+	for _, b := range word[:24] {
+		if b != 0 {
+			return 0, false
+		}
+	}
+
+	return binary.BigEndian.Uint64(word[24:]), true
 }
 
 // createTokenTransfer creates a pending token transfer, ensuring the token exists.
@@ -867,9 +1105,7 @@ func (ctx *txProcessingContext) createTokenTransfer(
 	// If metadata IS loaded, use the actual decimals value (even if 0)
 
 	transfer := &dbtypes.ElTokenTransfer{
-		BlockUid:   ctx.block.BlockUID,
-		TxHash:     make([]byte, 32), // Will be set in commit
-		TxPos:      txPos,
+		TxUid:      0, // Will be set in commit from result.transaction.TxUid
 		TxIdx:      eventIndex,
 		TokenID:    0, // Will be set in commit from pendingToken.id
 		TokenType:  tokenType,
@@ -1139,38 +1375,45 @@ func (ctx *txProcessingContext) commitTransaction(commitCtx context.Context, dbT
 	// 3. Insert transaction (resolve account IDs now that they're set)
 	if result.transaction != nil {
 		result.transaction.FromID = result.fromAccount.id
-		result.transaction.ToID = result.toAccount.id
+
+		// A transaction that addresses more than one recipient has none of its own, and
+		// keeps the id 0 that no account carries. Its targets are reachable through its
+		// frames and through the per-account rows written below.
+		if result.toAccount != nil {
+			result.transaction.ToID = result.toAccount.id
+		}
+
+		// Resolve the revert reason to a revert_id. Well-known EVM errors use a
+		// reserved id directly; other reverts dedup into el_revert_reason; reverts
+		// with no decoded reason map to the "unknown" sentinel.
+		if result.reverted {
+			if result.revertReservedID != 0 {
+				result.transaction.RevertID = result.revertReservedID
+			} else {
+				result.transaction.RevertID = ctx.resolveRevertID(commitCtx, dbTx, result.revertReason, result.transaction.TxUid)
+			}
+		}
+
+		// event_count is the badge count for the events tab; full event data
+		// lives in blockdb (no separate searchable index table).
+		eventCount := len(result.events)
+		if eventCount > 32767 { // clamp to SMALLINT range
+			eventCount = 32767
+		}
+		result.transaction.EventCount = uint16(eventCount)
 
 		if err := db.InsertElTransactions(commitCtx, dbTx, []*dbtypes.ElTransaction{result.transaction}); err != nil {
 			return err
 		}
 	}
 
-	// 4. Insert event index entries (Mode 3 only - lightweight index for search)
-	if ctx.indexer.mode == ModeFull && len(result.events) > 0 {
-		eventIndices := make([]*dbtypes.ElEventIndex, 0, len(result.events))
-		for _, pe := range result.events {
-			eventIndices = append(eventIndices, &dbtypes.ElEventIndex{
-				BlockUid:   ctx.block.BlockUID,
-				TxHash:     pe.txHash,
-				EventIndex: pe.eventIndex,
-				SourceID:   pe.sourceAccount.id,
-				Topic1:     pe.topic1,
-			})
-		}
-
-		if err := db.InsertElEventIndices(commitCtx, dbTx, eventIndices); err != nil {
-			return err
-		}
-	}
-
-	// 5. Insert token transfers with resolved token and account IDs
+	// 4. Insert token transfers with resolved token and account IDs
 	if len(result.tokenTransfers) > 0 {
 		transfers := make([]*dbtypes.ElTokenTransfer, 0, len(result.tokenTransfers))
 		for _, pt := range result.tokenTransfers {
-			// Set tx hash from result
+			// Set tx_uid from result
 			if result.transaction != nil {
-				pt.transfer.TxHash = result.transaction.TxHash
+				pt.transfer.TxUid = result.transaction.TxUid
 			}
 
 			// Resolve token ID from pendingToken (always set now)
@@ -1190,19 +1433,33 @@ func (ctx *txProcessingContext) commitTransaction(commitCtx context.Context, dbT
 		}
 	}
 
-	// 6. Insert internal call index entries (Mode Full + tracesEnabled)
-	if ctx.indexer.mode == ModeFull && utils.Config.ExecutionIndexer.TracesEnabled && len(result.internalCalls) > 0 {
-		internalEntries := make([]*dbtypes.ElTransactionInternal, 0, len(result.internalCalls))
-		for _, ic := range result.internalCalls {
+	// 6. Insert per-account internal-tx aggregates.
+	// One row per touched account regardless of how many sub-calls involved it.
+	//
+	// Call-trace aggregates exist only where tracing runs. A frame transaction's come
+	// from its receipt, so they are written wherever the transaction itself is - without
+	// them a frame transaction would appear on no address page but its sender's.
+	tracesAvailable := ctx.indexer.mode == ModeFull && utils.Config.ExecutionIndexer.TracesEnabled
+	if len(result.internalAggregates) > 0 && (result.internalFromFrames || tracesAvailable) {
+		internalEntries := make([]*dbtypes.ElTransactionInternal, 0, len(result.internalAggregates))
+		for _, agg := range result.internalAggregates {
+			inCount := agg.inCount
+			if inCount > 32767 {
+				inCount = 32767 // clamp to SMALLINT max (postgres int2 is signed)
+			}
+			outCount := agg.outCount
+			if outCount > 32767 {
+				outCount = 32767
+			}
 			internalEntries = append(internalEntries, &dbtypes.ElTransactionInternal{
-				BlockUid:  ctx.block.BlockUID,
-				TxHash:    result.transaction.TxHash,
-				TxCallIdx: ic.txCallIdx,
-				CallType:  ic.callType,
-				FromID:    ic.fromAccount.id,
-				ToID:      ic.toAccount.id,
-				Value:     ic.value,
-				ValueRaw:  ic.valueRaw,
+				TxUid:        result.transaction.TxUid,
+				AccountID:    agg.account.id,
+				InCount:      uint16(inCount),
+				OutCount:     uint16(outCount),
+				CallTypeMask: agg.callTypeMask,
+				ValueIn:      agg.valueIn,
+				ValueOut:     agg.valueOut,
+				GasUsed:      agg.gasUsed,
 			})
 		}
 
@@ -1216,24 +1473,30 @@ func (ctx *txProcessingContext) commitTransaction(commitCtx context.Context, dbT
 
 // processCallTrace processes a call trace result for a single transaction.
 // It flattens the nested call tree depth-first for blockdb serialization
-// and extracts internal calls (sub-calls, skipping index 0) for the DB index.
+// and builds per-account aggregates over sub-calls (skipping index 0) for
+// the DB index.
 func (ctx *txProcessingContext) processCallTrace(
-	traceResult *exerpc.CallTraceCall,
+	roots []*exerpc.CallTraceCall,
 	funderAccount *pendingAccount,
-) ([]bdbtypes.FlatCallFrame, []*pendingInternalCall) {
-	if traceResult == nil {
+) ([]bdbtypes.FlatCallFrame, map[*pendingAccount]*pendingInternalAggregate) {
+	if len(roots) == 0 {
 		return nil, nil
 	}
 
 	frames := make([]bdbtypes.FlatCallFrame, 0, 16)
-	internalCalls := make([]*pendingInternalCall, 0, 16)
-	callIdx := uint32(0)
+	aggregates := make(map[*pendingAccount]*pendingInternalAggregate, 8)
+
+	getAgg := func(acc *pendingAccount) *pendingInternalAggregate {
+		agg, ok := aggregates[acc]
+		if !ok {
+			agg = &pendingInternalAggregate{account: acc}
+			aggregates[acc] = agg
+		}
+		return agg
+	}
 
 	var walkTrace func(call *exerpc.CallTraceCall, depth uint16)
 	walkTrace = func(call *exerpc.CallTraceCall, depth uint16) {
-		currentIdx := callIdx
-		callIdx++
-
 		// Determine call status
 		status := uint8(bdbtypes.CallStatusSuccess)
 		if call.Error != "" {
@@ -1244,12 +1507,27 @@ func (ctx *txProcessingContext) processCallTrace(
 			}
 		}
 
+		// callTracer reports gasUsed cumulatively over the subtree, so summing
+		// it across frames double-counts nested execution. Compute the
+		// frame-local gas (this frame's execution only) by subtracting direct
+		// children's cumulative gasUsed. Saturating subtract guards against
+		// rounding/clamping quirks from non-Geth tracers.
+		selfGas := call.TotalGasUsed()
+		for i := range call.Calls {
+			childGas := call.Calls[i].TotalGasUsed()
+			if childGas >= selfGas {
+				selfGas = 0
+				break
+			}
+			selfGas -= childGas
+		}
+
 		// Build flat call frame for blockdb
 		frame := bdbtypes.FlatCallFrame{
 			Depth:   depth,
 			Type:    exerpc.CallTypeFromString(call.Type),
 			Gas:     uint64(call.Gas),
-			GasUsed: uint64(call.GasUsed),
+			GasUsed: selfGas,
 			Status:  status,
 			Input:   call.Input,
 			Output:  call.Output,
@@ -1262,25 +1540,47 @@ func (ctx *txProcessingContext) processCallTrace(
 
 		frames = append(frames, frame)
 
-		// Extract internal call for DB index (skip index 0 = top-level call,
-		// which duplicates el_transactions)
-		if currentIdx > 0 {
+		// Aggregate per touched account, leaving out the root calls. An ordinary
+		// transaction's root restates what el_transactions already holds. A decomposed
+		// frame transaction's roots are its frames, which the receipt describes and
+		// aggregateFrames records - taking them here too would count each frame twice,
+		// and would enter ENTRY_POINT, the predeploy that calls DEFAULT and VERIFY
+		// frames, as an account that took part in the transaction.
+		if depth > 0 {
 			fromAccount := ctx.ensureAccount(call.From, funderAccount, false)
 			toAccount := ctx.ensureAccount(call.To, fromAccount, false)
+			callType := exerpc.CallTypeFromString(call.Type)
+			gasUsed := selfGas
 
-			ic := &pendingInternalCall{
-				txCallIdx:   currentIdx,
-				callType:    exerpc.CallTypeFromString(call.Type),
-				fromAccount: fromAccount,
-				toAccount:   toAccount,
+			var value float64
+			// DELEGATECALL executes the callee's code in the caller's context and
+			// never transfers value; the callTracer reports the inherited parent
+			// msg.value on the frame, so it must not be counted as transferred value.
+			if callType != bdbtypes.CallTypeDelegateCall && frame.Value.Sign() > 0 {
+				value = weiToFloat(frame.Value.ToBig(), 18)
 			}
 
-			if frame.Value.Sign() > 0 {
-				ic.value = weiToFloat(frame.Value.ToBig(), 18)
-				ic.valueRaw = frame.Value.Bytes()
-			}
+			if fromAccount == toAccount {
+				// Self-call: account is both caller and callee, count both ways.
+				agg := getAgg(fromAccount)
+				agg.inCount++
+				agg.outCount++
+				agg.callTypeMask |= 1 << callType
+				agg.valueIn += value
+				agg.valueOut += value
+				agg.gasUsed += gasUsed
+			} else {
+				fromAgg := getAgg(fromAccount)
+				fromAgg.outCount++
+				fromAgg.valueOut += value
+				fromAgg.gasUsed += gasUsed
 
-			internalCalls = append(internalCalls, ic)
+				toAgg := getAgg(toAccount)
+				toAgg.inCount++
+				toAgg.callTypeMask |= 1 << callType
+				toAgg.valueIn += value
+				toAgg.gasUsed += gasUsed
+			}
 		}
 
 		// Recurse into child calls
@@ -1289,8 +1589,11 @@ func (ctx *txProcessingContext) processCallTrace(
 		}
 	}
 
-	walkTrace(traceResult, 0)
-	return frames, internalCalls
+	for _, root := range roots {
+		walkTrace(root, 0)
+	}
+
+	return frames, aggregates
 }
 
 // buildExecDataObject builds the per-block execution data object from collected
@@ -1341,9 +1644,11 @@ func (ctx *txProcessingContext) buildExecDataObject() ([]byte, uint16) {
 			}
 		}
 
-		// Encode receipt metadata section
+		// Encode receipt metadata section, with the frame content of a frame
+		// transaction after it. The frames' own fields come back from the transaction in
+		// the beacon block; who paid and what each frame did are only on the receipt.
 		if result.receiptMeta != nil {
-			raw, err := ds.MarshalSSZ(result.receiptMeta)
+			raw, err := bdbtypes.EncodeReceiptMetaSection(result.receiptMeta, frameReceiptData(result.frames, result.framePayer))
 			if err != nil {
 				return nil, 0
 			}

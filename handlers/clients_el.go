@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -48,9 +49,20 @@ func ClientsEl(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// elClientsPageCacheKeyPrefix is the shared prefix of every cached execution clients page
+// variant. Each request caches under "<prefix><sortOrder>", so deleting the prefix evicts
+// all variants regardless of which sort orders were requested.
+const elClientsPageCacheKeyPrefix = "clients_execution:"
+
+// InvalidateELClientsPageCache evicts all cached variants of the execution clients page
+// so the next request rebuilds them from freshly refreshed client data.
+func InvalidateELClientsPageCache() {
+	services.GlobalFrontendCache.RemoveCacheByPrefix(elClientsPageCacheKeyPrefix)
+}
+
 func getELClientsPageData(sortOrder string) (*models.ClientsELPageData, error) {
 	pageData := &models.ClientsELPageData{}
-	pageCacheKey := fmt.Sprintf("clients/execution/%s", sortOrder)
+	pageCacheKey := fmt.Sprintf("%s%s", elClientsPageCacheKeyPrefix, sortOrder)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildELClientsPageData(sortOrder)
 		pageCall.CacheTimeout = cacheTimeout
@@ -180,11 +192,39 @@ func buildELClientsPageData(sortOrder string) (*models.ClientsELPageData, time.D
 		Clients:                []*models.ClientsELPageDataClient{},
 		PeerMap:                buildELPeerMapData(parseEnodeRecord),
 		ShowSensitivePeerInfos: utils.Config.Frontend.ShowSensitivePeerInfos,
-		Nodes:                  map[string]*models.ClientsELPageDataNode{},
+		Nodes:                  []*models.ClientsELPageDataNode{},
+	}
+
+	// getEnrValues decodes an "enr:..." record into a sorted key/value list.
+	// Some clients report an enode URL in the enr field, so only decode real ENRs.
+	enrValuesMap := map[string][]*models.ClientELPageDataNodeENRValue{}
+	getEnrValues := func(enrStr string) []*models.ClientELPageDataNodeENRValue {
+		if !strings.HasPrefix(enrStr, "enr:") {
+			return []*models.ClientELPageDataNodeENRValue{}
+		}
+		if values, ok := enrValuesMap[enrStr]; ok {
+			return values
+		}
+		enrValues := []*models.ClientELPageDataNodeENRValue{}
+		rec, err := utils.DecodeENR(enrStr)
+		if err != nil {
+			logrus.WithFields(logrus.Fields{"enr": enrStr}).Warn("failed to decode enr. ", err)
+		} else {
+			for k, v := range utils.GetKeyValuesFromENR(rec) {
+				enrValues = append(enrValues, &models.ClientELPageDataNodeENRValue{
+					Key:   k,
+					Value: fmt.Sprintf("%v", v),
+				})
+			}
+			sort.Slice(enrValues, func(i, j int) bool {
+				return enrValues[i].Key < enrValues[j].Key
+			})
+		}
+		enrValuesMap[enrStr] = enrValues
+		return enrValues
 	}
 	chainState := services.GlobalBeaconService.GetChainState()
-	specs := chainState.GetSpecs()
-	cacheTime := time.Duration(specs.SecondsPerSlot) * time.Second
+	cacheTime := chainState.GetCurrentSlotDuration()
 
 	aliases := map[string]string{}
 	for idx, client := range services.GlobalBeaconService.GetExecutionClients() {
@@ -226,17 +266,29 @@ func buildELClientsPageData(sortOrder string) (*models.ClientsELPageData, time.D
 				direction = "inbound"
 			}
 
-			resPeers = append(resPeers, &models.ClientELPageDataNodePeers{
+			resPeer := &models.ClientELPageDataNodePeers{
 				ID:        peerID,
-				State:     peer.Name,
 				Direction: direction,
 				Alias:     peerAlias,
-				Name:      peer.Name,
-				Enode:     enoderaw,
-				Caps:      peer.Caps,
-				Protocols: peer.Protocols,
 				Type:      peerType,
-			})
+			}
+
+			// The peer details (enode, name, caps, protocols, ENR) are only rendered
+			// when ShowSensitivePeerInfos is enabled, so gate them server-side like
+			// the node's own enode/ENR/IPs to keep them out of the page data.
+			if pageData.ShowSensitivePeerInfos {
+				resPeer.State = peer.Name
+				resPeer.Name = peer.Name
+				resPeer.Enode = enoderaw
+				resPeer.Caps = peer.Caps
+				resPeer.Protocols = buildPeerProtocols(peer.Protocols)
+				if strings.HasPrefix(peer.ENR, "enr:") {
+					resPeer.ENR = peer.ENR
+					resPeer.ENRKeyValues = getEnrValues(peer.ENR)
+				}
+			}
+
+			resPeers = append(resPeers, resPeer)
 
 			if direction == "inbound" {
 				inPeerCount++
@@ -256,6 +308,7 @@ func buildELClientsPageData(sortOrder string) (*models.ClientsELPageData, time.D
 		peerID := fmt.Sprintf("unknown-%v", idx)
 		peerName := "unknown"
 		enoderaw := "unknown"
+		enrRaw := ""
 		ipAddr := "unknown"
 		listenAddr := "unknown"
 		if nodeInfo != nil {
@@ -265,12 +318,13 @@ func buildELClientsPageData(sortOrder string) (*models.ClientsELPageData, time.D
 				enoderaw = en.String()
 			}
 			peerName = nodeInfo.Name
+			enrRaw = nodeInfo.ENR
 			ipAddr = nodeInfo.IP
 			listenAddr = nodeInfo.ListenAddr
 		}
 
 		resClient := &models.ClientsELPageDataClient{
-			Index:                int(client.GetIndex()) + 1,
+			Index:                int32(client.GetIndex()) + 1,
 			Name:                 client.GetName(),
 			Version:              client.GetVersion(),
 			DidFetchPeers:        client.DidFetchPeers(),
@@ -301,6 +355,8 @@ func buildELClientsPageData(sortOrder string) (*models.ClientsELPageData, time.D
 
 		if pageData.ShowSensitivePeerInfos {
 			resNode.Enode = enoderaw
+			resNode.ENR = enrRaw
+			resNode.ENRKeyValues = getEnrValues(enrRaw)
 			resNode.IPAddr = ipAddr
 			resNode.ListenAddr = listenAddr
 		}
@@ -311,7 +367,7 @@ func buildELClientsPageData(sortOrder string) (*models.ClientsELPageData, time.D
 		}
 
 		pageData.Clients = append(pageData.Clients, resClient)
-		pageData.Nodes[peerID] = resNode
+		pageData.Nodes = append(pageData.Nodes, resNode)
 	}
 	pageData.ClientCount = uint64(len(pageData.Clients))
 
@@ -448,20 +504,44 @@ func convertEthConfigFork(fork *execrpc.EthConfigFork) *models.EthConfigObject {
 	obj.ChainId = fork.ChainID
 	obj.ForkId = fork.ForkID
 
-	// Convert string maps to interface{} maps for model compatibility
 	obj.BlobSchedule.Max = fork.BlobSchedule.Max
 	obj.BlobSchedule.Target = fork.BlobSchedule.Target
 	obj.BlobSchedule.BaseFeeUpdateFraction = fork.BlobSchedule.BaseFeeUpdateFraction
 
-	obj.Precompiles = make(map[string]string)
+	obj.Precompiles = make([]*models.EthConfigKeyValue, 0, len(fork.Precompiles))
 	for key, value := range fork.Precompiles {
-		obj.Precompiles[key] = value.String()
+		obj.Precompiles = append(obj.Precompiles, &models.EthConfigKeyValue{Key: key, Value: value.String()})
 	}
+	sort.Slice(obj.Precompiles, func(i, j int) bool {
+		return obj.Precompiles[i].Key < obj.Precompiles[j].Key
+	})
 
-	obj.SystemContracts = make(map[string]string)
+	obj.SystemContracts = make([]*models.EthConfigKeyValue, 0, len(fork.SystemContracts))
 	for key, value := range fork.SystemContracts {
-		obj.SystemContracts[key] = value.String()
+		obj.SystemContracts = append(obj.SystemContracts, &models.EthConfigKeyValue{Key: key, Value: value.String()})
 	}
+	sort.Slice(obj.SystemContracts, func(i, j int) bool {
+		return obj.SystemContracts[i].Key < obj.SystemContracts[j].Key
+	})
 
 	return obj
+}
+
+// buildPeerProtocols converts the loosely typed sub-protocol metadata map from
+// the execution client into an SSZ-compatible list. Each protocol value is
+// JSON-encoded into a string so the page model carries no maps or interfaces.
+func buildPeerProtocols(protocols map[string]interface{}) []*models.ClientELPageDataNodeProtocol {
+	result := make([]*models.ClientELPageDataNodeProtocol, 0, len(protocols))
+	for name, value := range protocols {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			logrus.WithFields(logrus.Fields{"protocol": name}).Warn("failed to encode peer protocol metadata. ", err)
+			continue
+		}
+		result = append(result, &models.ClientELPageDataNodeProtocol{Name: name, Value: string(encoded)})
+	}
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].Name < result[j].Name
+	})
+	return result
 }

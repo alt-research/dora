@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,11 +11,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
+	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/indexer/beacon"
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types/models"
+	"github.com/ethpandaops/dora/utils"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -56,6 +60,9 @@ func ValidatorsActivity(w http.ResponseWriter, r *http.Request) {
 		} else {
 			groupBy = 1
 		}
+	}
+	if groupBy < 1 || groupBy > 4 {
+		groupBy = 1
 	}
 
 	// Parse filter parameters
@@ -126,25 +133,56 @@ func buildValidatorsActivityPageData(pageIdx uint64, pageSize uint64, sortOrder 
 	// group validators
 	validatorGroupMap := map[string]*models.ValidatorsActiviyPageDataGroup{}
 	currentEpoch := services.GlobalBeaconService.GetChainState().CurrentEpoch()
+	livenessCounts := services.GlobalBeaconService.GetValidatorLivenessCounts(3)
 
-	services.GlobalBeaconService.StreamActiveValidatorData(false, func(index phase0.ValidatorIndex, validatorFlags uint16, activeData *beacon.ValidatorData, validator *phase0.Validator) error {
+	// group labels repeat for every validator of a group, so they are formatted once
+	indexGroupLabels := map[uint64][2]string{}
+	lowerNames := map[string]string{}
+	var withdrawalAddressFilter []byte
+	var withdrawalCredsFilter []byte
+	exactWithdrawalSearch := false
+	if groupBy == 4 && searchTerm != "" {
+		withdrawalAddressFilter, withdrawalCredsFilter, _ = utils.ParseWithdrawalAddressOrCredentials(searchTerm)
+		exactWithdrawalSearch = len(withdrawalAddressFilter) > 0 || len(withdrawalCredsFilter) > 0
+	}
+
+	addGroupValidator := func(index phase0.ValidatorIndex, validatorFlags uint16, activeData *beacon.ValidatorData, validator *phase0.Validator) {
 		var groupKey string
 		var groupName string
 
 		switch groupBy {
-		case 1:
-			groupIdx := index / 100000
-			groupKey = fmt.Sprintf("%06d", groupIdx)
-			groupName = fmt.Sprintf("%v - %v", groupIdx*100000, (groupIdx+1)*100000)
-		case 2:
-			groupIdx := index / 10000
-			groupKey = fmt.Sprintf("%06d", groupIdx)
-			groupName = fmt.Sprintf("%v - %v", groupIdx*10000, (groupIdx+1)*10000)
+		case 1, 2:
+			groupSize := phase0.ValidatorIndex(100000)
+			if groupBy == 2 {
+				groupSize = 10000
+			}
+			groupIdx := uint64(index / groupSize)
+			labels, ok := indexGroupLabels[groupIdx]
+			if !ok {
+				labels = [2]string{
+					fmt.Sprintf("%06d", groupIdx),
+					fmt.Sprintf("%v - %v", groupIdx*uint64(groupSize), (groupIdx+1)*uint64(groupSize)),
+				}
+				indexGroupLabels[groupIdx] = labels
+			}
+			groupKey, groupName = labels[0], labels[1]
 		case 3:
 			groupName = services.GlobalBeaconService.GetValidatorName(uint64(index))
-			groupKey = strings.ToLower(groupName)
+			lower, ok := lowerNames[groupName]
+			if !ok {
+				lower = strings.ToLower(groupName)
+				lowerNames[groupName] = lower
+			}
+			groupKey = lower
+		case 4:
+			if validator != nil {
+				groupKey, groupName = utils.WithdrawalCredentialsGroup(validator.WithdrawalCredentials)
+			}
 		}
 
+		if groupKey == "" {
+			groupKey = "unknown"
+		}
 		validatorGroup := validatorGroupMap[groupKey]
 		if validatorGroup == nil {
 			validatorGroup = &models.ValidatorsActiviyPageDataGroup{
@@ -169,7 +207,7 @@ func buildValidatorsActivityPageData(pageIdx uint64, pageSize uint64, sortOrder 
 		isExited := false
 		if activeData != nil && activeData.ActivationEpoch <= currentEpoch {
 			if activeData.ExitEpoch > currentEpoch {
-				votingActivity := services.GlobalBeaconService.GetValidatorLiveness(index, 3)
+				votingActivity := services.ValidatorLivenessAt(livenessCounts, index)
 
 				validatorGroup.Activated++
 				if votingActivity > 0 {
@@ -187,16 +225,48 @@ func buildValidatorsActivityPageData(pageIdx uint64, pageSize uint64, sortOrder 
 		if isExited {
 			validatorGroup.Exited++
 		}
+	}
 
-		return nil
-	})
+	if groupBy == 4 && exactWithdrawalSearch {
+		filteredValidators, _ := services.GlobalBeaconService.GetFilteredValidatorSet(context.Background(), &dbtypes.ValidatorFilter{
+			WithdrawalAddress: withdrawalAddressFilter,
+			WithdrawalCreds:   withdrawalCredsFilter,
+			OrderBy:           dbtypes.ValidatorOrderIndexAsc,
+		}, false)
+		for _, validator := range filteredValidators {
+			if validator.Validator == nil {
+				continue
+			}
+
+			flags := uint16(0)
+			if validator.Validator.Slashed {
+				flags |= beacon.ValidatorStatusSlashed
+			}
+			activeData := (*beacon.ValidatorData)(nil)
+			if validator.Status == v1.ValidatorStateActiveOngoing || validator.Status == v1.ValidatorStateActiveExiting || validator.Status == v1.ValidatorStateActiveSlashed {
+				activeData = &beacon.ValidatorData{
+					ActivationEpoch: validator.Validator.ActivationEpoch,
+					ExitEpoch:       validator.Validator.ExitEpoch,
+				}
+			} else if validator.Status == v1.ValidatorStateExitedUnslashed || validator.Status == v1.ValidatorStateExitedSlashed {
+				flags |= beacon.ValidatorStatusExited
+			}
+
+			addGroupValidator(validator.Index, flags, activeData, validator.Validator)
+		}
+	} else {
+		services.GlobalBeaconService.StreamActiveValidatorData(false, func(index phase0.ValidatorIndex, validatorFlags uint16, activeData *beacon.ValidatorData, validator *phase0.Validator) error {
+			addGroupValidator(index, validatorFlags, activeData, validator)
+			return nil
+		})
+	}
 
 	// filter groups based on search term
 	validatorGroups := []*models.ValidatorsActiviyPageDataGroup{}
 
 	// Check if search term is a valid regex pattern
 	var searchRegex *regexp.Regexp
-	if searchTerm != "" {
+	if searchTerm != "" && !exactWithdrawalSearch {
 		// Try to compile as regex
 		var err error
 		searchRegex, err = regexp.Compile("(?i)" + searchTerm) // Case-insensitive regex
@@ -208,7 +278,7 @@ func buildValidatorsActivityPageData(pageIdx uint64, pageSize uint64, sortOrder 
 
 	for _, group := range validatorGroupMap {
 		// Apply search filter
-		if searchTerm != "" {
+		if searchTerm != "" && !exactWithdrawalSearch {
 			matched := false
 
 			if searchRegex != nil {
@@ -308,12 +378,21 @@ func buildValidatorsActivityPageData(pageIdx uint64, pageSize uint64, sortOrder 
 	if groupCount%pageSize != 0 {
 		pageData.TotalPages++
 	}
-	pageData.LastPageIndex = pageData.TotalPages - 1
+	if pageData.TotalPages > 0 {
+		pageData.LastPageIndex = pageData.TotalPages - 1
+	}
 	pageData.FirstGroup = startIdx
 	pageData.LastGroup = endIdx
 
-	if endIdx <= groupCount {
+	if endIdx < groupCount {
 		pageData.NextPageIndex = pageIdx + 1
+	}
+
+	// PrevPageIndex is the 1-based number of the previous page (0 = none), while the
+	// page links use the 0-based page index
+	var prevPageIdx uint64
+	if pageIdx > 0 {
+		prevPageIdx = pageIdx - 1
 	}
 
 	sortingArg := ""
@@ -323,7 +402,7 @@ func buildValidatorsActivityPageData(pageIdx uint64, pageSize uint64, sortOrder 
 
 	pageData.ViewPageLink = fmt.Sprintf("/validators/activity?%v&c=%v", filterArgs.Encode(), pageData.PageSize)
 	pageData.FirstPageLink = fmt.Sprintf("/validators/activity?%v%v&c=%v", filterArgs.Encode(), sortingArg, pageData.PageSize)
-	pageData.PrevPageLink = fmt.Sprintf("/validators/activity?%v%v&c=%v&s=%v", filterArgs.Encode(), sortingArg, pageData.PageSize, pageData.PrevPageIndex)
+	pageData.PrevPageLink = fmt.Sprintf("/validators/activity?%v%v&c=%v&s=%v", filterArgs.Encode(), sortingArg, pageData.PageSize, prevPageIdx)
 	pageData.NextPageLink = fmt.Sprintf("/validators/activity?%v%v&c=%v&s=%v", filterArgs.Encode(), sortingArg, pageData.PageSize, pageData.NextPageIndex)
 	pageData.LastPageLink = fmt.Sprintf("/validators/activity?%v%v&c=%v&s=%v", filterArgs.Encode(), sortingArg, pageData.PageSize, pageData.LastPageIndex)
 

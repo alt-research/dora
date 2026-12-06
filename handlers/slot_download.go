@@ -6,13 +6,17 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/attestantio/go-eth2-client/spec/bellatrix"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
-	ethtypes "github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/rlp"
+
 	"github.com/ethpandaops/dora/blockdb"
 	bdbtypes "github.com/ethpandaops/dora/blockdb/types"
-	"github.com/ethpandaops/dora/indexer/beacon"
 	"github.com/ethpandaops/dora/services"
+	"github.com/ethpandaops/dora/utils"
+	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
+	"github.com/ethpandaops/go-eth2-client/spec/bellatrix"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
+	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/golang/snappy"
 	dynssz "github.com/pk910/dynamic-ssz"
 )
@@ -44,7 +48,7 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=block-%d-%x.ssz", blockData.Header.Message.Slot, blockData.Root[:]))
 
 		dynSsz := services.GlobalBeaconService.GetBeaconIndexer().GetDynSSZ()
-		_, blockSSZ, err := beacon.MarshalVersionedSignedBeaconBlockSSZ(dynSsz, blockData.Block, false, true)
+		blockSSZ, err := dynSsz.MarshalSSZ(blockData.Block)
 		if err != nil {
 			return fmt.Errorf("error serializing block: %v", err)
 		}
@@ -55,7 +59,7 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=block-%d-%x.json", blockData.Header.Message.Slot, blockData.Root[:]))
 
-		_, jsonRes, err := beacon.MarshalVersionedSignedBeaconBlockJson(blockData.Block)
+		jsonRes, err := blockData.Block.MarshalJSON()
 		if err != nil {
 			return fmt.Errorf("error serializing block: %v", err)
 		}
@@ -88,153 +92,163 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 	case "block-body-json":
 		return handleBlockBodyDownload(w, blockData)
 
+	case "block-body-rlp":
+		return handleBlockBodyRlpDownload(w, blockData)
+
+	case "payload-ssz":
+		if blockData.Payload == nil {
+			return fmt.Errorf("block has no execution payload envelope")
+		}
+		dynSsz := services.GlobalBeaconService.GetBeaconIndexer().GetDynSSZ()
+		ssz, err := dynSsz.MarshalSSZ(blockData.Payload)
+		if err != nil {
+			return fmt.Errorf("error serializing payload envelope: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=payload-%d-%x.ssz", blockData.Header.Message.Slot, blockData.Root[:]))
+		_, _ = w.Write(ssz)
+		return nil
+
+	case "payload-json":
+		if blockData.Payload == nil {
+			return fmt.Errorf("block has no execution payload envelope")
+		}
+		jsonRes, err := blockData.Payload.MarshalJSON()
+		if err != nil {
+			return fmt.Errorf("error serializing payload envelope: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=payload-%d-%x.json", blockData.Header.Message.Slot, blockData.Root[:]))
+		_, _ = w.Write(jsonRes)
+		return nil
+
+	case "bal-rlp":
+		if len(blockData.BlockAccessList) == 0 {
+			return fmt.Errorf("block has no block access list")
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=bal-%d-%x.rlp", blockData.Header.Message.Slot, blockData.Root[:]))
+		_, _ = w.Write(blockData.BlockAccessList)
+		return nil
+
+	case "bal-json":
+		if len(blockData.BlockAccessList) == 0 {
+			return fmt.Errorf("block has no block access list")
+		}
+		accesses, err := utils.DecodeBlockAccessList(blockData.BlockAccessList)
+		if err != nil {
+			return fmt.Errorf("error decoding block access list: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=bal-%d-%x.json", blockData.Header.Message.Slot, blockData.Root[:]))
+		encoder := json.NewEncoder(w)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(balToJSON(accesses))
+
 	default:
 		return fmt.Errorf("unknown download type: %s", downloadType)
 	}
 }
 
-// execBlockJSON matches the eth_getBlockByHash JSON format (with full transactions).
-type execBlockJSON struct {
-	Number        string            `json:"number"`
-	Hash          string            `json:"hash"`
-	ParentHash    string            `json:"parentHash"`
-	Nonce         string            `json:"nonce"`
-	Sha3Uncles    string            `json:"sha3Uncles"`
-	LogsBloom     string            `json:"logsBloom"`
-	StateRoot     string            `json:"stateRoot"`
-	ReceiptsRoot  string            `json:"receiptsRoot"`
-	Miner         string            `json:"miner"`
-	Difficulty    string            `json:"difficulty"`
-	ExtraData     string            `json:"extraData"`
-	GasLimit      string            `json:"gasLimit"`
-	GasUsed       string            `json:"gasUsed"`
-	Timestamp     string            `json:"timestamp"`
-	MixHash       string            `json:"mixHash"`
-	BaseFeePerGas string            `json:"baseFeePerGas"`
-	Transactions  []json.RawMessage `json:"transactions"`
-	Uncles        []string          `json:"uncles"`
-	Withdrawals   []*withdrawalJSON `json:"withdrawals,omitempty"`
-	BlobGasUsed   string            `json:"blobGasUsed,omitempty"`
-	ExcessBlobGas string            `json:"excessBlobGas,omitempty"`
+// resolveExecutionPayload returns the block's fork-agnostic execution payload,
+// transparently reconstructing it from the Gloas+ signed execution payload
+// envelope when the beacon block no longer carries the payload inline
+// (EIP-7732).
+func resolveExecutionPayload(blockData *services.CombinedBlockResponse) (*all.ExecutionPayload, error) {
+	if blockData.Block == nil || blockData.Block.Message == nil || blockData.Block.Message.Body == nil {
+		return nil, fmt.Errorf("block has no body")
+	}
+
+	if blockData.Block.Version >= spec.DataVersionGloas {
+		if blockData.Payload == nil || blockData.Payload.Message == nil || blockData.Payload.Message.Payload == nil {
+			return nil, fmt.Errorf("block has no execution payload")
+		}
+		return blockData.Payload.Message.Payload, nil
+	}
+
+	executionPayload := blockData.Block.Message.Body.ExecutionPayload
+	if executionPayload == nil {
+		return nil, fmt.Errorf("block has no execution payload")
+	}
+	return executionPayload, nil
 }
 
-// withdrawalJSON matches the withdrawal format in eth_getBlockByHash.
-type withdrawalJSON struct {
-	Index          string `json:"index"`
-	ValidatorIndex string `json:"validatorIndex"`
-	Address        string `json:"address"`
-	Amount         string `json:"amount"`
-}
-
-// handleBlockBodyDownload builds and returns the execution block in
-// eth_getBlockByHash JSON format, reconstructed from the beacon block's
-// execution payload.
-func handleBlockBodyDownload(w http.ResponseWriter, blockData *services.CombinedBlockResponse) error {
-	executionPayload, err := blockData.Block.ExecutionPayload()
-	if err != nil || executionPayload == nil {
-		return fmt.Errorf("block has no execution payload")
-	}
-
-	blockHash, _ := executionPayload.BlockHash()
-	blockNumber, _ := executionPayload.BlockNumber()
-	parentHash, _ := executionPayload.ParentHash()
-	feeRecipient, _ := executionPayload.FeeRecipient()
-	stateRoot, _ := executionPayload.StateRoot()
-	receiptsRoot, _ := executionPayload.ReceiptsRoot()
-	logsBloom, _ := executionPayload.LogsBloom()
-	prevRandao, _ := executionPayload.PrevRandao()
-	gasLimit, _ := executionPayload.GasLimit()
-	gasUsed, _ := executionPayload.GasUsed()
-	timestamp, _ := executionPayload.Timestamp()
-	extraData, _ := executionPayload.ExtraData()
-	baseFeePerGas, _ := executionPayload.BaseFeePerGas()
-
-	blockHashHex := fmt.Sprintf("0x%x", blockHash[:])
-	blockNumberHex := fmt.Sprintf("0x%x", uint64(blockNumber))
-
-	block := &execBlockJSON{
-		Number:        blockNumberHex,
-		Hash:          blockHashHex,
-		ParentHash:    fmt.Sprintf("0x%x", parentHash[:]),
-		Nonce:         "0x0000000000000000",
-		Sha3Uncles:    "0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347",
-		LogsBloom:     fmt.Sprintf("0x%x", logsBloom[:]),
-		StateRoot:     fmt.Sprintf("0x%x", stateRoot[:]),
-		ReceiptsRoot:  fmt.Sprintf("0x%x", receiptsRoot[:]),
-		Miner:         fmt.Sprintf("0x%x", feeRecipient[:]),
-		Difficulty:    "0x0",
-		ExtraData:     fmt.Sprintf("0x%x", extraData),
-		GasLimit:      fmt.Sprintf("0x%x", gasLimit),
-		GasUsed:       fmt.Sprintf("0x%x", gasUsed),
-		Timestamp:     fmt.Sprintf("0x%x", timestamp),
-		MixHash:       fmt.Sprintf("0x%x", prevRandao[:]),
-		BaseFeePerGas: fmt.Sprintf("0x%x", baseFeePerGas.ToBig()),
-		Uncles:        []string{},
-	}
-
-	// Deneb+ blob gas fields.
-	if excessBlobGas, err := executionPayload.ExcessBlobGas(); err == nil {
-		block.ExcessBlobGas = fmt.Sprintf("0x%x", excessBlobGas)
-	}
-	if blobGasUsed, err := executionPayload.BlobGasUsed(); err == nil {
-		block.BlobGasUsed = fmt.Sprintf("0x%x", blobGasUsed)
-	}
-
-	// Decode and serialize transactions.
-	transactions, err := executionPayload.Transactions()
+// resolveExecutionBlock reconstructs the slot's EL block from its execution payload.
+// It is the single payload -> go-ethereum block conversion shared by the EL block
+// downloads and the slot page size display.
+func resolveExecutionBlock(blockData *services.CombinedBlockResponse) (*all.ExecutionPayload, *utils.ExecutionBlock, error) {
+	executionPayload, err := resolveExecutionPayload(blockData)
 	if err != nil {
-		return fmt.Errorf("failed to get transactions: %w", err)
+		return nil, nil, err
 	}
 
-	block.Transactions = make([]json.RawMessage, 0, len(transactions))
-	for i, txBytes := range transactions {
-		var tx ethtypes.Transaction
-		if err := tx.UnmarshalBinary(txBytes); err != nil {
-			return fmt.Errorf("failed to decode tx %d: %w", i, err)
-		}
-
-		// Marshal the tx, then augment with block context fields.
-		txJSON, err := tx.MarshalJSON()
-		if err != nil {
-			return fmt.Errorf("failed to marshal tx %d: %w", i, err)
-		}
-
-		var txMap map[string]any
-		if err := json.Unmarshal(txJSON, &txMap); err != nil {
-			return fmt.Errorf("failed to parse tx json %d: %w", i, err)
-		}
-
-		txMap["blockHash"] = blockHashHex
-		txMap["blockNumber"] = blockNumberHex
-		txMap["transactionIndex"] = fmt.Sprintf("0x%x", i)
-
-		// Recover sender address.
-		chainID := tx.ChainId()
-		if chainID != nil && chainID.Sign() == 0 {
-			chainID = nil
-		}
-		if from, err := ethtypes.Sender(ethtypes.LatestSignerForChainID(chainID), &tx); err == nil {
-			txMap["from"] = fmt.Sprintf("0x%x", from[:])
-		}
-
-		augmented, err := json.Marshal(txMap)
-		if err != nil {
-			return fmt.Errorf("failed to re-marshal tx %d: %w", i, err)
-		}
-		block.Transactions = append(block.Transactions, augmented)
+	parentRoot := blockData.Header.Message.ParentRoot
+	requests := blockData.Block.Message.Body.ExecutionRequests
+	if blockData.Block.Version >= spec.DataVersionGloas {
+		// The EL payload commits to the envelope's parent root and execution requests.
+		parentRoot = blockData.Payload.Message.ParentBeaconBlockRoot
+		requests = blockData.Payload.Message.ExecutionRequests
 	}
 
-	// Withdrawals (Capella+).
-	if withdrawals, err := executionPayload.Withdrawals(); err == nil && len(withdrawals) > 0 {
-		block.Withdrawals = make([]*withdrawalJSON, len(withdrawals))
-		for i, w := range withdrawals {
-			block.Withdrawals[i] = &withdrawalJSON{
-				Index:          fmt.Sprintf("0x%x", w.Index),
-				ValidatorIndex: fmt.Sprintf("0x%x", w.ValidatorIndex),
-				Address:        fmt.Sprintf("0x%x", w.Address[:]),
-				Amount:         fmt.Sprintf("0x%x", w.Amount),
-			}
+	return executionPayload, utils.ExecutionBlockFromPayload(executionPayload, parentRoot, requests, blockData.BlockAccessList), nil
+}
+
+// resolveVerifiedExecutionBlock reconstructs the slot's EL block for the downloads and
+// only returns it once it hashes to the block hash the beacon chain commits to: the
+// payload block hash and, for Gloas+, the block hash in the execution payload bid.
+func resolveVerifiedExecutionBlock(blockData *services.CombinedBlockResponse) (*utils.ExecutionBlock, error) {
+	executionPayload, execBlock, err := resolveExecutionBlock(blockData)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyExecutionBlock(blockData, executionPayload, execBlock); err != nil {
+		return nil, err
+	}
+	return execBlock, nil
+}
+
+// verifyExecutionBlock returns an error unless the EL block downloads can serve execBlock.
+// The slot page gates the download buttons with it, so they only show what the downloads serve.
+func verifyExecutionBlock(blockData *services.CombinedBlockResponse, executionPayload *all.ExecutionPayload, execBlock *utils.ExecutionBlock) error {
+	var bid *all.ExecutionPayloadBid
+	if blockData.Block.Version >= spec.DataVersionGloas {
+		signedBid := blockData.Block.Message.Body.SignedExecutionPayloadBid
+		if signedBid == nil || signedBid.Message == nil {
+			return fmt.Errorf("block has no execution payload bid")
 		}
+		bid = signedBid.Message
+	}
+	return execBlock.Verify(executionPayload, bid)
+}
+
+// handleBlockBodyRlpDownload returns the reconstructed execution block RLP encoded,
+// as served by debug_getRawBlock (the BAL is not part of it).
+func handleBlockBodyRlpDownload(w http.ResponseWriter, blockData *services.CombinedBlockResponse) error {
+	execBlock, err := resolveVerifiedExecutionBlock(blockData)
+	if err != nil {
+		return err
+	}
+
+	rlpBytes, err := rlp.EncodeToBytes(execBlock.Block)
+	if err != nil {
+		return fmt.Errorf("error encoding execution block: %v", err)
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=block-body-%d-%x.rlp", blockData.Header.Message.Slot, blockData.Root[:]))
+	_, _ = w.Write(rlpBytes)
+	return nil
+}
+
+// handleBlockBodyDownload returns the execution block reconstructed from the beacon
+// block's execution payload, in go-ethereum's JSON encoding of its header and body.
+func handleBlockBodyDownload(w http.ResponseWriter, blockData *services.CombinedBlockResponse) error {
+	execBlock, err := resolveVerifiedExecutionBlock(blockData)
+	if err != nil {
+		return err
+	}
+	block, err := execBlock.BlockJSON()
+	if err != nil {
+		return fmt.Errorf("error serializing execution block: %v", err)
 	}
 
 	slot := uint64(blockData.Header.Message.Slot)
@@ -268,6 +282,20 @@ type receiptJSON struct {
 	Status            string     `json:"status"`
 	BlobGasUsed       string     `json:"blobGasUsed,omitempty"`
 	BlobGasPrice      string     `json:"blobGasPrice,omitempty"`
+
+	// EIP-8141 frame transactions only: the account that settled the fee, and one result
+	// per frame. A frame transaction has no transaction-level status in the consensus
+	// receipt, and its "to" is the sender rather than a recipient.
+	Payer         *string             `json:"payer,omitempty"`
+	FrameReceipts []*frameReceiptJSON `json:"frameReceipts,omitempty"`
+}
+
+// frameReceiptJSON is one frame's result within a frame transaction's receipt.
+type frameReceiptJSON struct {
+	Status       string     `json:"status"`
+	GasUsed      string     `json:"gasUsed"`
+	StateGasUsed string     `json:"stateGasUsed"`
+	Logs         []*logJSON `json:"logs"`
 }
 
 // logJSON matches the log entry format in eth_getTransactionReceipt.
@@ -293,18 +321,15 @@ func handleReceiptsDownload(ctx context.Context, w http.ResponseWriter, blockDat
 	slot := uint64(blockData.Header.Message.Slot)
 	blockRoot := blockData.Root[:]
 
-	executionPayload, err := blockData.Block.ExecutionPayload()
-	if err != nil || executionPayload == nil {
-		return fmt.Errorf("block has no execution payload")
-	}
-
-	blockHash, _ := executionPayload.BlockHash()
-	blockNumber, _ := executionPayload.BlockNumber()
-
-	transactions, err := executionPayload.Transactions()
+	executionPayload, err := resolveExecutionPayload(blockData)
 	if err != nil {
-		return fmt.Errorf("failed to get transactions: %w", err)
+		return err
 	}
+
+	blockHash := executionPayload.BlockHash
+	blockNumber := executionPayload.BlockNumber
+
+	transactions := executionPayload.Transactions
 
 	blockHashHex := fmt.Sprintf("0x%x", blockHash[:])
 	blockNumberHex := fmt.Sprintf("0x%x", uint64(blockNumber))
@@ -378,8 +403,8 @@ func buildReceiptsFromFullBlob(
 	receipts := make([]*receiptJSON, 0, len(transactions))
 
 	for i, txBytes := range transactions {
-		var tx ethtypes.Transaction
-		if err := tx.UnmarshalBinary(txBytes); err != nil {
+		tx, err := txtypes.DecodeTx(txBytes)
+		if err != nil {
 			return nil, fmt.Errorf("failed to decode tx %d: %w", i, err)
 		}
 
@@ -435,8 +460,8 @@ func buildSingleReceipt(
 		return nil, fmt.Errorf("failed to decompress receipt meta: %w", err)
 	}
 
-	var meta bdbtypes.ReceiptMetaData
-	if err := dynssz.GetGlobalDynSsz().UnmarshalSSZ(&meta, metaRaw); err != nil {
+	meta, frameData, err := bdbtypes.DecodeReceiptMetaSection(metaRaw)
+	if err != nil {
 		return nil, fmt.Errorf("failed to decode receipt meta: %w", err)
 	}
 
@@ -511,5 +536,143 @@ func buildSingleReceipt(
 		}
 	}
 
+	// Frame transaction content. The transaction's logs are the per-frame lists
+	// concatenated in frame order, so the per-frame counts partition the flat list back
+	// into the frames that emitted them.
+	if frameData != nil {
+		payer := fmt.Sprintf("0x%x", frameData.Payer[:])
+		receipt.Payer = &payer
+		receipt.FrameReceipts = make([]*frameReceiptJSON, 0, len(frameData.Frames))
+
+		logOffset := 0
+
+		for i := range frameData.Frames {
+			frame := &frameData.Frames[i]
+
+			logEnd := logOffset + int(frame.LogCount)
+			if logEnd > len(receipt.Logs) {
+				logEnd = len(receipt.Logs)
+			}
+
+			frameLogs := []*logJSON{}
+			if logOffset < logEnd {
+				frameLogs = receipt.Logs[logOffset:logEnd]
+			}
+
+			logOffset = logEnd
+
+			receipt.FrameReceipts = append(receipt.FrameReceipts, &frameReceiptJSON{
+				Status:       fmt.Sprintf("0x%x", frame.Status),
+				GasUsed:      fmt.Sprintf("0x%x", frame.ExecGasUsed),
+				StateGasUsed: fmt.Sprintf("0x%x", frame.StateGasUsed),
+				Logs:         frameLogs,
+			})
+		}
+	}
+
 	return receipt, nil
+}
+
+// balAccountJSON is the download-friendly JSON shape for one EIP-7928 account
+// entry. Uses hex strings for all byte fields so the dump is readable and
+// stable across tooling.
+type balAccountJSON struct {
+	Address        string                 `json:"address"`
+	StorageWrites  []balSlotWritesJSON    `json:"storage_writes,omitempty"`
+	StorageReads   []string               `json:"storage_reads,omitempty"`
+	BalanceChanges []balBalanceChangeJSON `json:"balance_changes,omitempty"`
+	NonceChanges   []balNonceChangeJSON   `json:"nonce_changes,omitempty"`
+	CodeChanges    []balCodeChangeJSON    `json:"code_changes,omitempty"`
+}
+
+type balSlotWritesJSON struct {
+	Slot     string                `json:"slot"`
+	Accesses []balStorageWriteJSON `json:"accesses"`
+}
+
+type balStorageWriteJSON struct {
+	TxIndex    uint16 `json:"tx_index"`
+	ValueAfter string `json:"value_after"`
+}
+
+type balBalanceChangeJSON struct {
+	TxIndex uint16 `json:"tx_index"`
+	Balance string `json:"balance"`
+}
+
+type balNonceChangeJSON struct {
+	TxIndex uint16 `json:"tx_index"`
+	Nonce   uint64 `json:"nonce"`
+}
+
+type balCodeChangeJSON struct {
+	TxIndex uint16 `json:"tx_index"`
+	Code    string `json:"code"`
+}
+
+// balToJSON converts the RLP-decoded BAL structure into the download JSON shape.
+func balToJSON(accesses []utils.BALAccountAccess) []balAccountJSON {
+	result := make([]balAccountJSON, len(accesses))
+	for i, entry := range accesses {
+		out := balAccountJSON{
+			Address: fmt.Sprintf("0x%x", entry.Address[:]),
+		}
+
+		if len(entry.StorageWrites) > 0 {
+			out.StorageWrites = make([]balSlotWritesJSON, len(entry.StorageWrites))
+			for j, sw := range entry.StorageWrites {
+				writes := make([]balStorageWriteJSON, len(sw.Accesses))
+				for k, w := range sw.Accesses {
+					writes[k] = balStorageWriteJSON{
+						TxIndex:    w.TxIdx,
+						ValueAfter: fmt.Sprintf("0x%x", w.ValueAfter),
+					}
+				}
+				out.StorageWrites[j] = balSlotWritesJSON{
+					Slot:     fmt.Sprintf("0x%x", sw.Slot),
+					Accesses: writes,
+				}
+			}
+		}
+
+		if len(entry.StorageReads) > 0 {
+			out.StorageReads = make([]string, len(entry.StorageReads))
+			for j, r := range entry.StorageReads {
+				out.StorageReads[j] = fmt.Sprintf("0x%x", r)
+			}
+		}
+
+		if len(entry.BalanceChanges) > 0 {
+			out.BalanceChanges = make([]balBalanceChangeJSON, len(entry.BalanceChanges))
+			for j, b := range entry.BalanceChanges {
+				out.BalanceChanges[j] = balBalanceChangeJSON{
+					TxIndex: b.TxIdx,
+					Balance: fmt.Sprintf("0x%x", b.Balance),
+				}
+			}
+		}
+
+		if len(entry.NonceChanges) > 0 {
+			out.NonceChanges = make([]balNonceChangeJSON, len(entry.NonceChanges))
+			for j, n := range entry.NonceChanges {
+				out.NonceChanges[j] = balNonceChangeJSON{
+					TxIndex: n.TxIdx,
+					Nonce:   n.Nonce,
+				}
+			}
+		}
+
+		if len(entry.CodeChanges) > 0 {
+			out.CodeChanges = make([]balCodeChangeJSON, len(entry.CodeChanges))
+			for j, c := range entry.CodeChanges {
+				out.CodeChanges[j] = balCodeChangeJSON{
+					TxIndex: c.TxIndex,
+					Code:    fmt.Sprintf("0x%x", c.Code),
+				}
+			}
+		}
+
+		result[i] = out
+	}
+	return result
 }

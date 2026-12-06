@@ -219,7 +219,8 @@ header nav .dropdown-item .nav-icon {
   }
 }
 
-.tab-content .tab-pane > .card:first-child {
+.tab-content .tab-pane > .card:first-child,
+.tab-content .tab-pane > form:first-child > .card:first-child {
   border-top: none;
   border-top-left-radius: 0;
   border-top-right-radius: 0;
@@ -329,6 +330,106 @@ span.validator-label {
   padding: 1px .25rem;
 }
 
+.badge.split-warning {
+  background: linear-gradient(
+    90deg,
+    rgba(255,255,255,0) 0%,
+    rgba(255,255,255,0) 50%,
+    rgba(255,193,7,1) 50%,
+    rgba(255,193,7,1) 100%
+  );
+}
+
+.badge.split-info {
+  background: linear-gradient(
+    90deg,
+    rgba(255,255,255,0) 0%,
+    rgba(255,255,255,0) 50%,
+    rgba(13,202,240,1) 50%,
+    rgba(13,202,240,1) 100%
+  );
+}
+
 .text-monospace {
   font-family: var(--bs-font-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace) !important;
+}
+
+/* Method badge: cap width to 100px; long names get a smaller font (added by
+   fitMethodBadges in explorer.js) and finally ellipsis when still too long. */
+.method-badge {
+  display: inline-block;
+  max-width: 100px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.method-badge.method-badge-sm {
+  font-size: 0.65rem;
+}
+
+/* ENS name swapped in for an address (static/js/explorer.js applyEnsNames): cap the
+   displayed width so long names can't break table layouts; the full name + address
+   are shown in the tooltip on hover. */
+.ens-name {
+  display: inline-block;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+/* Clickable ENS badge in front of a swapped name (local = tag icon, remote = globe
+   icon); opens the ENS callout popover with the raw address and all resolved names. */
+.ens-icon {
+  cursor: pointer;
+  margin-right: 0.25em;
+  font-size: 0.85em;
+}
+.ens-icon-local i {
+  color: var(--bs-primary);
+}
+.ens-icon-remote i {
+  color: var(--bs-secondary-color);
+}
+.ens-callout-popover {
+  max-width: 470px;
+}
+.ens-callout-popover .popover-body {
+  font-family: var(--bs-font-monospace);
+  font-size: 0.85em;
+}
+.ens-callout-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.ens-callout-row .ens-callout-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ens-callout-row .badge {
+  flex-shrink: 0;
+}
+.ens-callout-row .fa-copy {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+/* Highlight every link to the hovered address (set by explorer.js), so the same account
+   can be followed through a page that mentions it more than once. */
+a[href^="/address/0x"] {
+  border-radius: 3px;
+  transition: background-color 0.1s;
+}
+a.addr-hl {
+  background-color: rgba(var(--bs-warning-rgb), 0.25);
+}
+
+/* Combined tx status badge: orphaned (info/blue) + reverted (danger/red). */
+.badge.status-split {
+  background: linear-gradient(90deg, var(--bs-danger) 50%, var(--bs-info) 50%);
+  color: #fff;
 }

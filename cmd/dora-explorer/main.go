@@ -7,6 +7,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"flag"
 	"io/fs"
 	"net"
@@ -18,6 +20,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/urfave/negroni"
 
+	"github.com/ethpandaops/dora/clients/xatu"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/handlers"
 	"github.com/ethpandaops/dora/handlers/api"
@@ -55,6 +58,15 @@ func main() {
 		"release": utils.BuildRelease,
 	}).Printf("starting")
 
+	if cfg.Frontend.Enabled && cfg.Frontend.Pprof && cfg.Frontend.PprofKey == "" {
+		keyBytes := make([]byte, 32)
+		if _, err := rand.Read(keyBytes); err != nil {
+			logger.Fatalf("error generating pprof key: %v", err)
+		}
+		cfg.Frontend.PprofKey = hex.EncodeToString(keyBytes)
+		logger.Warnf("pprof enabled without pprofKey, generated debug key for /debug/pprof: %v", cfg.Frontend.PprofKey)
+	}
+
 	db.MustInitDB(&cfg.Database)
 	err = db.ApplyEmbeddedDbSchema(-2)
 	if err != nil {
@@ -73,7 +85,7 @@ func main() {
 	}
 
 	if cfg.Frontend.Enabled {
-		err = services.StartFrontendCache()
+		err = services.StartFrontendCache(logger.WithField("module", "frontendcache"))
 		if err != nil {
 			logger.Fatalf("error starting frontend cache service: %v", err)
 		}
@@ -89,8 +101,32 @@ func main() {
 		logger.Fatalf("error starting tx signature service: %v", err)
 	}
 
+	if cfg.Xatu.Enabled {
+		specs := services.GlobalBeaconService.GetChainState().GetSpecs()
+
+		// Only invalid configuration fails here; reachability is checked in the
+		// background so a ClickHouse outage cannot block startup.
+		xatuClient, err := xatu.NewClient(&cfg.Xatu, specs.ConfigName, logger)
+		if err != nil {
+			logger.Fatalf("invalid xatu configuration: %v", err)
+		}
+
+		xatu.GlobalClient = xatuClient
+		logger.WithField("module", "xatu").Infof("xatu clickhouse configured (network: %v)", xatuClient.Network())
+
+		if cfg.Xatu.Cbt.ClickhouseDsn != "" {
+			cbtClient, err := xatu.NewCbtClient(&cfg.Xatu, specs.ConfigName, logger)
+			if err != nil {
+				logger.Fatalf("invalid xatu cbt configuration: %v", err)
+			}
+
+			xatu.GlobalCbtClient = cbtClient
+			logger.WithField("module", "xatu-cbt").Infof("xatu cbt clickhouse configured (network: %v)", cbtClient.Network())
+		}
+	}
+
 	if cfg.RateLimit.Enabled {
-		err = services.StartCallRateLimiter(cfg.RateLimit.ProxyCount, cfg.RateLimit.Rate, cfg.RateLimit.Burst)
+		err = services.StartCallRateLimiter(cfg.GetProxyCount(), cfg.RateLimit.Rate, cfg.RateLimit.Burst)
 		if err != nil {
 			logger.Fatalf("error starting call rate limiter: %v", err)
 		}
@@ -147,7 +183,10 @@ func startWebserver(logger logrus.FieldLogger) (*http.Server, error) {
 	n.UseHandler(router)
 
 	if utils.Config.Frontend.HttpWriteTimeout == 0 {
-		utils.Config.Frontend.HttpWriteTimeout = time.Second * 15
+		// Leave headroom above the page render timeout, otherwise a slow page runs into the
+		// write timeout first and the connection is cut instead of the timeout error page
+		// being delivered.
+		utils.Config.Frontend.HttpWriteTimeout = services.PageCallTimeout() + 5*time.Second
 	}
 	if utils.Config.Frontend.HttpReadTimeout == 0 {
 		utils.Config.Frontend.HttpReadTimeout = time.Second * 15
@@ -185,6 +224,9 @@ func startFrontend(router *mux.Router) {
 	router.HandleFunc("/clients/consensus", handlers.ClientsCL).Methods("GET")
 	router.HandleFunc("/clients/consensus/refresh", handlers.ClientsCLRefresh).Methods("POST")
 	router.HandleFunc("/clients/consensus/refresh/status", handlers.ClientsCLRefreshStatus).Methods("GET")
+	router.HandleFunc("/clients/consensus/nodes", handlers.ClientsCLNodes).Methods("GET")
+	router.HandleFunc("/clients/consensus/nodes/{peerId}/peers", handlers.ClientsCLNodePeers).Methods("GET")
+	router.HandleFunc("/clients/consensus/peermap", handlers.ClientsCLPeerMap).Methods("GET")
 	router.HandleFunc("/clients/execution", handlers.ClientsEl).Methods("GET")
 	router.HandleFunc("/clients/execution/refresh", handlers.ClientsELRefresh).Methods("POST")
 	router.HandleFunc("/clients/execution/refresh/status", handlers.ClientsELRefreshStatus).Methods("GET")
@@ -193,11 +235,23 @@ func startFrontend(router *mux.Router) {
 	router.HandleFunc("/chain-forks", handlers.ChainForks).Methods("GET")
 	router.HandleFunc("/epochs", handlers.Epochs).Methods("GET")
 	router.HandleFunc("/epoch/{epoch}", handlers.Epoch).Methods("GET")
+	router.HandleFunc("/epoch/{epoch}/attesters", handlers.EpochAttesters).Methods("GET")
+	router.HandleFunc("/epoch/{epoch}/attesters/node", handlers.EpochAttestersNode).Methods("GET")
 	router.HandleFunc("/slots", handlers.Slots).Methods("GET")
 	router.HandleFunc("/slots/filtered", handlers.SlotsFiltered).Methods("GET")
 	router.HandleFunc("/slot/{slotOrHash}", handlers.Slot).Methods("GET")
 	router.HandleFunc("/slot/{slotOrHash}/tracoor", handlers.SlotTracoor).Methods("GET")
+	router.HandleFunc("/slot/{slotOrHash}/duties", handlers.SlotDuties).Methods("GET")
+	router.HandleFunc("/slot/{slotOrHash}/bidseen", handlers.SlotBidSeen).Methods("GET")
+	router.HandleFunc("/slot/{slotOrHash}/inclusionlists", handlers.SlotInclusionLists).Methods("GET")
+	router.HandleFunc("/slot/{slotOrHash}/proofs", handlers.SlotExecutionProofs).Methods("GET")
+	router.HandleFunc("/slot/{slotOrHash}/proofs/{type}/{prover}", handlers.SlotExecutionProofDownload).Methods("GET")
+	router.HandleFunc("/slot/{slotOrHash}/arrival", handlers.SlotArrival).Methods("GET")
+	router.HandleFunc("/slot/{slotOrHash}/waves", handlers.SlotWaves).Methods("GET")
+	router.HandleFunc("/slot/{slotOrHash}/attesters", handlers.SlotAttesters).Methods("GET")
+	router.HandleFunc("/slot/{slotOrHash}/attesters/node", handlers.SlotAttestersNode).Methods("GET")
 	router.HandleFunc("/slot/{root}/blob/{index}", handlers.SlotBlob).Methods("GET")
+	router.HandleFunc("/slot/{slotOrHash}/bal", handlers.SlotBlockAccessList).Methods("GET")
 	router.HandleFunc("/blocks", handlers.Blocks).Methods("GET")
 	router.HandleFunc("/blocks/filtered", handlers.BlocksFiltered).Methods("GET")
 	router.HandleFunc("/block/{numberOrHash}", handlers.Block).Methods("GET")
@@ -205,6 +259,10 @@ func startFrontend(router *mux.Router) {
 	router.HandleFunc("/address/{address}", handlers.Address).Methods("GET")
 	router.HandleFunc("/address/{address}/balances", handlers.AddressBalances).Methods("GET")
 	router.HandleFunc("/tx/{hash}", handlers.Transaction).Methods("GET")
+	router.HandleFunc("/transactions", handlers.Transactions).Methods("GET")
+	router.HandleFunc("/transfers", handlers.Transfers).Methods("GET")
+	router.HandleFunc("/tokens", handlers.Tokens).Methods("GET")
+	router.HandleFunc("/token/{address}", handlers.Token).Methods("GET")
 	router.HandleFunc("/mev/blocks", handlers.MevBlocks).Methods("GET")
 
 	router.HandleFunc("/search", handlers.Search).Methods("GET")
@@ -214,6 +272,7 @@ func startFrontend(router *mux.Router) {
 		router.HandleFunc("/validators/summary", handlers.ValidatorsSummary).Methods("GET")
 	}
 	router.HandleFunc("/validators/activity", handlers.ValidatorsActivity).Methods("GET")
+	router.HandleFunc("/validators/withdrawal-dashboard", handlers.ValidatorsWithdrawalDashboard).Methods("GET")
 	router.HandleFunc("/validators/offline", handlers.ValidatorsOffline).Methods("GET")
 	router.HandleFunc("/validators/deposits", handlers.Deposits).Methods("GET")
 	router.HandleFunc("/validators/deposits/submit", handlers.SubmitDeposit).Methods("GET", "POST")
@@ -225,6 +284,7 @@ func startFrontend(router *mux.Router) {
 	router.HandleFunc("/validators/slashings", handlers.Slashings).Methods("GET")
 	router.HandleFunc("/validators/el_withdrawals", handlers.ElWithdrawals).Methods("GET")
 	router.HandleFunc("/validators/withdrawals", handlers.Withdrawals).Methods("GET")
+	router.HandleFunc("/validators/withdrawals/filtered", handlers.WithdrawalsList).Methods("GET")
 	router.HandleFunc("/validators/queued_withdrawals", handlers.QueuedWithdrawals).Methods("GET")
 	router.HandleFunc("/validators/consolidations", handlers.Consolidations).Methods("GET")
 	router.HandleFunc("/validators/queued_consolidations", handlers.QueuedConsolidations).Methods("GET")
@@ -233,11 +293,19 @@ func startFrontend(router *mux.Router) {
 	router.HandleFunc("/validators/submit_withdrawals", handlers.SubmitWithdrawal).Methods("GET")
 	router.HandleFunc("/validator/{idxOrPubKey}", handlers.Validator).Methods("GET")
 	router.HandleFunc("/validator/{index}/slots", handlers.ValidatorSlots).Methods("GET")
+	router.HandleFunc("/builders", handlers.Builders).Methods("GET")
+	router.HandleFunc("/builders/deposits", handlers.BuilderDeposits).Methods("GET")
+	router.HandleFunc("/builders/exits", handlers.BuilderExits).Methods("GET")
+	router.HandleFunc("/builders/submit_deposit", handlers.SubmitBuilderDeposit).Methods("GET")
+	router.HandleFunc("/builders/submit_exit", handlers.SubmitBuilderExit).Methods("GET")
+	router.HandleFunc("/builder/{idxOrPubKey}", handlers.BuilderDetail).Methods("GET")
 
 	if utils.Config.Frontend.Pprof {
-		// add pprof handler
-		router.PathPrefix("/debug/pprof/").Handler(http.DefaultServeMux)
-		router.HandleFunc("/debug/cache", handlers.DebugCache).Methods("GET")
+		// pprof exposes process internals (a heap dump contains RPC credentials
+		// and keys), so it needs the pre-shared pprof key.
+		// no trailing slash: net/http redirects /debug/pprof to the /debug/pprof/ index
+		router.PathPrefix("/debug/pprof").Handler(handlers.DebugAuth(http.DefaultServeMux))
+		router.HandleFunc("/debug/cache", handlers.DebugPage).Methods("GET")
 	}
 
 	if utils.Config.Frontend.Debug {
@@ -307,12 +375,21 @@ func startApi(router *mux.Router) {
 		{"/v1/validator/{indexOrPubkey}/deposits", api.ApiValidatorDepositsV1, []string{"GET", "OPTIONS"}, 1},
 		{"/v1/validators", api.APIValidatorsV1, []string{"GET", "OPTIONS"}, 1},
 		{"/v1/validators/activity", api.APIValidatorsActivityV1, []string{"GET", "OPTIONS"}, 2},
+		{"/v1/validators/status", api.APIValidatorsStatusV1, []string{"GET", "POST", "OPTIONS"}, 2},
 		{"/v1/validator_names", api.APIValidatorNamesV1, []string{"GET", "POST", "OPTIONS"}, 1},
 
 		// Epoch and slot APIs
 		{"/v1/epochs", api.APIEpochsV1, []string{"GET", "OPTIONS"}, 1},
 		{"/v1/epoch/{epoch}", api.ApiEpochV1, []string{"GET", "OPTIONS"}, 1},
+		{"/v1/epoch/{epoch}/health", api.ApiEpochHealthV1, []string{"GET", "OPTIONS"}, 1},
+		{"/v1/epoch/{epoch}/duties", api.APIEpochDutiesV1, []string{"GET", "OPTIONS"}, 2},
+		{"/v1/slot/{slot}/committees", api.APISlotCommitteesV1, []string{"GET", "OPTIONS"}, 1},
 		{"/v1/slot/{slotOrHash}", api.APISlotV1, []string{"GET", "OPTIONS"}, 1},
+		{"/v1/slot/{slotOrHash}/bids", api.APISlotBidsV1, []string{"GET", "OPTIONS"}, 1},
+		{"/v1/slot/{slotOrHash}/block_access_list", api.APISlotBlockAccessListV1, []string{"GET", "OPTIONS"}, 2},
+		{"/v1/slot/{slotOrHash}/ptc_votes", api.APISlotPtcVotesV1, []string{"GET", "OPTIONS"}, 1},
+		{"/v1/slot/{slotOrHash}/inclusion_lists", api.APISlotInclusionListsV1, []string{"GET", "OPTIONS"}, 1},
+		{"/v1/slot/{slotOrHash}/payload_header", api.APISlotPayloadHeaderV1, []string{"GET", "OPTIONS"}, 1},
 		{"/v1/slots", api.APISlotsV1, []string{"GET", "OPTIONS"}, 1},
 
 		// Deposit APIs
@@ -333,6 +410,8 @@ func startApi(router *mux.Router) {
 		{"/v1/network/overview", api.APINetworkOverviewV1, []string{"GET", "OPTIONS"}, 1},
 		{"/v1/network/forks", api.APINetworkForksV1, []string{"GET", "OPTIONS"}, 1},
 		{"/v1/network/splits", api.APINetworkSplitsV1, []string{"GET", "OPTIONS"}, 1},
+		{"/v1/network/client_head_forks", api.APINetworkClientHeadForksV1, []string{"GET", "OPTIONS"}, 1},
+		{"/v1/network/fast_confirmation", api.APINetworkFastConfirmationV1, []string{"GET", "OPTIONS"}, 1},
 
 		// Client APIs
 		{"/v1/clients/execution", api.APIExecutionClients, []string{"GET", "OPTIONS"}, 1},

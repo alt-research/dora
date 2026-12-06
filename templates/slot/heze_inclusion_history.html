@@ -1,0 +1,185 @@
+{{ define "block_heze_inclusion_history" }}
+<div class="card-body px-0 py-1">
+  {{ if .Block.InclusionLists }}
+    <div class="table-responsive">
+      <table class="table table-sm table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th class="border-0" style="width: 5%;">Committee positions</th>
+            <th class="border-0" style="width: 12%;">Validator</th>
+            <th class="border-0" style="width: 10%;">Status</th>
+            <th class="border-0" style="width: 10%;">Txs</th>
+            <th class="border-0" style="width: 8%;">Size</th>
+            <th class="border-0" style="width: 55%;">Info</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{ range $i, $il := .Block.InclusionLists }}
+          <tr>
+            <td>
+              <span class="badge rounded-pill text-bg-secondary" style="font-size: 12px; font-weight: 500;">
+                {{ range $i, $position := $il.CommitteePositions }}{{ if $i }}, {{ end }}{{ $position }}{{ end }}
+              </span>
+            </td>
+            <td>
+              {{ if $il.ValidatorName }}
+                <a href="/validator/{{ $il.ValidatorIndex }}">{{ $il.ValidatorName }}</a>
+              {{ else }}
+                <a href="/validator/{{ $il.ValidatorIndex }}">{{ $il.ValidatorIndex }}</a>
+              {{ end }}
+            </td>
+            <td>
+              {{ if $il.IsEquivocated }}
+                <span class="badge text-bg-danger" style="font-size: 11px;" data-bs-toggle="tooltip" title="Validator equivocated">
+                  <i class="fas fa-exclamation-triangle me-1"></i>Equivocated
+                </span>
+              {{ else if $il.InBid }}
+                <span class="badge text-bg-success" style="font-size: 11px;" data-bs-toggle="tooltip" title="Bid contains a committee bit for this list">
+                  <i class="fas fa-check me-1"></i>In bid
+                </span>
+              {{ else }}
+                <span class="badge text-bg-warning" style="font-size: 11px;" data-bs-toggle="tooltip" title="Bid has no committee bit for this list">
+                  <i class="fas fa-times me-1"></i>Absent from bid
+                </span>
+              {{ end }}
+              {{ if not $il.IsTimely }}
+                <span class="badge text-bg-secondary">Observed late</span>
+              {{ end }}
+            </td>
+            <td>
+              <span class="badge rounded-pill text-bg-secondary" style="font-size: 12px; font-weight: 500;">{{ $il.TransactionCount }}</span>
+            </td>
+            <td>
+              <span class="text-muted">{{ $il.TransactionsSize }} bytes</span>
+            </td>
+            <td>
+              {{ if $il.Transactions }}
+                <div class="collapse" id="il-txs-{{ $i }}">
+                  {{ range $txIdx, $tx := $il.Transactions }}
+                    <div class="p-2 border-bottom small">
+                      <div class="d-flex align-items-center">
+                        <span class="badge rounded-pill text-bg-secondary me-2" style="font-size: 11px;">#{{ $tx.Index }}</span>
+                        <span class="text-muted me-2">{{ $tx.Size }} bytes</span>
+                        <code class="text-monospace il-tx-preview" style="font-size: 11px;">
+                          0x{{ substr 0 32 (printf "%x" $tx.Data) }}{{ if gt (len $tx.Data) 16 }}...{{ end }}
+                        </code>
+                        <button type="button" class="btn btn-sm btn-link p-0 ms-2 il-tx-expand"
+                                data-il-idx="{{ $i }}" data-tx-idx="{{ $tx.Index }}"
+                                data-tx-data="0x{{ printf "%x" $tx.Data }}"
+                                data-tx-size="{{ $tx.Size }}">
+                          <i class="fas fa-expand-alt"></i>
+                        </button>
+                      </div>
+                    </div>
+                  {{ end }}
+                </div>
+                <button class="btn btn-sm btn-link p-0" type="button"
+                        data-bs-toggle="collapse" data-bs-target="#il-txs-{{ $i }}">
+                  Show transactions
+                </button>
+              {{ else }}
+                <span class="text-muted">-</span>
+              {{ end }}
+            </td>
+          </tr>
+          {{ end }}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Summary -->
+    <div class="p-3 mt-2 border-top" style="background: var(--bs-tertiary-bg);">
+      <div class="row">
+        <div class="col-md-4">
+          <strong>Inclusion List Bits:</strong>
+          <code class="ms-2">0x{{ printf "%x" .Block.InclusionListBits }}</code>
+        </div>
+        <div class="col-md-4">
+          <strong>Positions marked in bid:</strong>
+          <span class="badge {{ if gt .Block.BidInclusionPositionCount 0 }}text-bg-success{{ else }}text-bg-secondary{{ end }} ms-2" style="font-size: 11px;">
+            {{ .Block.BidInclusionPositionCount }}
+          </span>
+        </div>
+        <div class="col-md-4">
+          <strong>Committee Size:</strong>
+          <span class="ms-2">16 validators</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Transaction Data Modal -->
+    <div class="modal fade" id="ilTxDataModal" tabindex="-1" aria-labelledby="ilTxDataModalLabel" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="ilTxDataModalLabel">Transaction Data</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="mb-3">
+              <strong>Transaction:</strong> <span id="ilTxModalIndex"></span><br>
+              <strong>Size:</strong> <span id="ilTxModalSize"></span> bytes
+            </div>
+            <div class="mb-2">
+              <strong>Data (Hex):</strong>
+              <button type="button" class="btn btn-sm btn-outline-secondary ms-2" id="ilTxCopyBtn">
+                <i class="fas fa-copy me-1"></i>Copy
+              </button>
+            </div>
+            <pre id="ilTxModalData" class="text-monospace p-3" style="font-size: 11px; max-height: 400px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; background: var(--bs-tertiary-bg); border-radius: 0.25rem;"></pre>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  {{ else }}
+    <div class="p-4 text-center">
+      <i class="fas fa-info-circle me-2 text-muted"></i>
+      {{ if .Block.InclusionViewAvailable }}
+        <span class="text-muted">No inclusion lists observed for the previous slot</span>
+      {{ else }}
+        <span class="text-muted">Inclusion-list observations are unavailable for this block</span>
+      {{ end }}
+      <br>
+      <small class="text-muted mt-2 d-block">
+        Inclusion Lists are produced by the IL committee for the previous slot.
+      </small>
+    </div>
+  {{ end }}
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  // Handle transaction expand buttons
+  document.querySelectorAll('.il-tx-expand').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      var txData = this.getAttribute('data-tx-data');
+      var txIdx = this.getAttribute('data-tx-idx');
+      var txSize = this.getAttribute('data-tx-size');
+
+      document.getElementById('ilTxModalIndex').textContent = '#' + txIdx;
+      document.getElementById('ilTxModalSize').textContent = txSize;
+      document.getElementById('ilTxModalData').textContent = txData;
+
+      var modal = new bootstrap.Modal(document.getElementById('ilTxDataModal'));
+      modal.show();
+    });
+  });
+
+  // Handle copy button
+  document.getElementById('ilTxCopyBtn').addEventListener('click', function() {
+    var txData = document.getElementById('ilTxModalData').textContent;
+    navigator.clipboard.writeText(txData).then(function() {
+      var btn = document.getElementById('ilTxCopyBtn');
+      var originalHtml = btn.innerHTML;
+      btn.innerHTML = '<i class="fas fa-check me-1"></i>Copied!';
+      setTimeout(function() {
+        btn.innerHTML = originalHtml;
+      }, 2000);
+    });
+  });
+});
+</script>
+{{ end }}

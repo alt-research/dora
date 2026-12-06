@@ -20,7 +20,7 @@ else
 fi
 
 # Get validator ranges
-kurtosis files inspect "$ENCLAVE_NAME" validator-ranges validator-ranges.yaml | tail -n +2 > "${__dir}/generated-validator-ranges.yaml"
+kurtosis files inspect "$ENCLAVE_NAME" validator-ranges validator-ranges.yaml | tail -n +1 > "${__dir}/generated-validator-ranges.yaml"
 
 # Get el genesis config
 kurtosis files inspect "$ENCLAVE_NAME" el_cl_genesis_data "./genesis.json" | tail -n +1 > "${__dir}/generated-el-genesis.json"
@@ -28,17 +28,41 @@ kurtosis files inspect "$ENCLAVE_NAME" el_cl_genesis_data "./genesis.json" | tai
 # Extract network name from config
 NETWORK_NAME=$(grep -E "^\s*network:" "${config_file}" | sed 's/.*network:\s*//' | tr -d '"'\'' ')
 
-# Determine validator names source based on network type
+# Determine validator names + buildoor inventory sources based on network type
 if [[ "$NETWORK_NAME" == *"devnet"* ]]; then
   # Use inventory API for devnet networks
   VALIDATOR_NAMES_CONFIG="validatorNamesInventory: \"https://config.${NETWORK_NAME}.ethpandaops.io/api/v1/nodes/validator-ranges\""
+  BUILDOOR_CONFIG="buildoorOverviewUrl: \"https://buildoor.${NETWORK_NAME}.ethpandaops.io\""
 else
   # Use local validator ranges file for all other networks
   VALIDATOR_NAMES_CONFIG="validatorNamesYaml: \"${__dir}/generated-validator-ranges.yaml\""
+  BUILDOOR_CONFIG=""
 fi
 
 ## Generate Dora config
 ENCLAVE_UUID=$(kurtosis enclave inspect "$ENCLAVE_NAME" --full-uuids | grep 'UUID:' | awk '{print $2}')
+
+# Local kurtosis buildoor containers, when present, override the network-derived URL.
+# Matches both the legacy shared "buildoor" service and per-participant instances
+# named "buildoor-<cl>-<el>-<n>" (ethereum-package buildoor_params.instances).
+BUILDOOR_CONTAINERS=$(docker ps -aq -f "label=kurtosis_enclave_uuid=$ENCLAVE_UUID" \
+              -f "label=com.kurtosistech.app-id=kurtosis" \
+              -f "name=buildoor")
+BUILDOOR_URLS=""
+for container in $BUILDOOR_CONTAINERS; do
+  BUILDOOR_PORT=$(docker inspect --format='{{ (index (index .NetworkSettings.Ports "8080/tcp") 0).HostPort }}' "$container" 2>/dev/null)
+  if [ -z "$BUILDOOR_PORT" ]; then
+    continue
+  fi
+  # kurtosis service name (e.g. "buildoor-lighthouse-geth-1") so dora shows it instead of the forwarded IP:port
+  BUILDOOR_NAME=$(docker inspect --format='{{ index .Config.Labels "com.kurtosistech.id" }}' "$container" 2>/dev/null)
+  if [ -z "$BUILDOOR_NAME" ]; then BUILDOOR_NAME="buildoor"; fi
+  BUILDOOR_URLS="${BUILDOOR_URLS}
+    - \"${BUILDOOR_NAME}|http://127.0.0.1:${BUILDOOR_PORT}\""
+done
+if [ -n "$BUILDOOR_URLS" ]; then
+  BUILDOOR_CONFIG="buildoorUrls:${BUILDOOR_URLS}"
+fi
 
 BEACON_NODES=$(docker ps -aq -f "label=kurtosis_enclave_uuid=$ENCLAVE_UUID" \
               -f "label=com.kurtosistech.app-id=kurtosis" \
@@ -47,6 +71,12 @@ BEACON_NODES=$(docker ps -aq -f "label=kurtosis_enclave_uuid=$ENCLAVE_UUID" \
 EXECUTION_NODES=$(docker ps -aq -f "label=kurtosis_enclave_uuid=$ENCLAVE_UUID" \
               -f "label=com.kurtosistech.app-id=kurtosis" \
               -f "label=com.kurtosistech.custom.ethereum-package.client-type=execution" | tac)
+
+TRACOOR_NODES=$(docker ps -aq -f "label=kurtosis_enclave_uuid=$ENCLAVE_UUID" \
+              -f "label=com.kurtosistech.app-id=kurtosis" \
+              -f "label=com.kurtosistech.id=tracoor" | tac)
+
+TRACOOR_PORT=$(docker inspect --format='{{ (index (index .NetworkSettings.Ports "7007/tcp") 0).HostPort }}' $TRACOOR_NODES)
 
 cat <<EOF > "${__dir}/generated-dora-config.yaml"
 logging:
@@ -75,6 +105,7 @@ frontend:
   )"
   rainbowkitProjectId: "15fe4ab4d5c0bcb6f0dc7c398301ff0e"
   ${VALIDATOR_NAMES_CONFIG}
+  ${BUILDOOR_CONFIG}
   showSensitivePeerInfos: true
   showSubmitDeposit: true
   showSubmitElRequests: true
@@ -82,6 +113,8 @@ frontend:
   disableDasGuardianCheck: false
   enableDasGuardianMassScan: true
   showValidatorSummary: true
+  tracoorUrl: "http://127.0.0.1:$TRACOOR_PORT"
+  tracoorNetwork: "kurtosis"
 api:
   enabled: true
   corsOrigins:
@@ -147,12 +180,21 @@ indexer:
   cachePersistenceDelay: 8
   disableIndexWriter: false
   syncEpochCooldown: 1
+  stateCache:
+    enabled: true
+    path: "${__dir}/generated-state-cache"
+    maxStates: 5
 executionIndexer:
   enabled: true
   retention: 4368h
   detailsEnabled: true
   tracesEnabled: true
   detailsMaxSize: "100GB"
+ensResolver:
+  enabled: true
+  # no dedicated endpoints -> resolve against the devnet's own EL pool
+  registryAddresses:
+    - "0xf7CFC9E18166c1BBae0749373C5fC80CabCaDD25"
 txsig:
   cbtBaseUrl: "https://cbt-api-mainnet.analytics.production.platform.ethpandaops.io/api/v1/dim_function_signature"
 database:

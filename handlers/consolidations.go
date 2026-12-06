@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types/models"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -144,13 +144,13 @@ func buildConsolidationsPageData(ctx context.Context, firstEpoch uint64, pageSiz
 
 			if sourceIndex := consolidation.SourceIndex(); sourceIndex != nil {
 				consolidationData.SourceValidatorIndex = *sourceIndex
-				consolidationData.SourceValidatorName = services.GlobalBeaconService.GetValidatorName(*sourceIndex)
+				consolidationData.SourceValidatorName = consolidation.ResolveSourceName(services.GlobalBeaconService)
 				consolidationData.SourceValidatorValid = true
 			}
 
 			if targetIndex := consolidation.TargetIndex(); targetIndex != nil {
 				consolidationData.TargetValidatorIndex = *targetIndex
-				consolidationData.TargetValidatorName = services.GlobalBeaconService.GetValidatorName(*targetIndex)
+				consolidationData.TargetValidatorName = consolidation.ResolveTargetName(services.GlobalBeaconService)
 				consolidationData.TargetValidatorValid = true
 			}
 
@@ -161,7 +161,7 @@ func buildConsolidationsPageData(ctx context.Context, firstEpoch uint64, pageSiz
 				consolidationData.Time = chainState.SlotToTime(phase0.Slot(request.SlotNumber))
 				consolidationData.Status = uint64(1)
 				consolidationData.Result = request.Result
-				consolidationData.ResultMessage = getConsolidationResultMessage(request.Result, chainState.GetSpecs())
+				consolidationData.ResultMessage = getConsolidationResultMessage(request.Result, chainState, chainState.EpochOfSlot(phase0.Slot(request.SlotNumber)))
 			}
 
 			if transaction := consolidation.Transaction; transaction != nil {
@@ -177,6 +177,12 @@ func buildConsolidationsPageData(ctx context.Context, firstEpoch uint64, pageSiz
 		}
 		pageData.RecentConsolidationCount = uint64(len(pageData.RecentConsolidations))
 
+		ensAddrs := make([][]byte, 0, len(pageData.RecentConsolidations))
+		for _, consolidation := range pageData.RecentConsolidations {
+			ensAddrs = append(ensAddrs, consolidation.SourceAddr)
+		}
+		pageData.SetEnsNames(resolveEnsNames(ctx, ensAddrs))
+
 	case "queue":
 		// Load consolidation queue
 		queueConsolidations, _ := services.GlobalBeaconService.GetConsolidationQueueByFilter(ctx, &services.ConsolidationQueueFilter{}, 0, 20)
@@ -190,7 +196,9 @@ func buildConsolidationsPageData(ctx context.Context, firstEpoch uint64, pageSiz
 				queueData.SourceEffectiveBalance = uint64(queueEntry.SrcValidator.Validator.EffectiveBalance)
 
 				validator := services.GlobalBeaconService.GetValidatorByIndex(queueEntry.SrcValidator.Index, false)
-				if strings.HasPrefix(validator.Status.String(), "pending") {
+				if validator == nil {
+					queueData.SourceValidatorStatus = "Unknown"
+				} else if strings.HasPrefix(validator.Status.String(), "pending") {
 					queueData.SourceValidatorStatus = "Pending"
 				} else if validator.Status == v1.ValidatorStateActiveOngoing {
 					queueData.SourceValidatorStatus = "Active"

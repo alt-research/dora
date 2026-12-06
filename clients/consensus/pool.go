@@ -6,18 +6,19 @@ import (
 
 	"math/rand/v2"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
 	"github.com/ethpandaops/dora/utils"
-	"github.com/ethpandaops/ethwallclock"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
 type Pool struct {
-	ctx           context.Context
-	logger        logrus.FieldLogger
-	clientCounter uint16
-	clients       []*Client
-	chainState    *ChainState
+	ctx               context.Context
+	logger            logrus.FieldLogger
+	clientCounter     uint16
+	clients           []*Client
+	chainState        *ChainState
+	attestationStream bool
 }
 
 func NewPool(ctx context.Context, logger logrus.FieldLogger) *Pool {
@@ -29,16 +30,20 @@ func NewPool(ctx context.Context, logger logrus.FieldLogger) *Pool {
 	}
 }
 
+func (pool *Pool) EnableAttestationStream() {
+	pool.attestationStream = true
+}
+
 func (pool *Pool) SubscribeFinalizedEvent(capacity int) *utils.Subscription[*v1.Finality] {
 	return pool.chainState.checkpointDispatcher.Subscribe(capacity, false)
 }
 
-func (pool *Pool) SubscribeWallclockEpochEvent(capacity int) *utils.Subscription[*ethwallclock.Epoch] {
-	return pool.chainState.wallclockEpochDispatcher.Subscribe(capacity, false)
+func (pool *Pool) SubscribeWallclockEpochEvent(capacity int) *utils.Subscription[phase0.Epoch] {
+	return pool.chainState.EpochDispatcher.Subscribe(capacity, false)
 }
 
-func (pool *Pool) SubscribeWallclockSlotEvent(capacity int) *utils.Subscription[*ethwallclock.Slot] {
-	return pool.chainState.wallclockSlotDispatcher.Subscribe(capacity, false)
+func (pool *Pool) SubscribeWallclockSlotEvent(capacity int) *utils.Subscription[phase0.Slot] {
+	return pool.chainState.SlotDispatcher.Subscribe(capacity, false)
 }
 
 func (pool *Pool) GetChainState() *ChainState {

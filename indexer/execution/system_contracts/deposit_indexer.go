@@ -8,11 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
+	"github.com/ethpandaops/go-eth2-client/spec/pq"
+	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/jmoiron/sqlx"
 	blsu "github.com/protolambda/bls12-381-util"
 	zrnt_common "github.com/protolambda/zrnt/eth2/beacon/common"
@@ -70,11 +72,13 @@ func NewDepositIndexer(indexer *execution.IndexerCtx) *DepositIndexer {
 		indexer,
 		ds.logger.WithField("routine", "crawler"),
 		&contractIndexerOptions[dbtypes.DepositTx]{
-			stateKey:        "indexer.depositstate",
-			batchSize:       batchSize,
-			contractAddress: common.Address(specs.DepositContractAddress),
-			deployBlock:     uint64(utils.Config.ExecutionApi.DepositDeployBlock),
-			dequeueRate:     0,
+			stateKey:  "indexer.depositstate",
+			batchSize: batchSize,
+			contractAddress: func() common.Address {
+				return common.Address(specs.DepositContractAddress)
+			},
+			deployBlock: uint64(utils.Config.ExecutionApi.DepositDeployBlock),
+			dequeueRate: 0,
 
 			processFinalTx:  ds.processFinalTx,
 			processRecentTx: ds.processRecentTx,
@@ -104,13 +108,13 @@ func (ds *DepositIndexer) runDepositIndexerLoop() {
 
 // processFinalTx is the callback for the contract indexer to process final transactions
 // it parses the transaction and returns the corresponding deposit transaction
-func (ci *DepositIndexer) processFinalTx(log *types.Log, tx *types.Transaction, header *types.Header, txFrom common.Address, dequeueBlock uint64, parentTxs []*dbtypes.DepositTx) (*dbtypes.DepositTx, error) {
+func (ci *DepositIndexer) processFinalTx(log *types.Log, tx *txtypes.Transaction, header *types.Header, txFrom common.Address, dequeueBlock uint64, parentTxs []*dbtypes.DepositTx) (*dbtypes.DepositTx, error) {
 	requestTx := ci.parseDepositLog(log, parentTxs, 0)
 	if requestTx == nil {
 		return nil, fmt.Errorf("invalid deposit log")
 	}
 
-	txTo := *tx.To()
+	txTo := txRecipient(tx, log)
 
 	requestTx.BlockTime = header.Time
 	requestTx.TxSender = txFrom[:]
@@ -121,7 +125,7 @@ func (ci *DepositIndexer) processFinalTx(log *types.Log, tx *types.Transaction, 
 
 // processRecentTx is the callback for the contract indexer to process recent transactions
 // it parses the transaction and returns the corresponding deposit transaction
-func (ci *DepositIndexer) processRecentTx(log *types.Log, tx *types.Transaction, header *types.Header, txFrom common.Address, dequeueBlock uint64, fork *execution.ForkWithClients, parentTxs []*dbtypes.DepositTx) (*dbtypes.DepositTx, error) {
+func (ci *DepositIndexer) processRecentTx(log *types.Log, tx *txtypes.Transaction, header *types.Header, txFrom common.Address, dequeueBlock uint64, fork *execution.ForkWithClients, parentTxs []*dbtypes.DepositTx) (*dbtypes.DepositTx, error) {
 	forkId := uint64(fork.ForkId)
 	clBlock := ci.indexerCtx.BeaconIndexer.GetBlocksByExecutionBlockHash(phase0.Hash32(log.BlockHash))
 	if len(clBlock) > 0 {
@@ -133,7 +137,7 @@ func (ci *DepositIndexer) processRecentTx(log *types.Log, tx *types.Transaction,
 		return nil, fmt.Errorf("invalid deposit log")
 	}
 
-	txTo := *tx.To()
+	txTo := txRecipient(tx, log)
 
 	requestTx.BlockTime = header.Time
 	requestTx.TxSender = txFrom[:]
@@ -230,6 +234,12 @@ func (ds *DepositIndexer) checkDepositValidity(depositTx *dbtypes.DepositTx, par
 	if isTopUp {
 		// if there is already a valid deposit for the same public key, set valid signature to 2, indicating that this is a top-up deposit
 		depositTx.ValidSignature = 2
+		return
+	}
+
+	if specs := ds.indexerCtx.ChainState.GetSpecs(); specs != nil && specs.PqForkEpoch != nil && len(depositTx.PublicKey) == 48 &&
+		bytes.Equal(depositTx.PublicKey[:pq.DepositPrefixSize], make([]byte, pq.DepositPrefixSize)) {
+		depositTx.ValidSignature = 1
 		return
 	}
 

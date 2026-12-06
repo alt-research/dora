@@ -3,44 +3,44 @@ package beacon
 import (
 	"context"
 	"fmt"
-	"runtime/debug"
-	"strconv"
+	"github.com/ethpandaops/dora/clients/execution"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/jmoiron/sqlx"
 	dynssz "github.com/pk910/dynamic-ssz"
 	"github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 
 	"github.com/ethpandaops/dora/clients/consensus"
-	"github.com/ethpandaops/dora/clients/execution"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
+	"github.com/ethpandaops/dora/statecache"
 	"github.com/ethpandaops/dora/utils"
-	"github.com/ethpandaops/ethwallclock"
 )
 
 const EtherGweiFactor = 1_000_000_000
 
-// ExecutionClientProvider is an interface for getting execution clients
-// This is used as a fallback when snooper is not configured
+// Indexer is responsible for indexing the ethereum beacon chain.
 type ExecutionClientProvider interface {
 	GetAllExecutionClients() []*execution.Client
 }
 
-// Indexer is responsible for indexing the ethereum beacon chain.
 type Indexer struct {
+	executionClientProvider ExecutionClientProvider
+
+	ilIndexer *InclusionListIndexer
+
 	ctx                   context.Context
 	logger                logrus.FieldLogger
 	consensusPool         *consensus.Pool
 	dynSsz                *dynssz.DynSsz
 	synchronizer          *synchronizer
 	executionTimeProvider ExecutionTimeProvider
-	// executionClientProvider is used as fallback for Gloas/Heze blocks when snooper is not configured
-	executionClientProvider ExecutionClientProvider
 
 	// configuration
 	disableSync           bool
@@ -48,16 +48,28 @@ type Indexer struct {
 	blockCompression      bool
 	inMemoryEpochs        uint16
 	activityHistoryLength uint16
+	metadataHistoryLength uint16
+	// metadataCutoff is the slot before which the metadata caches dropped their
+	// slots: the index values of earlier blocks are in the block metadata.
+	metadataCutoff        atomic.Uint64
 	maxParallelStateCalls uint16
 
 	// caches
-	blockCache        *blockCache
-	epochCache        *epochCache
-	forkCache         *forkCache
-	pubkeyCache       *pubkeyCache
-	validatorCache    *validatorCache
-	validatorActivity *validatorActivityCache
-	ilIndexer         *InclusionListIndexer // Inclusion List indexer (FOCIL - EIP-7805)
+	stateCache          *statecache.StateCache
+	blockCache          *blockCache
+	epochCache          *epochCache
+	forkCache           *forkCache
+	pubkeyCache         *pubkeyCache
+	builderPubkeyCache  *pubkeyCache
+	validatorCache      *validatorCache
+	pendingValidators   *pendingValidatorProjector
+	validatorActivity   *validatorActivityCache
+	blockBidCache       *blockBidCache
+	builderCache        *builderCache
+	pqKeyRegistry       *pqKeyRegistry
+	inclusionListCache  *inclusionListCache
+	executionProofCache *executionProofCache
+	attestationArrivals *attestationArrivalCache
 
 	// indexer state
 	clients               []*Client
@@ -72,7 +84,7 @@ type Indexer struct {
 	lastPruneRunEpoch     phase0.Epoch
 	lastPrecalcRunEpoch   phase0.Epoch
 	finalitySubscription  *utils.Subscription[*v1.Finality]
-	wallclockSubscription *utils.Subscription[*ethwallclock.Slot]
+	wallclockSubscription *utils.Subscription[phase0.Slot]
 
 	// dispatchers
 	blockDispatcher *utils.Dispatcher[*Block]
@@ -96,6 +108,10 @@ func NewIndexer(ctx context.Context, logger logrus.FieldLogger, consensusPool *c
 	if activityHistoryLength == 0 {
 		activityHistoryLength = 6
 	}
+	metadataHistoryLength := utils.Config.Indexer.MetadataHistoryLength
+	if metadataHistoryLength == 0 {
+		metadataHistoryLength = 6
+	}
 	maxParallelStateCalls := uint16(utils.Config.Indexer.MaxParallelValidatorSetRequests)
 	if maxParallelStateCalls < 2 {
 		maxParallelStateCalls = 2
@@ -115,6 +131,7 @@ func NewIndexer(ctx context.Context, logger logrus.FieldLogger, consensusPool *c
 		blockCompression:      blockCompression,
 		inMemoryEpochs:        inMemoryEpochs,
 		activityHistoryLength: activityHistoryLength,
+		metadataHistoryLength: metadataHistoryLength,
 		maxParallelStateCalls: maxParallelStateCalls,
 
 		clients:              make([]*Client, 0),
@@ -127,10 +144,21 @@ func NewIndexer(ctx context.Context, logger logrus.FieldLogger, consensusPool *c
 	indexer.epochCache = newEpochCache(indexer)
 	indexer.forkCache = newForkCache(indexer)
 	indexer.pubkeyCache = newPubkeyCache(indexer, utils.Config.Indexer.PubkeyCachePath)
+	// builders (EIP-8282) live in a separate index space and may share pubkeys with validators,
+	// so they get their own pubkey cache. It reuses the validator cache's backing store (same
+	// file) but namespaces builder keys with a prefix to avoid collisions.
+	indexer.builderPubkeyCache = indexer.pubkeyCache.newPrefixedCache([]byte(pubkeyCacheBuilderPrefix))
 	indexer.validatorCache = newValidatorCache(indexer)
+	indexer.pendingValidators = newPendingValidatorProjector(indexer)
 	indexer.validatorActivity = newValidatorActivityCache(indexer)
+	indexer.blockBidCache = newBlockBidCache(indexer)
+	indexer.builderCache = newBuilderCache(indexer)
+	indexer.pqKeyRegistry = &pqKeyRegistry{}
+	indexer.ilIndexer = NewInclusionListIndexer(indexer, logger.WithField("module", "legacy-il-indexer"))
+	indexer.inclusionListCache = newInclusionListCache(indexer)
+	indexer.executionProofCache = newExecutionProofCache(indexer)
+	indexer.attestationArrivals = newAttestationArrivalCache(indexer)
 	indexer.dbWriter = newDbWriter(indexer)
-	indexer.ilIndexer = NewInclusionListIndexer(indexer, logger.WithField("module", "il-indexer"))
 
 	badChainRoots := utils.Config.Indexer.BadChainRoots
 	if len(badChainRoots) > 0 {
@@ -144,12 +172,6 @@ func NewIndexer(ctx context.Context, logger logrus.FieldLogger, consensusPool *c
 
 func (indexer *Indexer) SetExecutionTimeProvider(executionTimeProvider ExecutionTimeProvider) {
 	indexer.executionTimeProvider = executionTimeProvider
-}
-
-// SetExecutionClientProvider sets the execution client provider for fallback EL queries
-// This is used for Gloas/Heze blocks when snooper is not configured
-func (indexer *Indexer) SetExecutionClientProvider(provider ExecutionClientProvider) {
-	indexer.executionClientProvider = provider
 }
 
 func (indexer *Indexer) GetActivityHistoryLength() uint16 {
@@ -250,9 +272,14 @@ func (indexer *Indexer) StartIndexer() {
 	if err == nil {
 		yaml.Unmarshal(specYaml, &staticSpec)
 	}
-	// Add Gloas/Heze-specific constants that may not be in the spec response
-	addGloasSpecConstants(staticSpec)
-	indexer.dynSsz = dynssz.NewDynSsz(staticSpec)
+	// Mirror the spec on the global DynSsz so HashTreeRoot() (no-arg) calls on
+	// generated SSZ types resolve preset-dependent sizes (SLOTS_PER_HISTORICAL_ROOT,
+	// EPOCHS_PER_HISTORICAL_VECTOR, …) against the active chain rather than the
+	// mainnet defaults baked into the generated code.
+	all.ConfigureCurrentPQSSZ(staticSpec)
+	dynssz.SetGlobalSpecs(staticSpec)
+	indexer.dynSsz = dynssz.NewDynSsz(staticSpec, dynssz.WithAsyncHashing(4))
+	indexer.stateCache = statecache.New(utils.Config, indexer.dynSsz)
 
 	// initialize synchronizer & restore state
 	indexer.synchronizer = newSynchronizer(indexer, indexer.logger.WithField("service", "synchronizer"))
@@ -295,6 +322,14 @@ func (indexer *Indexer) StartIndexer() {
 		indexer.logger.Infof("restored %v validators from DB (%.3f sec)", validatorCount, time.Since(t1).Seconds())
 	}
 
+	// restore finalized builder set from db
+	t1 = time.Now()
+	if builderCount, err := indexer.builderCache.prepopulateFromDB(); err != nil {
+		indexer.logger.WithError(err).Errorf("failed loading builder set")
+	} else if builderCount > 0 {
+		indexer.logger.Infof("restored %v builders from DB (%.3f sec)", builderCount, time.Since(t1).Seconds())
+	}
+
 	// restore unfinalized epoch stats from db
 	restoredEpochStats := 0
 	t1 = time.Now()
@@ -312,7 +347,7 @@ func (indexer *Indexer) StartIndexer() {
 				processingWaitGroup.Done()
 			}()
 
-			epochStats := indexer.epochCache.createOrGetEpochStats(phase0.Epoch(dbDuty.Epoch), phase0.Root(dbDuty.DependentRoot), false)
+			epochStats := indexer.epochCache.createOrGetEpochStats(phase0.Epoch(dbDuty.Epoch), phase0.Root(dbDuty.DependentRoot))
 			pruneStats := dbDuty.Epoch < uint64(indexer.lastPrunedEpoch)
 
 			err := epochStats.restoreFromDb(dbDuty, chainState, !pruneStats)
@@ -360,6 +395,7 @@ func (indexer *Indexer) StartIndexer() {
 	// restore unfinalized blocks from db
 	restoredBlockCount := 0
 	restoredBodyCount := 0
+	restoredPayloadCount := 0
 	t1 = time.Now()
 	err = db.StreamUnfinalizedBlocks(indexer.ctx, uint64(finalizedSlot), func(dbBlock *dbtypes.UnfinalizedBlock) {
 		block, _ := indexer.blockCache.createOrGetBlock(phase0.Root(dbBlock.Root), phase0.Slot(dbBlock.Slot))
@@ -373,6 +409,9 @@ func (indexer *Indexer) StartIndexer() {
 		err := block.restoreExecutionTimes(uint16(dbBlock.MinExecTime), uint16(dbBlock.MaxExecTime), dbBlock.ExecTimes)
 		if err != nil {
 			indexer.logger.Warnf("failed restoring execution times for block %v [%x] from db: %v", dbBlock.Slot, dbBlock.Root, err)
+		}
+		if err := block.restoreMetadata(dbBlock.Metadata); err != nil {
+			indexer.logger.Warnf("failed restoring metadata for block %v [%x] from db: %v", dbBlock.Slot, dbBlock.Root, err)
 		}
 
 		if dbBlock.HeaderVer != 1 {
@@ -390,15 +429,28 @@ func (indexer *Indexer) StartIndexer() {
 		block.SetHeader(header)
 		indexer.blockCache.addBlockToParentMap(block)
 
-		blockBody, err := UnmarshalVersionedSignedBeaconBlockSSZ(indexer.dynSsz, dbBlock.BlockVer, dbBlock.BlockSSZ)
+		blockBody, err := UnmarshalSignedBeaconBlockSSZ(indexer.dynSsz, dbBlock.BlockVer, dbBlock.BlockSSZ)
 		if err != nil {
 			indexer.logger.Warnf("could not restore unfinalized block body %v [%x] from db: %v", dbBlock.Slot, dbBlock.Root, err)
 		} else if block.processingStatus == 0 {
 			block.SetBlock(blockBody)
 			restoredBodyCount++
 		} else {
-			block.setBlockIndex(blockBody)
+			block.setBlockIndex(blockBody, nil)
 			block.isInFinalizedDb = true
+		}
+
+		if len(dbBlock.PayloadSSZ) > 0 {
+			blockPayload, err := UnmarshalVersionedSignedExecutionPayloadEnvelopeSSZ(indexer.dynSsz, dbBlock.PayloadVer, dbBlock.PayloadSSZ)
+			if err != nil {
+				indexer.logger.Warnf("could not restore unfinalized block payload %v [%x] from db: %v", dbBlock.Slot, dbBlock.Root, err)
+			} else if block.processingStatus == 0 {
+				block.SetExecutionPayload(blockPayload)
+				restoredPayloadCount++
+			} else {
+				block.setBlockIndex(blockBody, blockPayload)
+				block.hasExecutionPayload = true
+			}
 		}
 
 		indexer.blockCache.addBlockToExecBlockMap(block)
@@ -424,6 +476,10 @@ func (indexer *Indexer) StartIndexer() {
 		indexer.logger.Infof("restored %v unfinalized blocks from DB (%v with bodies, %.3f sec)", restoredBlockCount, restoredBodyCount, time.Since(t1).Seconds())
 	}
 
+	// restore block bids from db
+	indexer.blockBidCache.loadFromDB(chainState.CurrentSlot())
+	indexer.restoreUnfinalizedMetadata(finalizedSlot, chainState.CurrentSlot())
+
 	// start indexing for all clients
 	for _, client := range indexer.clients {
 		client.startIndexing()
@@ -444,7 +500,8 @@ func (indexer *Indexer) StartIndexer() {
 			if len(genesisBlock) == 0 {
 				indexer.logger.Warnf("genesis block not found in cache")
 			} else {
-				indexer.epochCache.createOrGetEpochStats(0, genesisBlock[0].Root, true)
+				epochStats := indexer.epochCache.createOrGetEpochStats(0, genesisBlock[0].Root)
+				indexer.epochCache.ensureEpochDependentState(epochStats)
 			}
 		}
 
@@ -458,18 +515,21 @@ func (indexer *Indexer) StartIndexer() {
 }
 
 func (indexer *Indexer) StopIndexer() {
+	// flush block bids to db before shutdown
+	if err := indexer.blockBidCache.flushAll(); err != nil {
+		indexer.logger.WithError(err).Errorf("error flushing block bids on shutdown")
+	}
+
+	indexer.executionProofCache.close()
 	indexer.pubkeyCache.Close()
+	// builderPubkeyCache shares pubkeyCache's store, so it is closed by the line above.
+	indexer.stateCache.Close()
 }
 
 func (indexer *Indexer) runIndexerLoop() {
-	defer func() {
-		if err := recover(); err != nil {
-			indexer.logger.WithError(err.(error)).Errorf("uncaught panic in indexer.beacon.Indexer.runIndexerLoop subroutine: %v, stack: %v", err, string(debug.Stack()))
-			time.Sleep(10 * time.Second)
-
-			go indexer.runIndexerLoop()
-		}
-	}()
+	defer utils.HandleSubroutinePanic("indexer.beacon.Indexer.runIndexerLoop", func() {
+		indexer.runIndexerLoop()
+	})
 
 	chainState := indexer.consensusPool.GetChainState()
 
@@ -498,16 +558,27 @@ func (indexer *Indexer) runIndexerLoop() {
 
 			indexer.lastPruneRunEpoch = chainState.CurrentEpoch()
 
-		case slotEvent := <-indexer.wallclockSubscription.Channel():
-			genesis := chainState.GetGenesis()
-			if time.Since(genesis.GenesisTime) < 0 {
-				// genesis time is in the future, skip
-				continue
+		case currentSlot := <-indexer.wallclockSubscription.Channel():
+			epoch := chainState.EpochOfSlot(currentSlot)
+			slotIndex := chainState.SlotToSlotIndex(currentSlot)
+			slotProgress := uint8(100 / chainState.GetSpecs().SlotsPerEpoch * uint64(slotIndex))
+
+			// verify the execution proofs that waited for a payload, drop stale held ones
+			indexer.executionProofCache.processSlot(currentSlot)
+			indexer.attestationArrivals.processSlot(currentSlot)
+
+			// write the crash copy of the changed slot metadata
+			indexer.persistUnfinalizedMetadata()
+
+			// flush old block bids if needed
+			if err := indexer.blockBidCache.checkAndFlush(); err != nil {
+				indexer.logger.WithError(err).Errorf("failed flushing block bids")
 			}
 
-			epoch := chainState.EpochOfSlot(phase0.Slot(slotEvent.Number()))
-			slotIndex := chainState.SlotToSlotIndex(phase0.Slot(slotEvent.Number()))
-			slotProgress := uint8(100 / chainState.GetSpecs().SlotsPerEpoch * uint64(slotIndex))
+			// drop the slot metadata rows beyond their retention on epoch start
+			if slotIndex == 0 {
+				indexer.cleanupUnfinalizedMetadata(currentSlot)
+			}
 
 			// precalc next canonical duties on epoch start
 			if epoch >= indexer.lastPrecalcRunEpoch {
@@ -533,44 +604,6 @@ func (indexer *Indexer) runIndexerLoop() {
 	}
 }
 
-// addGloasSpecConstants adds Gloas/Heze-specific constants to the specs map.
-// These constants are required for proper SSZ decoding but may not be exposed
-// by the CL client's /eth/v1/config/spec API.
-func addGloasSpecConstants(specs map[string]any) {
-	// Builder registry limit (2^40)
-	if _, ok := specs["BUILDER_REGISTRY_LIMIT"]; !ok {
-		specs["BUILDER_REGISTRY_LIMIT"] = uint64(1099511627776)
-	}
-	// Builder pending payments limit (64 for mainnet, derived from 2 * SLOTS_PER_EPOCH)
-	if _, ok := specs["BUILDER_PENDING_PAYMENTS_LIMIT"]; !ok {
-		if slotsPerEpoch, ok := specs["SLOTS_PER_EPOCH"].(string); ok {
-			if slots, err := strconv.ParseUint(slotsPerEpoch, 10, 64); err == nil {
-				specs["BUILDER_PENDING_PAYMENTS_LIMIT"] = 2 * slots
-			} else {
-				specs["BUILDER_PENDING_PAYMENTS_LIMIT"] = uint64(64)
-			}
-		} else if slotsPerEpoch, ok := specs["SLOTS_PER_EPOCH"].(uint64); ok {
-			specs["BUILDER_PENDING_PAYMENTS_LIMIT"] = 2 * slotsPerEpoch
-		} else {
-			specs["BUILDER_PENDING_PAYMENTS_LIMIT"] = uint64(64)
-		}
-	}
-	// Builder pending withdrawals limit
-	if _, ok := specs["BUILDER_PENDING_WITHDRAWALS_LIMIT"]; !ok {
-		specs["BUILDER_PENDING_WITHDRAWALS_LIMIT"] = uint64(1048576)
-	}
-	// Proposer lookahead slots (derived from (MIN_SEED_LOOKAHEAD + 1) * SLOTS_PER_EPOCH)
-	if _, ok := specs["PROPOSER_LOOKAHEAD_SLOTS"]; !ok {
-		if slotsPerEpoch, ok := specs["SLOTS_PER_EPOCH"].(string); ok {
-			if slots, err := strconv.ParseUint(slotsPerEpoch, 10, 64); err == nil {
-				specs["PROPOSER_LOOKAHEAD_SLOTS"] = 2 * slots // MIN_SEED_LOOKAHEAD=1, so (1+1)*SLOTS_PER_EPOCH
-			} else {
-				specs["PROPOSER_LOOKAHEAD_SLOTS"] = uint64(64)
-			}
-		} else if slotsPerEpoch, ok := specs["SLOTS_PER_EPOCH"].(uint64); ok {
-			specs["PROPOSER_LOOKAHEAD_SLOTS"] = 2 * slotsPerEpoch
-		} else {
-			specs["PROPOSER_LOOKAHEAD_SLOTS"] = uint64(64)
-		}
-	}
+func (indexer *Indexer) SetExecutionClientProvider(provider ExecutionClientProvider) {
+	indexer.executionClientProvider = provider
 }

@@ -7,9 +7,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/jmoiron/sqlx"
 	"github.com/mashingan/smapping"
 )
@@ -117,7 +117,7 @@ func (indexer *Indexer) processEpochPruning(pruneEpoch phase0.Epoch) (uint64, ui
 		// if the state is not yet loaded, we set it to high priority and wait for it to be loaded
 		if epochStats != nil && !epochStats.ready {
 			if epochStats.dependentState == nil {
-				indexer.epochCache.addEpochStateRequest(epochStats)
+				indexer.epochCache.ensureEpochDependentState(epochStats)
 			}
 			if epochStats.dependentState != nil && epochStats.dependentState.loadingStatus != 2 && epochStats.dependentState.retryCount < 10 {
 				indexer.logger.Infof("epoch %d state (%v) not yet loaded, waiting for state to be loaded", pruneEpoch, dependentRoot.String())
@@ -169,6 +169,31 @@ func (indexer *Indexer) processEpochPruning(pruneEpoch phase0.Epoch) (uint64, ui
 				}
 			}
 
+			allChainBlocks := append(chain, nextBlocks...)
+			for i, block := range chain {
+				if !chainState.IsEip7732Enabled(chainState.EpochOfSlot(block.Slot)) {
+					continue
+				}
+
+				blockIndex := block.GetBlockIndex(indexer.ctx)
+				if blockIndex == nil || bytes.Equal(blockIndex.ExecutionHash[:], zeroHash[:]) {
+					continue // no execution commitment
+				}
+
+				// Find the next block in this chain
+				var nextBlock *Block
+				if i+1 < len(allChainBlocks) {
+					nextBlock = allChainBlocks[i+1]
+				}
+
+				if nextBlock != nil {
+					nextBlockIndex := nextBlock.GetBlockIndex(indexer.ctx)
+					if nextBlockIndex != nil {
+						block.isPayloadOrphaned = !bytes.Equal(nextBlockIndex.ExecutionParentHash[:], blockIndex.ExecutionHash[:])
+					}
+				}
+			}
+
 			// compute votes for canonical blocks
 			votingBlocks := make([]*Block, len(chain)+len(nextBlocks))
 			copy(votingBlocks, chain)
@@ -194,13 +219,15 @@ func (indexer *Indexer) processEpochPruning(pruneEpoch phase0.Epoch) (uint64, ui
 
 		for _, epochData := range epochData {
 			sim := newStateSimulator(indexer, epochData.epochStats)
+			paymentBase := indexer.dbWriter.resolveBuilderPaymentBase(pruneEpoch, epochData.epochStats)
 			dbEpoch := indexer.dbWriter.buildDbEpoch(pruneEpoch, epochData.chain, epochData.epochStats, epochData.epochVotes, func(block *Block, depositIndex *uint64) {
 				if persistedBlocks[block.Root] {
 					return
 				}
 
 				// persist pruned block data as orphaned here, the canonical blocks will be updated by the finalization or synchronization process later
-				_, err := indexer.dbWriter.persistBlockData(tx, block, epochData.epochStats, depositIndex, true, nil, sim)
+				payment := indexer.dbWriter.builderPaymentForSlot(block.Slot, epochData.epochVotes, paymentBase)
+				_, err := indexer.dbWriter.persistBlockData(tx, block, epochData.epochStats, payment, depositIndex, true, nil, sim)
 				if err != nil {
 					indexer.logger.Errorf("error persisting pruned slot %v: %v", block.Root.String(), err)
 				}
@@ -257,8 +284,9 @@ func (indexer *Indexer) processEpochPruning(pruneEpoch phase0.Epoch) (uint64, ui
 	for _, block := range pruningBlocks {
 		block.isInFinalizedDb = true
 		block.processingStatus = dbtypes.UnfinalizedBlockStatusPruned
-		block.setBlockIndex(block.block)
+		block.setBlockIndex(block.block, block.executionPayload)
 		block.block = nil
+		block.executionPayload = nil
 		block.blockResults = nil
 	}
 
@@ -344,7 +372,7 @@ func (indexer *Indexer) processCachePruning(prunedEpochStats, prunedEpochStates 
 		err := db.RunDBTransaction(func(tx *sqlx.Tx) error {
 			for _, pruneBlock := range pruningData {
 				sim := newStateSimulator(indexer, pruneBlock.epochStats)
-				_, err := indexer.dbWriter.persistBlockData(tx, pruneBlock.block, pruneBlock.epochStats, nil, true, nil, sim)
+				_, err := indexer.dbWriter.persistBlockData(tx, pruneBlock.block, pruneBlock.epochStats, nil, nil, true, nil, sim)
 				if err != nil {
 					indexer.logger.Errorf("error persisting old pruned slot %v: %v", pruneBlock.block.Root.String(), err)
 				}

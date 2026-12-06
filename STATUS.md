@@ -1,0 +1,34 @@
+# Current PQ explorer integration
+
+The source starts from yq's eth2030 fork, fast-forwarded to its existing
+feat/heze-inclusion-history branch at 12a0198f. The original submodule and
+Frame/FOCIL/history implementations are preserved. Upstream PQ at 00c592f9 uses
+the modern fork-agnostic client API, so integrating it requires an explicit
+preservation review rather than replacing the fork wholesale.
+
+The stock PQ image fails current fe2a31bd SSZ. Separately typed current views in
+the native Go beacon client now round-trip real CL block/state SSZ and JSON,
+matching the unchanged node-provided roots.
+
+The upstream PQ merge now preserves the original legacy codec APIs, fork-specific
+history database, raw view RPC and separate Heze history tab. PQ_PRESERVATION.md
+maps the retained or replaced adapters to their maintained implementations.
+Actual private Frame fee/receipt spellings have dedicated adapters and public
+live-transaction regressions. The old SourceJSON and database restart tests pass.
+All Go module tests, the frontend build and a native explorer binary build have
+passed locally. The Docker image build and actual chain indexing remain pending.
+
+Live indexing has now identified and fixed two independent failures: genesis
+backfill attempted an all-zero parent RPC, and private payload envelopes carried
+an additional bounded dependency proof absent from the historical schema. The
+modern client is pinned to the separately reviewed private payload update;
+actual signed envelope regression fixtures retain exact wire bytes and native
+XMSS-authenticated roots. Historical client 79989d2 is unchanged.
+
+All repository Go tests with the race detector, go vet, staticcheck, API document
+generation and the frontend build pass locally. Recursive submodules are now
+initialized in CI. Formatting checks cover this repository's tracked Go files;
+each independent beacon-client dependency keeps its own unchanged checks. The
+unused private committee mutex was removed; the original FOCIL cache API,
+committee data type, history persistence and source codecs remain present.
+Live image replacement, transaction indexing and hosted CI remain to be accepted.

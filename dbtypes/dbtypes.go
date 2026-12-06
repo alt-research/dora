@@ -10,6 +10,38 @@ type ValidatorName struct {
 	Name  string `db:"name"`
 }
 
+type UpgradoorWindow struct {
+	Lease    string `db:"lease"`
+	ValStart uint64 `db:"val_start"`
+	ValEnd   uint64 `db:"val_end"`
+	Host     string `db:"host"`
+	FromSlot uint64 `db:"from_slot"`
+	ToSlot   uint64 `db:"to_slot"`
+	Work     string `db:"work"`
+	Failed   bool   `db:"failed"`
+}
+
+// ValidatorNameSnapshot describes one historic validator name assignment period:
+// the range rows referencing it via snapshot_slot are valid for [StartSlot, EndSlot)
+// resp. [StartTime, EndTime). The last snapshot is open-ended (math.MaxInt64 bounds).
+type ValidatorNameSnapshot struct {
+	StartSlot  uint64 `db:"start_slot"`
+	EndSlot    uint64 `db:"end_slot"`
+	StartTime  uint64 `db:"start_time"`
+	EndTime    uint64 `db:"end_time"`
+	RangesHash string `db:"ranges_hash"`
+}
+
+// ValidatorNameRange assigns a name to the validator index range [StartIndex, EndIndex]
+// during the snapshot period identified by SnapshotSlot. Ranges within a snapshot are
+// disjoint, which allows point lookups via a single top-1 index descent.
+type ValidatorNameRange struct {
+	SnapshotSlot uint64 `db:"snapshot_slot"`
+	StartIndex   uint64 `db:"start_index"`
+	EndIndex     uint64 `db:"end_index"`
+	Name         string `db:"name"`
+}
+
 type SlotStatus uint8
 
 const (
@@ -18,47 +50,65 @@ const (
 	Orphaned
 )
 
-type SlotHeader struct {
+type PayloadStatus uint8
+
+const (
+	PayloadStatusMissing PayloadStatus = iota
+	PayloadStatusCanonical
+	PayloadStatusOrphaned
+)
+
+type MissedSlot struct {
 	Slot     uint64     `db:"slot"`
 	Proposer uint64     `db:"proposer"`
 	Status   SlotStatus `db:"status"`
+	IlCount  int16      `db:"il_count"`
 }
 
 type Slot struct {
-	Slot                  uint64     `db:"slot"`
-	Proposer              uint64     `db:"proposer"`
-	Status                SlotStatus `db:"status"`
-	Root                  []byte     `db:"root"`
-	ParentRoot            []byte     `db:"parent_root"`
-	StateRoot             []byte     `db:"state_root"`
-	Graffiti              []byte     `db:"graffiti"`
-	GraffitiText          string     `db:"graffiti_text"`
-	AttestationCount      uint64     `db:"attestation_count"`
-	DepositCount          uint64     `db:"deposit_count"`
-	ExitCount             uint64     `db:"exit_count"`
-	WithdrawCount         uint64     `db:"withdraw_count"`
-	WithdrawAmount        uint64     `db:"withdraw_amount"`
-	AttesterSlashingCount uint64     `db:"attester_slashing_count"`
-	ProposerSlashingCount uint64     `db:"proposer_slashing_count"`
-	BLSChangeCount        uint64     `db:"bls_change_count"`
-	EthTransactionCount   uint64     `db:"eth_transaction_count"`
-	BlobCount             uint64     `db:"blob_count"`
-	EthGasUsed            uint64     `db:"eth_gas_used"`
-	EthGasLimit           uint64     `db:"eth_gas_limit"`
-	EthBaseFee            uint64     `db:"eth_base_fee"`
-	EthFeeRecipient       []byte     `db:"eth_fee_recipient"`
-	EthBlockNumber        *uint64    `db:"eth_block_number"`
-	EthBlockHash          []byte     `db:"eth_block_hash"`
-	EthBlockExtra         []byte     `db:"eth_block_extra"`
-	EthBlockExtraText     string     `db:"eth_block_extra_text"`
-	SyncParticipation     float32    `db:"sync_participation"`
-	ForkId                uint64     `db:"fork_id"`
-	BlockSize             uint64     `db:"block_size"`
-	RecvDelay             int32      `db:"recv_delay"`
-	MinExecTime           uint32     `db:"min_exec_time"`
-	MaxExecTime           uint32     `db:"max_exec_time"`
-	ExecTimes             []byte     `db:"exec_times"`
-	BlockUid              uint64     `db:"block_uid"`
+	Slot                  uint64        `db:"slot"`
+	Proposer              uint64        `db:"proposer"`
+	Status                SlotStatus    `db:"status"`
+	Root                  []byte        `db:"root"`
+	ParentRoot            []byte        `db:"parent_root"`
+	StateRoot             []byte        `db:"state_root"`
+	Graffiti              []byte        `db:"graffiti"`
+	GraffitiText          string        `db:"graffiti_text"`
+	AttestationCount      uint64        `db:"attestation_count"`
+	DepositCount          uint64        `db:"deposit_count"`
+	ExitCount             uint64        `db:"exit_count"`
+	WithdrawCount         uint64        `db:"withdraw_count"`
+	WithdrawAmount        uint64        `db:"withdraw_amount"`
+	AttesterSlashingCount uint64        `db:"attester_slashing_count"`
+	ProposerSlashingCount uint64        `db:"proposer_slashing_count"`
+	BLSChangeCount        uint64        `db:"bls_change_count"`
+	EthTransactionCount   uint64        `db:"eth_transaction_count"`
+	BlobCount             uint64        `db:"blob_count"`
+	EthGasUsed            uint64        `db:"eth_gas_used"`
+	EthGasLimit           uint64        `db:"eth_gas_limit"`
+	EthBaseFee            uint64        `db:"eth_base_fee"`
+	EthFeeRecipient       []byte        `db:"eth_fee_recipient"`
+	EthBlockNumber        *uint64       `db:"eth_block_number"`
+	EthBlockHash          []byte        `db:"eth_block_hash"`
+	EthBlockParentHash    []byte        `db:"eth_block_parent_hash"`
+	EthBlockExtra         []byte        `db:"eth_block_extra"`
+	EthBlockExtraText     string        `db:"eth_block_extra_text"`
+	SyncParticipation     float32       `db:"sync_participation"`
+	ForkId                uint64        `db:"fork_id"`
+	BlockSize             uint64        `db:"block_size"`
+	RecvDelay             int32         `db:"recv_delay"`
+	MinExecTime           uint32        `db:"min_exec_time"`
+	MaxExecTime           uint32        `db:"max_exec_time"`
+	ExecTimes             []byte        `db:"exec_times"`
+	PayloadStatus         PayloadStatus `db:"payload_status"`
+	BlockUid              uint64        `db:"block_uid"`
+	BuilderIndex          int64         `db:"builder_index"`           // Builder index, -1 for self-built blocks (MaxUint64)
+	EthBidValue           uint64        `db:"eth_bid_value"`           // Bid value in Gwei (0 for self-builds and pre-gloas blocks)
+	BuilderPaymentWeight  uint64        `db:"builder_payment_weight"`  // Gloas: same-slot attester balance backing the builder payment quorum (Gwei); 0 pre-gloas
+	BuilderPaymentPercent float32       `db:"builder_payment_percent"` // Gloas: BuilderPaymentWeight as % of the per-slot quorum base (total active balance / slots-per-epoch)
+	IlCount               int16         `db:"il_count"`                // Heze: number of inclusion lists published in this slot
+	IlUnsatisfied         int16         `db:"il_unsatisfied"`          // Heze: transactions of the previous slot's inclusion lists this block's payload left unsatisfied; -1 if not evaluated
+	ProofCount            int16         `db:"proof_count"`             // EIP-8025: number of execution proofs collected for this block
 }
 
 type Epoch struct {
@@ -67,6 +117,7 @@ type Epoch struct {
 	ValidatorBalance      uint64  `db:"validator_balance"`
 	Eligible              uint64  `db:"eligible"`
 	VotedTarget           uint64  `db:"voted_target"`
+	VotedTargetSlashed    uint64  `db:"voted_target_slashed"`
 	VotedHead             uint64  `db:"voted_head"`
 	VotedTotal            uint64  `db:"voted_total"`
 	BlockCount            uint16  `db:"block_count"`
@@ -84,15 +135,18 @@ type Epoch struct {
 	EthGasUsed            uint64  `db:"eth_gas_used"`
 	EthGasLimit           uint64  `db:"eth_gas_limit"`
 	SyncParticipation     float32 `db:"sync_participation"`
+	PayloadCount          uint64  `db:"payload_count"`
 }
 
 type OrphanedBlock struct {
-	Root      []byte `db:"root"`
-	HeaderVer uint64 `db:"header_ver"`
-	HeaderSSZ []byte `db:"header_ssz"`
-	BlockVer  uint64 `db:"block_ver"`
-	BlockSSZ  []byte `db:"block_ssz"`
-	BlockUid  uint64 `db:"block_uid"`
+	Root       []byte `db:"root"`
+	HeaderVer  uint64 `db:"header_ver"`
+	HeaderSSZ  []byte `db:"header_ssz"`
+	BlockVer   uint64 `db:"block_ver"`
+	BlockSSZ   []byte `db:"block_ssz"`
+	PayloadVer uint64 `db:"payload_ver"`
+	PayloadSSZ []byte `db:"payload_ssz"`
+	BlockUid   uint64 `db:"block_uid"`
 }
 
 type SlotAssignment struct {
@@ -121,6 +175,8 @@ type UnfinalizedBlock struct {
 	HeaderSSZ   []byte                 `db:"header_ssz"`
 	BlockVer    uint64                 `db:"block_ver"`
 	BlockSSZ    []byte                 `db:"block_ssz"`
+	PayloadVer  uint64                 `db:"payload_ver"`
+	PayloadSSZ  []byte                 `db:"payload_ssz"`
 	Status      UnfinalizedBlockStatus `db:"status"`
 	ForkId      uint64                 `db:"fork_id"`
 	RecvDelay   int32                  `db:"recv_delay"`
@@ -128,6 +184,7 @@ type UnfinalizedBlock struct {
 	MaxExecTime uint32                 `db:"max_exec_time"`
 	ExecTimes   []byte                 `db:"exec_times"`
 	BlockUid    uint64                 `db:"block_uid"`
+	Metadata    []byte                 `db:"metadata"` // aggregated slot metadata of the block, nil until its slot left the metadata caches
 }
 
 type UnfinalizedEpoch struct {
@@ -139,6 +196,7 @@ type UnfinalizedEpoch struct {
 	ValidatorBalance      uint64  `db:"validator_balance"`
 	Eligible              uint64  `db:"eligible"`
 	VotedTarget           uint64  `db:"voted_target"`
+	VotedTargetSlashed    uint64  `db:"voted_target_slashed"`
 	VotedHead             uint64  `db:"voted_head"`
 	VotedTotal            uint64  `db:"voted_total"`
 	BlockCount            uint16  `db:"block_count"`
@@ -156,6 +214,7 @@ type UnfinalizedEpoch struct {
 	EthGasUsed            uint64  `db:"eth_gas_used"`
 	EthGasLimit           uint64  `db:"eth_gas_limit"`
 	SyncParticipation     float32 `db:"sync_participation"`
+	PayloadCount          uint64  `db:"payload_count"`
 }
 
 type OrphanedEpoch struct {
@@ -167,6 +226,7 @@ type OrphanedEpoch struct {
 	ValidatorBalance      uint64  `db:"validator_balance"`
 	Eligible              uint64  `db:"eligible"`
 	VotedTarget           uint64  `db:"voted_target"`
+	VotedTargetSlashed    uint64  `db:"voted_target_slashed"`
 	VotedHead             uint64  `db:"voted_head"`
 	VotedTotal            uint64  `db:"voted_total"`
 	BlockCount            uint16  `db:"block_count"`
@@ -200,6 +260,39 @@ type UnfinalizedDuty struct {
 	DependentRoot []byte `db:"dependent_root"`
 	DutiesSSZ     []byte `db:"duties"`
 }
+
+// UnfinalizedMetadataKind identifies what an unfinalized_metadata row holds.
+type UnfinalizedMetadataKind uint8
+
+const (
+	// UnfinalizedMetadataInclusionList is one inclusion list with its gossip
+	// observations; key = validator index (8 bytes) + signature.
+	UnfinalizedMetadataInclusionList UnfinalizedMetadataKind = 1
+	// UnfinalizedMetadataExecutionProof is one execution proof; key = block
+	// root + proof type.
+	UnfinalizedMetadataExecutionProof UnfinalizedMetadataKind = 2
+	// UnfinalizedMetadataInclusionListEval is the evaluation of the slot's
+	// inclusion lists against one block of the following slot; key = block root.
+	UnfinalizedMetadataInclusionListEval UnfinalizedMetadataKind = 3
+	// UnfinalizedMetadataSlotListCount is the inclusion list count of a slot
+	// without a block, which has no block metadata to carry it; key empty.
+	UnfinalizedMetadataSlotListCount UnfinalizedMetadataKind = 4
+)
+
+// UnfinalizedMetadata is the crash copy of one item of the slot metadata
+// (inclusion lists, execution proofs) while the item's slot is still being
+// collected, and the store of the items where no blockdb takes them over.
+type UnfinalizedMetadata struct {
+	Slot uint64                  `db:"slot"`
+	Kind UnfinalizedMetadataKind `db:"kind"`
+	Key  []byte                  `db:"key"`
+	Data []byte                  `db:"data"`
+}
+
+// MetadataUnknown is the index value of a block whose slot metadata (inclusion
+// list count, verdict, execution proof count) the writer cannot know: a block
+// rebuilt by the synchronizer. The slots upsert keeps the stored value for it.
+const MetadataUnknown int16 = -2
 
 type Blob struct {
 	Commitment []byte  `db:"commitment"`
@@ -272,6 +365,7 @@ type Deposit struct {
 	WithdrawalCredentials []byte  `db:"withdrawalcredentials"`
 	Amount                uint64  `db:"amount"`
 	ForkId                uint64  `db:"fork_id"`
+	CredType              uint8   `db:"cred_type"`
 }
 
 type DepositWithTx struct {
@@ -418,6 +512,99 @@ type WithdrawalRequestTx struct {
 	DequeueBlock    uint64  `db:"dequeue_block"`
 }
 
+const (
+	BuilderDepositRequestResultUnknown uint8 = 0
+	BuilderDepositRequestResultSuccess uint8 = 1
+
+	// builder registration outcomes
+	BuilderDepositRequestResultNewBuilder uint8 = 2
+	BuilderDepositRequestResultTopUp      uint8 = 3
+
+	// errors
+	BuilderDepositRequestResultInvalidSignature uint8 = 20
+)
+
+// BuilderDeposit is the consensus-layer view of a builder deposit request
+// (Gloas/EIP-8282), attributed to the slot that processes it.
+type BuilderDeposit struct {
+	SlotNumber            uint64  `db:"slot_number"`
+	SlotRoot              []byte  `db:"slot_root"`
+	SlotIndex             uint64  `db:"slot_index"`
+	Orphaned              bool    `db:"orphaned"`
+	ForkId                uint64  `db:"fork_id"`
+	PublicKey             []byte  `db:"public_key"`
+	WithdrawalCredentials []byte  `db:"withdrawal_credentials"`
+	Amount                uint64  `db:"amount"`
+	Signature             []byte  `db:"signature"`
+	BuilderIndex          *uint64 `db:"builder_index"`
+	TxHash                []byte  `db:"tx_hash"`
+	BlockNumber           uint64  `db:"block_number"`
+	Result                uint8   `db:"result"`
+}
+
+// BuilderDepositTx is the execution-layer view of a builder deposit request,
+// indexed from the builder deposit system contract.
+type BuilderDepositTx struct {
+	BlockNumber           uint64  `db:"block_number"`
+	BlockIndex            uint64  `db:"block_index"`
+	BlockTime             uint64  `db:"block_time"`
+	BlockRoot             []byte  `db:"block_root"`
+	ForkId                uint64  `db:"fork_id"`
+	PublicKey             []byte  `db:"public_key"`
+	WithdrawalCredentials []byte  `db:"withdrawal_credentials"`
+	Amount                uint64  `db:"amount"`
+	Signature             []byte  `db:"signature"`
+	BuilderIndex          *uint64 `db:"builder_index"`
+	TxHash                []byte  `db:"tx_hash"`
+	TxSender              []byte  `db:"tx_sender"`
+	TxTarget              []byte  `db:"tx_target"`
+	DequeueBlock          uint64  `db:"dequeue_block"`
+}
+
+const (
+	BuilderExitRequestResultUnknown uint8 = 0
+	BuilderExitRequestResultSuccess uint8 = 1
+
+	// errors
+	BuilderExitRequestResultBuilderNotFound      uint8 = 20
+	BuilderExitRequestResultNotActive            uint8 = 21
+	BuilderExitRequestResultInvalidSource        uint8 = 22
+	BuilderExitRequestResultHasPendingWithdrawal uint8 = 23
+)
+
+// BuilderExit is the consensus-layer view of a builder exit request
+// (Gloas/EIP-8282), attributed to the slot that processes it.
+type BuilderExit struct {
+	SlotNumber    uint64  `db:"slot_number"`
+	SlotRoot      []byte  `db:"slot_root"`
+	SlotIndex     uint64  `db:"slot_index"`
+	Orphaned      bool    `db:"orphaned"`
+	ForkId        uint64  `db:"fork_id"`
+	SourceAddress []byte  `db:"source_address"`
+	PublicKey     []byte  `db:"public_key"`
+	BuilderIndex  *uint64 `db:"builder_index"`
+	TxHash        []byte  `db:"tx_hash"`
+	BlockNumber   uint64  `db:"block_number"`
+	Result        uint8   `db:"result"`
+}
+
+// BuilderExitTx is the execution-layer view of a builder exit request, indexed
+// from the builder exit system contract.
+type BuilderExitTx struct {
+	BlockNumber   uint64  `db:"block_number"`
+	BlockIndex    uint64  `db:"block_index"`
+	BlockTime     uint64  `db:"block_time"`
+	BlockRoot     []byte  `db:"block_root"`
+	ForkId        uint64  `db:"fork_id"`
+	SourceAddress []byte  `db:"source_address"`
+	PublicKey     []byte  `db:"public_key"`
+	BuilderIndex  *uint64 `db:"builder_index"`
+	TxHash        []byte  `db:"tx_hash"`
+	TxSender      []byte  `db:"tx_sender"`
+	TxTarget      []byte  `db:"tx_target"`
+	DequeueBlock  uint64  `db:"dequeue_block"`
+}
+
 type Validator struct {
 	ValidatorIndex             uint64 `db:"validator_index"`
 	Pubkey                     []byte `db:"pubkey"`
@@ -428,18 +615,22 @@ type Validator struct {
 	ActivationEpoch            int64  `db:"activation_epoch"`
 	ExitEpoch                  int64  `db:"exit_epoch"`
 	WithdrawableEpoch          int64  `db:"withdrawable_epoch"`
+	CredType                   uint8  `db:"cred_type"`
 }
 
 // EL Explorer types
 
 type ElBlock struct {
-	BlockUid     uint64 `db:"block_uid"`
-	Status       uint32 `db:"status"`
-	Events       uint32 `db:"events"`
-	Transactions uint32 `db:"transactions"`
-	Transfers    uint32 `db:"transfers"`
-	DataStatus   uint16 `db:"data_status"` // bit flags: 0x01=events, 0x02=call traces, 0x04=state changes
-	DataSize     int64  `db:"data_size"`   // compressed size in bytes of blockdb object
+	BlockUid     uint64  `db:"block_uid"`
+	Status       uint32  `db:"status"`
+	Events       uint32  `db:"events"`
+	Transactions uint32  `db:"transactions"`
+	Transfers    uint32  `db:"transfers"`
+	DataStatus   uint16  `db:"data_status"` // bit flags: 0x01=events, 0x02=call traces, 0x04=state changes
+	DataSize     int64   `db:"data_size"`   // compressed size in bytes of blockdb object
+	FeeAmount    float64 `db:"fee_amount"`
+	FeeAmountRaw []byte  `db:"fee_amount_raw"`
+	FeeAccountID *uint64 `db:"fee_account_id"`
 }
 
 // ElBlock DataStatus bit flags
@@ -451,12 +642,13 @@ const (
 )
 
 type ElTransaction struct {
+	TxUid       uint64  `db:"tx_uid"` // block_uid << 16 | tx_index
 	BlockUid    uint64  `db:"block_uid"`
 	TxHash      []byte  `db:"tx_hash"`
 	FromID      uint64  `db:"from_id"`
 	ToID        uint64  `db:"to_id"`
 	Nonce       uint64  `db:"nonce"`
-	Reverted    bool    `db:"reverted"`
+	RevertID    uint32  `db:"revert_id"` // 0 = success, 1 = reverted/unknown, >=10 = el_revert_reason id
 	Amount      float64 `db:"amount"`
 	AmountRaw   []byte  `db:"amount_raw"`
 	MethodID    []byte  `db:"method_id"`
@@ -466,30 +658,75 @@ type ElTransaction struct {
 	TipPrice    float64 `db:"tip_price"` // maxPriorityFeePerGas (in Gwei)
 	BlobCount   uint32  `db:"blob_count"`
 	BlockNumber uint64  `db:"block_number"`
-	TxType      uint8   `db:"tx_type"`
-	TxIndex     uint32  `db:"tx_index"`
+	TxType      uint8   `db:"tx_type"`       // EVM tx type in bits 0-6; create flag in bit 7 (see ElTxType* below)
 	EffGasPrice float64 `db:"eff_gas_price"` // Effective gas price actually paid (in Gwei)
+	EventCount  uint16  `db:"event_count"`   // number of logs emitted (badge count; full event data in blockdb)
 }
 
-// ElTransactionInternal is a lightweight index of internal calls from call traces.
+// Reserved revert_id values on el_transactions. 0 = success; 1-99 are fixed
+// sentinels for well-known errors; dynamic deduped reasons are assigned ids
+// >= RevertIDDynamicMin. Well-known EVM errors map to a reserved id (matched by
+// substring) instead of a dynamic reason row, bounding cardinality — their full
+// message is still visible in the internal-transactions (call trace) tab.
+const (
+	RevertIDSuccess        uint32 = 0   // not reverted
+	RevertIDUnknown        uint32 = 1   // reverted, reason unavailable (no trace)
+	RevertIDOutOfGas       uint32 = 2   // "out of gas"
+	RevertIDStackUnderflow uint32 = 3   // "stack underflow"
+	RevertIDInvalidOpcode  uint32 = 4   // "invalid opcode"
+	RevertIDDynamicMin     uint32 = 100 // first id assigned to a deduped reason
+)
+
+// ElRevertReason is one deduplicated transaction revert reason. reason_hash is
+// the first 16 bytes of sha256(reason); last_tx_uid is the highest tx_uid that
+// referenced it (drives orphan reclaim).
+type ElRevertReason struct {
+	ID         uint32 `db:"id"`
+	Reason     string `db:"reason"`
+	ReasonHash []byte `db:"reason_hash"`
+	LastTxUid  uint64 `db:"last_tx_uid"`
+}
+
+// ElTxHash is one entry of the long-lived tx-hash index: a 10-byte tx-hash
+// prefix mapped to its tx_uid. Backs by-hash lookups after el_transactions rows
+// are pruned; lives with the blockdb (details) retention.
+type ElTxHash struct {
+	Hash10 []byte `db:"hash10"`
+	TxUid  uint64 `db:"tx_uid"`
+}
+
+// el_transactions.tx_type packs a flag into the top bit so no extra column is
+// needed: the create flag is bit 7; the EVM tx type is everything below it.
+const (
+	ElTxTypeMask   uint8 = 0x7F // bits 0-6: EVM tx type
+	ElTxFlagCreate uint8 = 0x80 // bit 7: contract-creation tx (raw recipient was null)
+
+	// ElTxTypeFrame is the EIP-8141 frame transaction type.
+	ElTxTypeFrame uint8 = 0x06
+)
+
+// IsMultiTarget reports whether a transaction addresses more than one recipient.
+//
+// Such a transaction has no recipient of its own, so its el_transactions row carries
+// to_id 0 - the id no account has - and its targets are read from the transaction
+// itself. Callers must not read that as a contract creation, which is the other reason
+// a row has no recipient.
+func IsMultiTarget(txType uint8) bool {
+	return txType&ElTxTypeMask == ElTxTypeFrame
+}
+
+// ElTransactionInternal is a per-account aggregate of internal calls within a
+// transaction. One row per (tx_uid, account_id) regardless of how many sub-
+// calls touched the account — keeps insert volume bounded for call-heavy txs.
 type ElTransactionInternal struct {
-	BlockUid  uint64  `db:"block_uid"`
-	TxHash    []byte  `db:"tx_hash"`
-	TxCallIdx uint32  `db:"tx_callidx"` // Depth-first traversal index (0=top-level, skipped)
-	CallType  uint8   `db:"call_type"`  // 0=CALL, 1=STATICCALL, 2=DELEGATECALL, 3=CREATE, 4=CREATE2, 5=SELFDESTRUCT
-	FromID    uint64  `db:"from_id"`
-	ToID      uint64  `db:"to_id"`
-	Value     float64 `db:"value"`
-	ValueRaw  []byte  `db:"value_raw"`
-}
-
-// ElEventIndex is a lightweight searchable index for events (full data in blockdb).
-type ElEventIndex struct {
-	BlockUid   uint64 `db:"block_uid"`
-	TxHash     []byte `db:"tx_hash"`
-	EventIndex uint32 `db:"event_index"`
-	SourceID   uint64 `db:"source_id"`
-	Topic1     []byte `db:"topic1"`
+	TxUid        uint64  `db:"tx_uid"`         // block_uid << 16 | tx_index
+	AccountID    uint64  `db:"account_id"`     // touched account (from, to, or both)
+	InCount      uint16  `db:"in_count"`       // calls where account = callee (clamped)
+	OutCount     uint16  `db:"out_count"`      // calls where account = caller (clamped)
+	CallTypeMask uint16  `db:"call_type_mask"` // bitmap of incoming call types (account = to-side): bit n = 1 << n
+	ValueIn      float64 `db:"value_in"`       // sum of value where account was callee (ETH)
+	ValueOut     float64 `db:"value_out"`      // sum of value where account was caller (ETH)
+	GasUsed      uint64  `db:"gas_used"`       // sum of gas_used across calls involving the account
 }
 
 type ElAccount struct {
@@ -500,6 +737,16 @@ type ElAccount struct {
 	IsContract   bool   `db:"is_contract"`
 	LastNonce    uint64 `db:"last_nonce"`
 	LastBlockUid uint64 `db:"last_block_uid"`
+}
+
+// EnsName holds a resolved primary ENS name for an execution address on one network.
+// An empty Network is the local network (the chain this explorer indexes); an empty
+// Name is a persisted negative result (address has no primary name on that network).
+type EnsName struct {
+	Address      []byte `db:"address"`
+	Network      string `db:"network"`
+	Name         string `db:"name"`
+	ResolvedTime int64  `db:"resolved_time"`
 }
 
 // Token type constants
@@ -535,9 +782,7 @@ type ElBalance struct {
 }
 
 type ElTokenTransfer struct {
-	BlockUid   uint64  `db:"block_uid"`
-	TxHash     []byte  `db:"tx_hash"`
-	TxPos      uint32  `db:"tx_pos"` // Transaction index in block
+	TxUid      uint64  `db:"tx_uid"` // block_uid << 16 | tx_index
 	TxIdx      uint32  `db:"tx_idx"` // Transfer index within transaction
 	TokenID    uint64  `db:"token_id"`
 	TokenType  uint8   `db:"token_type"`
@@ -548,18 +793,55 @@ type ElTokenTransfer struct {
 	AmountRaw  []byte  `db:"amount_raw"`
 }
 
+// ePBS types
+
+type BlockBid struct {
+	ParentRoot   []byte `db:"parent_root"`
+	ParentHash   []byte `db:"parent_hash"`
+	BlockHash    []byte `db:"block_hash"`
+	FeeRecipient []byte `db:"fee_recipient"`
+	GasLimit     uint64 `db:"gas_limit"`
+	BuilderIndex int64  `db:"builder_index"`
+	Slot         uint64 `db:"slot"`
+	Value        uint64 `db:"value"`
+	ElPayment    uint64 `db:"el_payment"`
+	// SeenCount is the number of clients that observed the bid on gossip.
+	// SeenTotal is the number of connected clients that could have seen it
+	// (0/0 = unknown, e.g. rows from before seen tracking existed).
+	SeenCount uint32 `db:"seen_count"`
+	SeenTotal uint32 `db:"seen_total"`
+}
+
+type Builder struct {
+	Pubkey            []byte `db:"pubkey"`
+	BuilderIndex      uint64 `db:"builder_index"`
+	Version           uint8  `db:"version"`
+	ExecutionAddress  []byte `db:"execution_address"`
+	DepositEpoch      int64  `db:"deposit_epoch"`
+	WithdrawableEpoch int64  `db:"withdrawable_epoch"`
+	Superseded        bool   `db:"superseded"`
+}
+
 // Withdrawal types
 const (
-	WithdrawalTypeBeaconWithdrawal = 0
-	WithdrawalTypeFeeRecipient     = 1
+	WithdrawalTypeFullWithdrawal        = 1 // Full withdrawal after validator exit
+	WithdrawalTypeSweepWithdrawal       = 2 // Regular scheduled sweep (excess balance)
+	WithdrawalTypeRequestedWithdrawal   = 3 // EIP-7002 requested partial withdrawal
+	WithdrawalTypeBuilderFullWithdrawal = 4 // Builder sweep (full balance withdrawal)
+	WithdrawalTypeBuilderPayment        = 5 // Builder direct payment (payload delivered)
+	WithdrawalTypeBuilderDelayedPayment = 6 // Builder delayed/quorum payment (missed payload)
+	WithdrawalTypeBuilderUnknownPayment = 7 // Builder unknown payment (dora tracking is not accurate under terrible network conditions)
 )
 
-type ElWithdrawal struct {
-	BlockUid   uint64  `db:"block_uid"`
-	BlockIndex uint16  `db:"block_index"`
-	AccountID  uint64  `db:"account_id"`
-	Type       uint8   `db:"type"` // 0=withdrawal, 1=fee_recipient
-	Amount     float64 `db:"amount"`
-	AmountRaw  []byte  `db:"amount_raw"`
-	Validator  *uint64 `db:"validator"` // validator index for withdrawals, null for fee recipient
+type Withdrawal struct {
+	BlockUid  uint64 `db:"block_uid"`
+	BlockIdx  int16  `db:"block_idx"`
+	Type      uint8  `db:"type"` // 1=full, 2=sweep, 3=requested, 4=builder_payment, 5=builder_full, 6=builder_delayed
+	Orphaned  bool   `db:"orphaned"`
+	ForkId    uint64 `db:"fork_id"`
+	Validator uint64 `db:"validator"`
+	AccountID uint64 `db:"account_id"`
+	Address   []byte
+	RefSlot   *uint64 `db:"ref_slot"` // Reference slot (for builder payments: the slot the payment is for)
+	Amount    uint64  `db:"amount"`   // Gwei
 }

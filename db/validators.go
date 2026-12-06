@@ -6,8 +6,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/dbtypes"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -18,8 +18,8 @@ func InsertValidator(ctx context.Context, tx *sqlx.Tx, validator *dbtypes.Valida
 			INSERT INTO validators (
 				validator_index, pubkey, withdrawal_credentials, effective_balance,
 				slashed, activation_eligibility_epoch, activation_epoch,
-				exit_epoch, withdrawable_epoch
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+				exit_epoch, withdrawable_epoch, cred_type
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (validator_index) DO UPDATE SET
 				withdrawal_credentials = excluded.withdrawal_credentials,
 				effective_balance = excluded.effective_balance,
@@ -27,13 +27,14 @@ func InsertValidator(ctx context.Context, tx *sqlx.Tx, validator *dbtypes.Valida
 				activation_eligibility_epoch = excluded.activation_eligibility_epoch,
 				activation_epoch = excluded.activation_epoch,
 				exit_epoch = excluded.exit_epoch,
-				withdrawable_epoch = excluded.withdrawable_epoch`,
+				withdrawable_epoch = excluded.withdrawable_epoch,
+				cred_type = excluded.cred_type`,
 		dbtypes.DBEngineSqlite: `
 			INSERT OR REPLACE INTO validators (
 				validator_index, pubkey, withdrawal_credentials, effective_balance,
 				slashed, activation_eligibility_epoch, activation_epoch,
-				exit_epoch, withdrawable_epoch
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+				exit_epoch, withdrawable_epoch, cred_type
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 	}),
 		validator.ValidatorIndex,
 		validator.Pubkey,
@@ -43,7 +44,8 @@ func InsertValidator(ctx context.Context, tx *sqlx.Tx, validator *dbtypes.Valida
 		validator.ActivationEligibilityEpoch,
 		validator.ActivationEpoch,
 		validator.ExitEpoch,
-		validator.WithdrawableEpoch)
+		validator.WithdrawableEpoch,
+		validator.CredType)
 
 	if err != nil {
 		return fmt.Errorf("error inserting validator: %v", err)
@@ -57,21 +59,26 @@ func InsertValidatorBatch(ctx context.Context, tx *sqlx.Tx, validators []*dbtype
 		return nil
 	}
 
-	valueStrings := make([]string, len(validators))
-	valueArgs := make([]interface{}, 0, len(validators)*9)
-	for i, val := range validators {
-		valueStrings[i] = fmt.Sprintf("($%v, $%v, $%v, $%v, $%v, $%v, $%v, $%v, $%v)",
-			i*9+1, i*9+2, i*9+3, i*9+4, i*9+5, i*9+6, i*9+7, i*9+8, i*9+9)
+	valueArgs := make([]interface{}, 0, len(validators)*10)
+	var values strings.Builder
+	for i, validator := range validators {
+		if i > 0 {
+			values.WriteByte(',')
+		}
+		values.WriteByte('(')
+		appendDollarPlaceholders(&values, i*10+1, 10, ", ")
+		values.WriteByte(')')
 		valueArgs = append(valueArgs,
-			val.ValidatorIndex,
-			val.Pubkey,
-			val.WithdrawalCredentials,
-			val.EffectiveBalance,
-			val.Slashed,
-			val.ActivationEligibilityEpoch,
-			val.ActivationEpoch,
-			val.ExitEpoch,
-			val.WithdrawableEpoch)
+			validator.ValidatorIndex,
+			validator.Pubkey,
+			validator.WithdrawalCredentials,
+			validator.EffectiveBalance,
+			validator.Slashed,
+			validator.ActivationEligibilityEpoch,
+			validator.ActivationEpoch,
+			validator.ExitEpoch,
+			validator.WithdrawableEpoch,
+			validator.CredType)
 	}
 
 	stmt := fmt.Sprintf(EngineQuery(map[dbtypes.DBEngineType]string{
@@ -79,7 +86,7 @@ func InsertValidatorBatch(ctx context.Context, tx *sqlx.Tx, validators []*dbtype
 			INSERT INTO validators (
 				validator_index, pubkey, withdrawal_credentials, effective_balance,
 				slashed, activation_eligibility_epoch, activation_epoch,
-				exit_epoch, withdrawable_epoch
+				exit_epoch, withdrawable_epoch, cred_type
 			) VALUES %s
 			ON CONFLICT (validator_index) DO UPDATE SET
 				withdrawal_credentials = excluded.withdrawal_credentials,
@@ -88,14 +95,15 @@ func InsertValidatorBatch(ctx context.Context, tx *sqlx.Tx, validators []*dbtype
 				activation_eligibility_epoch = excluded.activation_eligibility_epoch,
 				activation_epoch = excluded.activation_epoch,
 				exit_epoch = excluded.exit_epoch,
-				withdrawable_epoch = excluded.withdrawable_epoch`,
+				withdrawable_epoch = excluded.withdrawable_epoch,
+				cred_type = excluded.cred_type`,
 		dbtypes.DBEngineSqlite: `
 			INSERT OR REPLACE INTO validators (
 				validator_index, pubkey, withdrawal_credentials, effective_balance,
 				slashed, activation_eligibility_epoch, activation_epoch,
-				exit_epoch, withdrawable_epoch
+				exit_epoch, withdrawable_epoch, cred_type
 			) VALUES %s`,
-	}), strings.Join(valueStrings, ","))
+	}), values.String())
 
 	_, err := tx.ExecContext(ctx, stmt, valueArgs...)
 	if err != nil {
@@ -154,8 +162,33 @@ func GetMaxValidatorIndex(ctx context.Context) (uint64, error) {
 	return maxIndex, nil
 }
 
-// GetValidatorIndexesByFilter returns validator indexes matching a filter
-func GetValidatorIndexesByFilter(ctx context.Context, filter dbtypes.ValidatorFilter, currentEpoch uint64) ([]uint64, error) {
+// GetValidatorCountByFilter returns the number of validators matching the filter.
+func GetValidatorCountByFilter(ctx context.Context, filter dbtypes.ValidatorFilter, currentEpoch uint64) (uint64, error) {
+	var sql strings.Builder
+	args := []interface{}{}
+	fmt.Fprint(&sql, `
+	SELECT
+		COUNT(*)
+	FROM validators
+	`)
+
+	args = buildValidatorFilterSql(filter, currentEpoch, &sql, args)
+
+	count := uint64(0)
+	err := ReaderDb.GetContext(ctx, &count, sql.String(), args...)
+	if err != nil {
+		logger.Errorf("Error while counting validators by filter: %v", err)
+		return 0, err
+	}
+
+	return count, nil
+}
+
+// GetValidatorIndexesByFilter returns the indexes of the validators matching the filter in
+// the requested order. A limit greater than zero caps the number of returned indexes. Every
+// order breaks ties by validator index, since a bounded top-N sort would otherwise return
+// tied rows in an order that changes with the limit, so pages would overlap or skip rows.
+func GetValidatorIndexesByFilter(ctx context.Context, filter dbtypes.ValidatorFilter, currentEpoch uint64, limit uint64) ([]uint64, error) {
 	var sql strings.Builder
 	args := []interface{}{}
 	fmt.Fprint(&sql, `
@@ -172,25 +205,30 @@ func GetValidatorIndexesByFilter(ctx context.Context, filter dbtypes.ValidatorFi
 	case dbtypes.ValidatorOrderIndexDesc:
 		fmt.Fprintf(&sql, " ORDER BY validator_index DESC")
 	case dbtypes.ValidatorOrderPubKeyAsc:
-		fmt.Fprintf(&sql, " ORDER BY pubkey ASC")
+		fmt.Fprintf(&sql, " ORDER BY pubkey ASC, validator_index ASC")
 	case dbtypes.ValidatorOrderPubKeyDesc:
-		fmt.Fprintf(&sql, " ORDER BY pubkey DESC")
+		fmt.Fprintf(&sql, " ORDER BY pubkey DESC, validator_index DESC")
 	case dbtypes.ValidatorOrderBalanceAsc:
-		fmt.Fprintf(&sql, " ORDER BY effective_balance ASC")
+		fmt.Fprintf(&sql, " ORDER BY effective_balance ASC, validator_index ASC")
 	case dbtypes.ValidatorOrderBalanceDesc:
-		fmt.Fprintf(&sql, " ORDER BY effective_balance DESC")
+		fmt.Fprintf(&sql, " ORDER BY effective_balance DESC, validator_index DESC")
 	case dbtypes.ValidatorOrderActivationEpochAsc:
-		fmt.Fprintf(&sql, " ORDER BY activation_epoch ASC")
+		fmt.Fprintf(&sql, " ORDER BY activation_epoch ASC, validator_index ASC")
 	case dbtypes.ValidatorOrderActivationEpochDesc:
-		fmt.Fprintf(&sql, " ORDER BY activation_epoch DESC")
+		fmt.Fprintf(&sql, " ORDER BY activation_epoch DESC, validator_index DESC")
 	case dbtypes.ValidatorOrderExitEpochAsc:
-		fmt.Fprintf(&sql, " ORDER BY exit_epoch ASC")
+		fmt.Fprintf(&sql, " ORDER BY exit_epoch ASC, validator_index ASC")
 	case dbtypes.ValidatorOrderExitEpochDesc:
-		fmt.Fprintf(&sql, " ORDER BY exit_epoch DESC")
+		fmt.Fprintf(&sql, " ORDER BY exit_epoch DESC, validator_index DESC")
 	case dbtypes.ValidatorOrderWithdrawableEpochAsc:
-		fmt.Fprintf(&sql, " ORDER BY withdrawable_epoch ASC")
+		fmt.Fprintf(&sql, " ORDER BY withdrawable_epoch ASC, validator_index ASC")
 	case dbtypes.ValidatorOrderWithdrawableEpochDesc:
-		fmt.Fprintf(&sql, " ORDER BY withdrawable_epoch DESC")
+		fmt.Fprintf(&sql, " ORDER BY withdrawable_epoch DESC, validator_index DESC")
+	}
+
+	if limit > 0 {
+		args = append(args, limit)
+		fmt.Fprintf(&sql, " LIMIT $%v", len(args))
 	}
 
 	validatorIds := []uint64{}
@@ -220,12 +258,12 @@ func buildValidatorFilterSql(filter dbtypes.ValidatorFilter, currentEpoch uint64
 		filterOp = "AND"
 	}
 	if len(filter.Indices) > 0 {
-		indices := []string{}
 		for _, index := range filter.Indices {
 			args = append(args, index)
-			indices = append(indices, fmt.Sprintf("$%v", len(args)))
 		}
-		fmt.Fprintf(sql, " %v validator_index IN (%s)", filterOp, strings.Join(indices, ","))
+		fmt.Fprintf(sql, " %v validator_index IN (", filterOp)
+		appendDollarPlaceholders(sql, len(args)-len(filter.Indices)+1, len(filter.Indices), ",")
+		fmt.Fprint(sql, ")")
 		filterOp = "AND"
 	}
 	if len(filter.PubKey) > 0 {
@@ -260,6 +298,18 @@ func buildValidatorFilterSql(filter dbtypes.ValidatorFilter, currentEpoch uint64
 		fmt.Fprintf(sql, " %v withdrawal_credentials = $%v", filterOp, len(args))
 		filterOp = "AND"
 	}
+	if len(filter.WithdrawalCredTypes) > 0 {
+		fmt.Fprintf(sql, " %v cred_type IN (", filterOp)
+		for i, credType := range filter.WithdrawalCredTypes {
+			if i > 0 {
+				fmt.Fprintf(sql, ", ")
+			}
+			args = append(args, uint16(credType))
+			fmt.Fprintf(sql, "$%v", len(args))
+		}
+		fmt.Fprintf(sql, ")")
+		filterOp = "AND"
+	}
 	if filter.ValidatorName != "" {
 		args = append(args, "%"+filter.ValidatorName+"%")
 		fmt.Fprintf(sql, EngineQuery(map[dbtypes.DBEngineType]string{
@@ -269,12 +319,12 @@ func buildValidatorFilterSql(filter dbtypes.ValidatorFilter, currentEpoch uint64
 		filterOp = "AND"
 	}
 	if len(filter.Status) > 0 {
-		values := []string{}
 		for _, status := range filter.Status {
 			args = append(args, status)
-			values = append(values, fmt.Sprintf("$%v", len(args)))
 		}
-		fmt.Fprintf(sql, " %v %v IN (%s)", filterOp, buildValidatorStatusSql(currentEpoch), strings.Join(values, ","))
+		fmt.Fprintf(sql, " %v %v IN (", filterOp, buildValidatorStatusSql(currentEpoch))
+		appendDollarPlaceholders(sql, len(args)-len(filter.Status)+1, len(filter.Status), ",")
+		fmt.Fprint(sql, ")")
 		filterOp = "AND"
 	}
 
@@ -317,12 +367,9 @@ func StreamValidatorsByIndexes(ctx context.Context, indexes []uint64, cb func(va
 
 		args := make([]any, len(batch))
 		for j, index := range batch {
-			if j > 0 {
-				fmt.Fprintf(&sql, ", ")
-			}
-			fmt.Fprintf(&sql, "$%v", j+1)
 			args[j] = index
 		}
+		appendDollarPlaceholders(&sql, 1, len(batch), ", ")
 		fmt.Fprintf(&sql, ")")
 
 		// Create index map for ordering
@@ -372,4 +419,22 @@ func StreamValidatorsByIndexes(ctx context.Context, indexes []uint64, cb func(va
 	}
 
 	return nil
+}
+
+// DeleteValidators removes the given validator indexes. Real validators are never removed
+// from the registry, so this only exists to clean up rows that should not have been written
+// in the first place (see the projected-validator cleanup in the validator cache).
+func DeleteValidators(ctx context.Context, tx *sqlx.Tx, indexes []uint64) error {
+	return insertChunks(indexes, 1, func(chunk []uint64) error {
+		var sql strings.Builder
+		args := make([]any, 0, len(chunk))
+
+		fmt.Fprint(&sql, "DELETE FROM validators WHERE validator_index IN (")
+		appendUint64ListPlaceholders(&sql, &args, chunk, ", ")
+		fmt.Fprint(&sql, ")")
+
+		_, err := tx.ExecContext(ctx, sql.String(), args...)
+
+		return err
+	})
 }

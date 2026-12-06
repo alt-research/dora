@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/clients/execution"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
@@ -16,6 +15,7 @@ import (
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/types/models"
 	"github.com/ethpandaops/dora/utils"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -288,8 +288,9 @@ func APISlotsV1(w http.ResponseWriter, r *http.Request) {
 		blockFilter.MaxSlot = &maxSlot
 	}
 
-	// Get blocks from database
-	dbBlocks := services.GlobalBeaconService.GetDbBlocksByFilter(r.Context(), blockFilter, pageIdx, uint32(limit+1), 0)
+	// The service returns one lookahead record beyond pageSize. Keep the page
+	// stride at limit so that record is returned on the next numbered page.
+	dbBlocks := services.GlobalBeaconService.GetDbBlocksByFilter(r.Context(), blockFilter, pageIdx, uint32(limit), 0)
 
 	// Check if we have MEV blocks to fetch
 	var mevBlocksMap map[string]*dbtypes.MevBlock
@@ -336,7 +337,7 @@ func APISlotsV1(w http.ResponseWriter, r *http.Request) {
 			Finalized:    finalizedEpoch >= chainState.EpochOfSlot(slot),
 			Scheduled:    slot >= currentSlot,
 			Proposer:     dbBlock.Proposer,
-			ProposerName: services.GlobalBeaconService.GetValidatorName(dbBlock.Proposer),
+			ProposerName: services.GlobalBeaconService.GetValidatorNameAt(dbBlock.Proposer, slot),
 		}
 
 		if dbBlock.Block != nil {

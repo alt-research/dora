@@ -6,6 +6,13 @@ import (
 	"github.com/ethpandaops/dora/utils"
 )
 
+// TransactionNotFoundData is the data passed to the transaction not-found page.
+type TransactionNotFoundData struct {
+	Reason             string // "disabled" or "notfound"
+	DetailsEnabled     bool   // whether details (blockdb) retention pruning is active
+	DetailsPrunedEpoch uint64 // epoch below which by-hash lookups may be unavailable
+}
+
 // TransactionViewMode represents the data availability mode for a transaction
 type TransactionViewMode uint8
 
@@ -22,8 +29,8 @@ const (
 type TransactionPageDataBlock struct {
 	BlockUid    uint64    `json:"block_uid"`
 	BlockNumber uint64    `json:"block_number"`
-	BlockHash   []byte    `json:"block_hash"`
-	BlockRoot   []byte    `json:"block_root"`
+	BlockHash   []byte    `json:"block_hash" ssz-size:"32"`
+	BlockRoot   []byte    `json:"block_root" ssz-size:"32"`
 	Slot        uint64    `json:"slot"`
 	BlockTime   time.Time `json:"block_time"`
 	IsOrphaned  bool      `json:"is_orphaned"`
@@ -34,7 +41,7 @@ type TransactionPageDataBlock struct {
 
 // TransactionPageData is a struct to hold info for the transaction page
 type TransactionPageData struct {
-	TxHash      []byte `json:"tx_hash"`
+	TxHash      []byte `json:"tx_hash" ssz-size:"32"`
 	TxNotFound  bool   `json:"tx_not_found"`
 	TxMultiple  bool   `json:"tx_multiple"`  // If there are multiple versions (due to reorg)
 	TxOrphaned  bool   `json:"tx_orphaned"`  // If the tx is from an orphaned block
@@ -45,13 +52,14 @@ type TransactionPageData struct {
 	HasReceipt bool                `json:"has_receipt"` // Whether receipt data is available
 
 	// Status (only available with receipt)
-	Status     bool   `json:"status"` // true = success, false = reverted
-	StatusText string `json:"status_text"`
+	Status       bool   `json:"status"` // true = success, false = reverted
+	StatusText   string `json:"status_text"`
+	RevertReason string `json:"revert_reason,omitempty"` // decoded reason when reverted
 
 	// Block info (primary/canonical block)
 	BlockNumber uint64    `json:"block_number"`
-	BlockHash   []byte    `json:"block_hash"`
-	BlockRoot   []byte    `json:"block_root"` // Beacon block root for linking
+	BlockHash   []byte    `json:"block_hash" ssz-size:"32"`
+	BlockRoot   []byte    `json:"block_root" ssz-size:"32"` // Beacon block root for linking
 	BlockTime   time.Time `json:"block_time"`
 	Slot        uint64    `json:"slot"`
 
@@ -60,20 +68,20 @@ type TransactionPageData struct {
 	SelectedBlockUid uint64                      `json:"selected_block_uid"` // Currently selected block UID (0 = canonical)
 
 	// Addresses
-	FromAddr       []byte `json:"from_addr"`
+	FromAddr       []byte `json:"from_addr" ssz-size:"20"`
 	FromIsContract bool   `json:"from_is_contract"`
-	ToAddr         []byte `json:"to_addr"`
+	ToAddr         []byte `json:"to_addr" ssz-size:"20"`
 	ToIsContract   bool   `json:"to_is_contract"`
 	HasTo          bool   `json:"has_to"`    // false for contract creation
 	IsCreate       bool   `json:"is_create"` // Contract creation
 
 	// Value and fees
 	Amount        float64 `json:"amount"`
-	AmountRaw     []byte  `json:"amount_raw"`
+	AmountRaw     []byte  `json:"amount_raw" ssz-size:"32"`
 	TxFee         float64 `json:"tx_fee"`     // Gas used * effective gas price
 	TxFeeRaw      []byte  `json:"tx_fee_raw"` // Raw fee in wei
 	GasPrice      float64 `json:"gas_price"`  // Legacy: gas price; EIP-1559+: maxFeePerGas (in Gwei)
-	GasPriceRaw   []byte  `json:"gas_price_raw"`
+	GasPriceRaw   []byte  `json:"gas_price_raw" ssz-size:"32"`
 	TipPrice      float64 `json:"tip_price"`       // Tip (priority fee) in Gwei
 	EffGasPrice   float64 `json:"eff_gas_price"`   // Effective gas price actually paid (in Gwei)
 	FeeSavingsPct float64 `json:"fee_savings_pct"` // Percentage saved (maxFee - effGasPrice) / maxFee * 100
@@ -98,23 +106,138 @@ type TransactionPageData struct {
 	TargetCallName  string                        `json:"target_call_name"` // Precompile or system contract name
 	DecodedCalldata []*utils.DecodedCalldataParam `json:"decoded_calldata"` // Decoded params (nil if not available)
 
+	// Calldata gas cost breakdown (computed from InputData; zero when InputData is empty)
+	CalldataZeroBytes      uint64 `json:"calldata_zero_bytes"`      // Zero bytes in calldata
+	CalldataNonZeroBytes   uint64 `json:"calldata_nonzero_bytes"`   // Non-zero bytes in calldata
+	CalldataPragueTokens   uint64 `json:"calldata_prague_tokens"`   // EIP-7623 tokens: 4×nonzero + zero (used as prague floor multiplier)
+	CalldataStandardGas    uint64 `json:"calldata_standard_gas"`    // Intrinsic pre-Prague: 21000 + 4×zero + 16×nonzero
+	CalldataPragueFloor    uint64 `json:"calldata_prague_floor"`    // EIP-7623 floor (Prague+): 21000 + (4×nonzero + zero)×10
+	CalldataAmsterdamFloor uint64 `json:"calldata_amsterdam_floor"` // EIP-7976 floor (Amsterdam+): 21000 + total×64
+
 	// Full transaction data (loaded from beacon block)
 	TxRLP  string `json:"tx_rlp"`  // Hex-encoded RLP for copy button
 	TxJSON string `json:"tx_json"` // JSON representation for copy button
 
 	// Blobs (EIP-4844)
 	BlobCount      uint32                     `json:"blob_count"`
-	BlobGasLimit   uint64                     `json:"blob_gas_limit"`   // Max blob gas (131072 * blob_count)
-	BlobGasUsed    uint64                     `json:"blob_gas_used"`    // Actual blob gas used
-	BlobGasPrice   float64                    `json:"blob_gas_price"`   // Blob gas price in Gwei
-	BlobGasFeeCap  float64                    `json:"blob_gas_fee_cap"` // Max blob fee per gas in Gwei
-	BlobFee        float64                    `json:"blob_fee"`         // Total blob fee paid (blob_gas_used * blob_gas_price) in ETH
-	BlobFeeRaw     []byte                     `json:"blob_fee_raw"`     // Raw blob fee in wei
-	BlobFeeSavings float64                    `json:"blob_fee_savings"` // Savings percentage ((fee_cap - price) / fee_cap * 100)
-	Blobs          []*TransactionPageDataBlob `json:"blobs"`            // Blob details
+	BlobGasLimit   uint64                     `json:"blob_gas_limit"`             // Max blob gas (131072 * blob_count)
+	BlobGasUsed    uint64                     `json:"blob_gas_used"`              // Actual blob gas used
+	BlobGasPrice   float64                    `json:"blob_gas_price"`             // Blob gas price in Gwei
+	BlobGasFeeCap  float64                    `json:"blob_gas_fee_cap"`           // Max blob fee per gas in Gwei
+	BlobFee        float64                    `json:"blob_fee"`                   // Total blob fee paid (blob_gas_used * blob_gas_price) in ETH
+	BlobFeeRaw     []byte                     `json:"blob_fee_raw" ssz-size:"32"` // Raw blob fee in wei
+	BlobFeeSavings float64                    `json:"blob_fee_savings"`           // Savings percentage ((fee_cap - price) / fee_cap * 100)
+	Blobs          []*TransactionPageDataBlob `json:"blobs"`                      // Blob details
+
+	// AccessList (EIP-2930, tx type 1)
+	AccessListEntries     []TransactionAccessListEntry `json:"access_list_entries"`
+	AccessListStorageKeys uint64                       `json:"access_list_storage_keys"` // total storage key count across all entries
+	// EIP-7981: Amsterdam changed ACCESS_LIST_STORAGE_KEY_COST 2400→1900 (address cost unchanged at 2400)
+	AccessListGasAmsterdam uint64 `json:"access_list_gas_amsterdam"` // intrinsic gas using Amsterdam pricing
+	AccessListGasPrague    uint64 `json:"access_list_gas_prague"`    // intrinsic gas using Prague pricing (for comparison)
+	AccessListGasSavings   uint64 `json:"access_list_gas_savings"`   // gas saved vs Prague (Amsterdam - Prague = negative = savings)
 
 	// Authorizations (EIP-7702, tx type 4)
 	Authorizations []*TransactionPageDataAuthorization `json:"authorizations"`
+
+	// EIP-7976: calldata floor gas cost = 21000 + 64 × len(calldata); 0 if no calldata
+	CalldataFloorGas uint64 `json:"calldata_floor_gas"`
+
+	// Frame transaction (EIP-8141). A frame transaction is an ordered list of calls
+	// rather than one, so it has no recipient, value or status of its own.
+	IsFrameTx  bool   `json:"is_frame_tx"`
+	FrameCount uint64 `json:"frame_count"`
+
+	// FrameResultsMissing marks frames shown as declared but not as executed. What each
+	// frame did is only on the receipt, which is kept for blocks indexed with execution
+	// details - so a deployment that indexes without them, or a block that predates the
+	// receipt being stored, leaves the frames without results.
+	FrameResultsMissing bool `json:"frame_results_missing"`
+
+	// FrameExtensions names which of EIP-8141's envelope extensions the payload used -
+	// EIP-8250's keyed nonces change the envelope's shape, so the transaction itself says
+	// which shape it is. FrameHasKeyedNonces is the structural question, as against
+	// NonceIsAccount, which asks whether the sequence is the sender's account nonce.
+	FrameExtensions     string `json:"frame_extensions"`
+	FrameHasKeyedNonces bool   `json:"frame_has_keyed_nonces"`
+
+	// FrameMaxFee is EIP-8141's max_fee in ETH: one budget for execution, state and blob
+	// gas in place of per-gas caps. FrameHasMaxFee is false for the earlier per-gas layout,
+	// which FrameLegacyFees marks. A frame transaction with neither has no envelope, so
+	// its per-gas cap is unknown.
+	FrameMaxFee     float64 `json:"frame_max_fee"`
+	FrameHasMaxFee  bool    `json:"frame_has_max_fee"`
+	FrameLegacyFees bool    `json:"frame_legacy_fees"`
+
+	// FrameBodyReverted marks a transaction whose ASSERT frame failed, which reverts
+	// everything after the validation prefix rather than only its own atomic batch.
+	FrameBodyReverted bool `json:"frame_body_reverted"`
+
+	// FrameShape names the transaction by its validation prefix - the thing that makes a
+	// frame transaction legible at a glance.
+	FrameShape string `json:"frame_shape"`
+
+	// FrameValidationCount is how many leading frames form the validation prefix: the
+	// run whose success settles whether the transaction runs and who pays for it. The
+	// frames after it carry out the sender's operations.
+	FrameValidationCount uint64 `json:"frame_validation_count"`
+
+	// Totals over the frames, which is where a frame transaction's gas actually goes.
+	FrameExecGasUsed  uint64 `json:"frame_exec_gas_used"`
+	FrameStateGasUsed uint64 `json:"frame_state_gas_used"`
+	FrameSuccessCount uint64 `json:"frame_success_count"`
+	FrameFailedCount  uint64 `json:"frame_failed_count"`
+	FrameSkippedCount uint64 `json:"frame_skipped_count"`
+
+	// FrameFailedIndex is the first frame that failed, meaningful only when
+	// FrameFailedCount is non-zero. A frame transaction has no revert reason of its own:
+	// it did not revert, one of its frames did.
+	FrameFailedIndex   uint32 `json:"frame_failed_index"`
+	FrameRolledBackCnt uint64 `json:"frame_rolled_back_count"`
+
+	// FrameIncomplete marks a frame transaction that ran and paid but did not carry out
+	// everything it asked for. It is not a revert: what the other frames did stands.
+	// FrameStatusDetail says which frames did not, for the status tooltip.
+	FrameIncomplete   bool   `json:"frame_incomplete"`
+	FrameStatusDetail string `json:"frame_status_detail"`
+
+	// PayerAddr settled the fee. Worth showing whenever it is not the sender, which is
+	// the whole point of a sponsored transaction.
+	PayerAddr     []byte `json:"payer_addr"`
+	PayerIsSender bool   `json:"payer_is_sender"`
+
+	// FeeRecipientAddr was paid the block's transaction fees.
+	FeeRecipientAddr []byte `json:"fee_recipient_addr"`
+
+	// ExpiryTime is the deadline an expiry verifier frame checked against.
+	//
+	// The frame checked it when the transaction executed, so on an included transaction
+	// the deadline only says how much room it had left. ExpiryMargin is that distance
+	// from the inclusion time, and ExpiryPassed marks the deadline as already gone by
+	// then - which a conforming client would not have included.
+	HasExpiry    bool      `json:"has_expiry"`
+	ExpiryTime   time.Time `json:"expiry_time"`
+	ExpiryMargin string    `json:"expiry_margin"`
+	ExpiryPassed bool      `json:"expiry_passed"`
+
+	// NonceIsAccount reports whether NonceSeq is the sender's ordinary account nonce,
+	// which is only so when the transaction names the zero nonce key alone. Otherwise it
+	// is sequenced in a domain of its own and NonceKeys names which.
+	NonceIsAccount bool                           `json:"nonce_is_account"`
+	NonceKeys      []*TransactionPageDataNonceKey `json:"nonce_keys"`
+
+	Frames []*TransactionPageDataFrame `json:"frames"`
+
+	// Signatures is what authenticated the transaction: the one ECDSA signature an
+	// ordinary transaction is signed with, or the list a frame transaction carries. It
+	// lives in the envelope, so it is present exactly while the block is.
+	Signatures []*TransactionPageDataSignature `json:"signatures"`
+
+	// SignaturesRecoverSender reports whether the sender is recovered from the signature,
+	// as it is for every type but a frame transaction, which names its sender outright.
+	SignaturesRecoverSender bool `json:"signatures_recover_sender"`
+
+	FrameRecentRoots []*TransactionPageDataFrameRecentRoot `json:"frame_recent_roots"`
 
 	// Tab view
 	TabView string `json:"tab_view"`
@@ -128,29 +251,201 @@ type TransactionPageData struct {
 	TokenTransferCount uint64                              `json:"token_transfer_count"`
 
 	// Internal transactions tab
+	HasTrace                bool                             `json:"has_trace"`         // a call trace exists (>=1 frame)
+	HasStateChanges         bool                             `json:"has_state_changes"` // a state diff was stored for this block
 	InternalTxs             []*TransactionPageDataInternalTx `json:"internal_txs"`
 	InternalTxCount         uint64                           `json:"internal_tx_count"`
 	DataStatus              uint16                           `json:"data_status"` // blockdb data availability flags
 	EventsNotAvailable      bool                             `json:"events_not_available"`
 	InternalTxsNotAvailable bool                             `json:"internal_txs_not_available"`
-	InternalTxIndentPx      float64                          `json:"internal_tx_indent_px"`
+
+	// FrameCallsNotTraced marks a frame transaction whose client did not decompose it
+	// into its frames. The block stored call traces, this transaction just has none that
+	// say anything about it, which is a different thing from the data being gone.
+	FrameCallsNotTraced bool    `json:"frame_calls_not_traced"`
+	InternalTxIndentPx  float64 `json:"internal_tx_indent_px"`
 
 	// State changes tab (prestateTracer diffMode)
 	StateChanges             []*TransactionPageDataStateChangeAccount `json:"state_changes"`
 	StateChangesNotAvailable bool                                     `json:"state_changes_not_available"`
+
+	EnsNameData
+}
+
+// TransactionPageDataSignature is a signature that authenticated the transaction.
+//
+// Every type but a frame transaction carries exactly one, and the sender is recovered
+// from it. A frame transaction names its sender outright and carries a list instead: a
+// set of authorisations the protocol checks before any frame runs, which is how an
+// account other than the sender agrees to pay.
+type TransactionPageDataSignature struct {
+	Index uint32 `json:"index"`
+
+	Scheme     uint8  `json:"scheme"`
+	SchemeName string `json:"scheme_name"`
+
+	// SignerAddr is the account the entry authorises for. An entry that names none
+	// authorises for the sender; an arbitrary witness authorises for nobody and carries
+	// no signer at all.
+	SignerAddr     []byte `json:"signer_addr"`
+	HasSigner      bool   `json:"has_signer"`
+	SignerIsSender bool   `json:"signer_is_sender"`
+
+	// Role names what the entry does in this transaction, where that can be told from
+	// the accounts it names.
+	Role string `json:"role"`
+
+	// Msg is an explicit digest when the entry signs one rather than the transaction's
+	// canonical signature hash.
+	Msg []byte `json:"msg"`
+
+	Signature       []byte `json:"signature"`
+	VerificationGas uint64 `json:"verification_gas"`
+
+	// Parts are the signature's raw bytes split into the fields its scheme defines, or
+	// nil when the bytes are not the length that scheme expects.
+	Parts []*TransactionPageDataSignaturePart `json:"parts"`
+}
+
+// TransactionPageDataSignaturePart is one named field of a signature entry, decoded
+// according to the entry's scheme.
+type TransactionPageDataSignaturePart struct {
+	Name  string `json:"name"`
+	Value []byte `json:"value"`
+
+	// Note carries anything about the field worth saying beside it.
+	Note string `json:"note"`
+}
+
+// TransactionPageDataNonceKey is one EIP-8250 nonce key the transaction selects. A key is
+// an opaque 256-bit identifier rather than a quantity - applications derive them from
+// things like nullifiers - so it is carried as hex, with a short form for inline use.
+type TransactionPageDataNonceKey struct {
+	Index uint32 `json:"index"`
+	Key   string `json:"key"`
+	Short string `json:"short"`
+}
+
+// TransactionPageDataFrameRecentRoot is an EIP-8272 recent root a verifier frame checks,
+// so that a later frame can read it while the transaction executes.
+type TransactionPageDataFrameRecentRoot struct {
+	Index    uint32 `json:"index"`
+	SourceID []byte `json:"source_id"`
+	Slot     uint64 `json:"slot"`
+	Root     []byte `json:"root"`
+}
+
+// TransactionPageDataFrame is one frame of an EIP-8141 frame transaction.
+type TransactionPageDataFrame struct {
+	Index uint32 `json:"index"`
+
+	Mode     uint8  `json:"mode"`
+	ModeName string `json:"mode_name"`
+
+	// Species names what the frame does within the transaction - a deadline check, a
+	// paymaster approving payment, the user's own operation - and SpeciesInfo says what
+	// that kind of frame is for.
+	Species     string `json:"species"`
+	SpeciesInfo string `json:"species_info"`
+
+	Flags             uint8 `json:"flags"`
+	ApprovesPayment   bool  `json:"approves_payment"`
+	ApprovesExecution bool  `json:"approves_execution"`
+
+	// AtomicBatch marks a frame batched with the frame after it. BatchIndex groups the
+	// frames of one batch so they can be shown together; frames outside a batch each get
+	// their own.
+	AtomicBatch  bool   `json:"atomic_batch"`
+	BatchIndex   uint64 `json:"batch_index"`
+	BatchSize    uint64 `json:"batch_size"`
+	IsBatchStart bool   `json:"is_batch_start"`
+	IsBatchEnd   bool   `json:"is_batch_end"`
+
+	// IsValidation marks a frame in the validation prefix. Those frames decide whether
+	// the transaction runs at all; the ones after them do the work it was sent for.
+	IsValidation bool `json:"is_validation"`
+
+	// CallerAddr is where the frame's call comes from. DEFAULT and VERIFY frames are
+	// entered by the ENTRY_POINT predeploy rather than by the sender, which is what lets
+	// a frame run against an account without that account authorising it directly.
+	CallerAddr     []byte `json:"caller_addr"`
+	CallerIsSender bool   `json:"caller_is_sender"`
+	CallerLabel    string `json:"caller_label"`
+
+	TargetAddr     []byte `json:"target_addr"`
+	TargetIsSender bool   `json:"target_is_sender"`
+	HasTarget      bool   `json:"has_target"`
+
+	// TargetLabel names a target that is a protocol predeploy rather than an account.
+	TargetLabel string `json:"target_label"`
+
+	Amount   float64 `json:"amount"`
+	DataLen  uint32  `json:"data_len"`
+	MethodID []byte  `json:"method_id"`
+
+	// Data is the frame's calldata, which the transaction carries and the receipt does
+	// not - so it is present exactly when the transaction's block still is.
+	Data            []byte                        `json:"data"`
+	MethodName      string                        `json:"method_name"`
+	MethodSignature string                        `json:"method_signature"`
+	DecodedCalldata []*utils.DecodedCalldataParam `json:"decoded_calldata"`
+
+	// Status is EIP-8141's per-frame status. Skipped is neither a success nor a failure:
+	// an earlier frame in the same atomic batch failed and this one never ran. Unknown
+	// means the client reported no result for it.
+	Status     uint8  `json:"status"`
+	StatusText string `json:"status_text"`
+
+	// RolledBack marks a frame whose atomic batch was undone after it ran. It may report
+	// success, but its logs were discarded and its state gas zeroed - nothing it did
+	// survived, and a plain success would say otherwise. BatchFailedIndex names the
+	// frame that failed and took the batch with it.
+	RolledBack       bool  `json:"rolled_back"`
+	BatchFailedIndex int64 `json:"batch_failed_index"`
+
+	// EIP-8037 budgets and reports each frame in two gas dimensions.
+	ExecGasLimit  uint64 `json:"exec_gas_limit"`
+	StateGasLimit uint64 `json:"state_gas_limit"`
+	ExecGasUsed   uint64 `json:"exec_gas_used"`
+	StateGasUsed  uint64 `json:"state_gas_used"`
+
+	LogCount uint16 `json:"log_count"`
+
+	// ExpiryTime is set on an expiry verifier frame, whose calldata is the deadline.
+	HasExpiry  bool      `json:"has_expiry"`
+	ExpiryTime time.Time `json:"expiry_time"`
+}
+
+// TransactionAccessListEntry is one address+storage-keys pair from an EIP-2930 access list.
+type TransactionAccessListEntry struct {
+	Address     []byte   `json:"address"`
+	StorageKeys [][]byte `json:"storage_keys"`
 }
 
 // TransactionPageDataStateChangeAccount represents state changes for a single account.
 type TransactionPageDataStateChangeAccount struct {
-	Address []byte `json:"address"`
+	Address []byte `json:"address" ssz-size:"20"`
+
+	// The part the account played in the transaction, where it played one. Balances move
+	// for reasons that are not visible from the numbers alone: the sender's for what it
+	// spent, the fee recipient's for what it was paid, and a frame transaction's payer
+	// for a fee its sender did not owe.
+	IsSender       bool `json:"is_sender"`
+	IsPayer        bool `json:"is_payer"`
+	IsFeeRecipient bool `json:"is_fee_recipient"`
+
+	// PredeployName names the protocol's own account, where the account is one. Storage
+	// on NONCE_MANAGER or RECENT_ROOTS is written by the protocol rather than by any
+	// frame, and says nothing without the name.
+	PredeployName string `json:"predeploy_name"`
 
 	// High level flags (precomputed from the binary flags)
 	AccountCreated bool `json:"account_created"`
 	AccountKilled  bool `json:"account_killed"`
 
 	BalanceChanged bool   `json:"balance_changed"`
-	PreBalance     []byte `json:"pre_balance"`
-	PostBalance    []byte `json:"post_balance"`
+	PreBalance     []byte `json:"pre_balance" ssz-size:"32"`
+	PostBalance    []byte `json:"post_balance" ssz-size:"32"`
 	PreBalanceWei  string `json:"pre_balance_wei"`
 	PostBalanceWei string `json:"post_balance_wei"`
 	BalanceDiffWei string `json:"balance_diff_wei"` // post - pre (signed base-10)
@@ -162,8 +457,8 @@ type TransactionPageDataStateChangeAccount struct {
 	CodeChanged bool   `json:"code_changed"`
 	PreCode     []byte `json:"pre_code"`
 	PostCode    []byte `json:"post_code"`
-	PreCodeLen  int    `json:"pre_code_len"`
-	PostCodeLen int    `json:"post_code_len"`
+	PreCodeLen  uint64 `json:"pre_code_len"`
+	PostCodeLen uint64 `json:"post_code_len"`
 
 	StorageChanged bool                                  `json:"storage_changed"`
 	Slots          []*TransactionPageDataStateChangeSlot `json:"slots"`
@@ -171,18 +466,24 @@ type TransactionPageDataStateChangeAccount struct {
 
 // TransactionPageDataStateChangeSlot represents a storage slot diff.
 type TransactionPageDataStateChangeSlot struct {
-	Slot       []byte `json:"slot"`
+	Slot       []byte `json:"slot" ssz-size:"32"`
 	ChangeType string `json:"change_type"` // created/modified/deleted
-	PreValue   []byte `json:"pre_value"`
-	PostValue  []byte `json:"post_value"`
+	PreValue   []byte `json:"pre_value" ssz-size:"32"`
+	PostValue  []byte `json:"post_value" ssz-size:"32"`
 }
 
 // TransactionPageDataEvent represents an event/log in the transaction
 type TransactionPageDataEvent struct {
 	EventIndex uint32 `json:"event_index"`
 
+	// FrameIndex is the frame of a frame transaction that emitted the event. A
+	// transaction's logs are the per-frame lists concatenated in frame order, so the
+	// per-frame counts say which frame each one came from.
+	FrameIndex uint32 `json:"frame_index"`
+	HasFrame   bool   `json:"has_frame"`
+
 	// Source contract
-	SourceAddr       []byte `json:"source_addr"`
+	SourceAddr       []byte `json:"source_addr" ssz-size:"20"`
 	SourceIsContract bool   `json:"source_is_contract"`
 
 	// Topics
@@ -197,32 +498,45 @@ type TransactionPageDataEvent struct {
 
 	// Decoded (if known)
 	EventName string `json:"event_name"`
+
+	// EIP-7708: decoded ETH Transfer parameters (only set for ETH Transfer logger events)
+	EthTransferFrom  []byte `json:"eth_transfer_from,omitempty"`  // 20-byte from address
+	EthTransferTo    []byte `json:"eth_transfer_to,omitempty"`    // 20-byte to address
+	EthTransferValue string `json:"eth_transfer_value,omitempty"` // formatted ETH amount
 }
 
 // TransactionPageDataTokenTransfer represents a token transfer in the transaction
 type TransactionPageDataTokenTransfer struct {
 	TransferIndex uint32 `json:"transfer_index"`
 
+	// EventIndex is the transaction log the transfer was decoded from. Several transfers
+	// can share one - an ERC1155 batch is a single log - so it is not a key.
+	EventIndex uint32 `json:"event_index"`
+
+	// FrameIndex is the frame of a frame transaction whose log this was.
+	FrameIndex uint32 `json:"frame_index"`
+	HasFrame   bool   `json:"has_frame"`
+
 	// Token info
 	TokenID     uint64 `json:"token_id"`
-	Contract    []byte `json:"contract"`
+	Contract    []byte `json:"contract" ssz-size:"20"`
 	TokenName   string `json:"token_name"`
 	TokenSymbol string `json:"token_symbol"`
 	Decimals    uint8  `json:"decimals"`
 	TokenType   uint8  `json:"token_type"` // 1=ERC20, 2=ERC721, 3=ERC1155
 
 	// From/To
-	FromAddr       []byte `json:"from_addr"`
+	FromAddr       []byte `json:"from_addr" ssz-size:"20"`
 	FromIsContract bool   `json:"from_is_contract"`
-	ToAddr         []byte `json:"to_addr"`
+	ToAddr         []byte `json:"to_addr" ssz-size:"20"`
 	ToIsContract   bool   `json:"to_is_contract"`
 
 	// Amount
 	Amount    float64 `json:"amount"`
-	AmountRaw []byte  `json:"amount_raw"`
+	AmountRaw []byte  `json:"amount_raw" ssz-size:"32"`
 
 	// NFT token index
-	TokenIndex []byte `json:"token_index"`
+	TokenIndex []byte `json:"token_index" ssz-size:"32"`
 }
 
 // TransactionPageDataInternalTx represents an internal transaction (call trace frame)
@@ -232,15 +546,21 @@ type TransactionPageDataInternalTx struct {
 	CallType  uint8  `json:"call_type"`
 	TypeName  string `json:"type_name"`
 
+	// FrameIndex is the frame of a frame transaction the call was made from. A client
+	// that decomposes such a transaction traces one root per executed frame, so every
+	// call below a root belongs to that frame.
+	FrameIndex uint32 `json:"frame_index"`
+	HasFrame   bool   `json:"has_frame"`
+
 	// From/To
-	FromAddr       []byte `json:"from_addr"`
+	FromAddr       []byte `json:"from_addr" ssz-size:"20"`
 	FromIsContract bool   `json:"from_is_contract"`
-	ToAddr         []byte `json:"to_addr"`
+	ToAddr         []byte `json:"to_addr" ssz-size:"20"`
 	ToIsContract   bool   `json:"to_is_contract"`
 
 	// Value
 	Amount    float64 `json:"amount"`
-	AmountRaw []byte  `json:"amount_raw"`
+	AmountRaw []byte  `json:"amount_raw" ssz-size:"32"`
 
 	// Gas
 	Gas     uint64 `json:"gas"`
@@ -250,9 +570,13 @@ type TransactionPageDataInternalTx struct {
 	Status    uint8  `json:"status"` // 0=success, 1=reverted, 2=error
 	ErrorText string `json:"error_text"`
 
-	// Input/Output (from blockdb call trace, empty for DB-only fallback)
+	// Input/Output (from blockdb call trace, empty for DB-only fallback).
+	// The *Pruned flags mark payloads that were truncated when the trace was
+	// captured, so the bytes here are only the retained prefix.
 	Input           []byte                        `json:"input"`
+	InputPruned     bool                          `json:"input_pruned"`
 	Output          []byte                        `json:"output"`
+	OutputPruned    bool                          `json:"output_pruned"`
 	MethodID        []byte                        `json:"method_id"`
 	MethodName      string                        `json:"method_name"`
 	MethodSignature string                        `json:"method_signature"`
@@ -264,19 +588,19 @@ type TransactionPageDataInternalTx struct {
 
 // TransactionPageDataBlob represents a blob in a blob transaction
 type TransactionPageDataBlob struct {
-	Index         uint64 `json:"index"`          // Blob index in transaction
-	VersionedHash []byte `json:"versioned_hash"` // Versioned hash from transaction
-	KzgCommitment []byte `json:"kzg_commitment"` // KZG commitment from beacon block
-	KzgProof      []byte `json:"kzg_proof"`      // KZG proof (if available)
-	HaveData      bool   `json:"have_data"`      // Whether full blob data is available
-	BlobShort     []byte `json:"blob_short"`     // First bytes of blob data (preview)
+	Index         uint64 `json:"index"`                        // Blob index in transaction
+	VersionedHash []byte `json:"versioned_hash" ssz-size:"32"` // Versioned hash from transaction
+	KzgCommitment []byte `json:"kzg_commitment" ssz-size:"48"` // KZG commitment from beacon block
+	KzgProof      []byte `json:"kzg_proof" ssz-size:"32"`      // KZG proof (if available)
+	HaveData      bool   `json:"have_data"`                    // Whether full blob data is available
+	BlobShort     []byte `json:"blob_short"`                   // First bytes of blob data (preview)
 }
 
 // TransactionPageDataAuthorization represents an EIP-7702 authorization entry
 type TransactionPageDataAuthorization struct {
 	Index         uint32 `json:"index"`
-	AuthorityAddr []byte `json:"authority_addr"` // Recovered signer (wallet)
-	DelegateAddr  []byte `json:"delegate_addr"`  // Target delegation address
-	AuthorityOk   bool   `json:"authority_ok"`   // Whether authority recovery succeeded
-	Applied       uint8  `json:"applied"`        // 0=unknown, 1=applied, 2=not applied
+	AuthorityAddr []byte `json:"authority_addr" ssz-size:"20"` // Recovered signer (wallet)
+	DelegateAddr  []byte `json:"delegate_addr" ssz-size:"20"`  // Target delegation address
+	AuthorityOk   bool   `json:"authority_ok"`                 // Whether authority recovery succeeded
+	Applied       uint8  `json:"applied"`                      // 0=unknown, 1=applied, 2=not applied
 }

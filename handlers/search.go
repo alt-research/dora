@@ -11,10 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/gorilla/mux"
 	"github.com/sirupsen/logrus"
 
+	"github.com/ethpandaops/dora/blockdb"
+	bdbtypes "github.com/ethpandaops/dora/blockdb/types"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/services"
@@ -24,6 +27,16 @@ import (
 )
 
 var searchLikeRE = regexp.MustCompile(`^[0-9a-fA-F]{0,96}$`)
+
+// ensNameRE loosely matches a complete ENS name: dot-separated non-empty labels
+// without whitespace, ending in a TLD-like label of at least 3 chars (e.g. "eth").
+var ensNameRE = regexp.MustCompile(`^[^\s.]+(\.[^\s.]+)*\.[^\s.]{3,}$`)
+
+// ensSearchEnabled reports whether ENS names can be searched: the resolver must be
+// active and the execution indexer enabled (resolved names redirect to /address).
+func ensSearchEnabled() bool {
+	return utils.Config.EnsResolver.Enabled && utils.Config.ExecutionIndexer.Enabled
+}
 
 // searchResolverResult is the cached outcome of resolving a search query (redirect URL or empty = not found).
 type searchResolverResult struct {
@@ -63,16 +76,16 @@ func Search(w http.ResponseWriter, r *http.Request) {
 
 func getSearchResolverResult(pageCacheKey, searchQuery string) (searchResolverResult, error) {
 	pageData := searchResolverResult{}
-	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
+	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, &pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		res, cacheTimeout := buildSearchResolverResult(pageCall.CallCtx, searchQuery)
 		pageCall.CacheTimeout = cacheTimeout
-		return res
+		return &res
 	})
 	if pageErr != nil {
 		return searchResolverResult{}, pageErr
 	}
-	if res, ok := pageRes.(searchResolverResult); ok {
-		return res, nil
+	if res, ok := pageRes.(*searchResolverResult); ok {
+		return *res, nil
 	}
 	return searchResolverResult{}, ErrInvalidPageModel
 }
@@ -92,9 +105,9 @@ func buildSearchResolverResult(ctx context.Context, searchQuery string) (searchR
 		}
 
 		blockResult := &dbtypes.SearchBlockResult{}
-		err = db.ReaderDb.Get(blockResult, `
-			SELECT slot, root, status 
-			FROM slots 
+		err = db.ReaderDb.GetContext(ctx, blockResult, `
+			SELECT slot, root, status
+			FROM slots
 			WHERE slot = $1 AND status != 0
 			LIMIT 1`, searchQuery)
 		if err == nil {
@@ -128,9 +141,9 @@ func buildSearchResolverResult(ctx context.Context, searchQuery string) (searchR
 		blockHash, err := hex.DecodeString(hashQuery)
 		if err == nil {
 			blockResult := &dbtypes.SearchBlockResult{}
-			err = db.ReaderDb.Get(blockResult, `
-			SELECT slot, root, orphaned 
-			FROM slots 
+			err = db.ReaderDb.GetContext(ctx, blockResult, `
+			SELECT slot, root, orphaned
+			FROM slots
 			WHERE root = $1 OR
 				state_root = $1
 			LIMIT 1`, blockHash)
@@ -148,25 +161,19 @@ func buildSearchResolverResult(ctx context.Context, searchQuery string) (searchR
 		}
 	}
 
-	names := &dbtypes.SearchNameResult{}
-	err = db.ReaderDb.Get(names, db.EngineQuery(map[dbtypes.DBEngineType]string{
-		dbtypes.DBEnginePgsql: `
-			SELECT name
-			FROM validator_names
-			WHERE name ILIKE LOWER($1)
-			LIMIT 1`,
-		dbtypes.DBEngineSqlite: `
-			SELECT name
-			FROM validator_names
-			WHERE name LIKE LOWER($1)
-			LIMIT 1`,
-	}), "%"+searchQuery+"%")
-	if err == nil {
+	if ensSearchEnabled() && ensNameRE.MatchString(searchQuery) {
+		// matches are in network priority order (local first), so the first one wins
+		if matches := services.GlobalBeaconService.GetEnsResolver().ResolveEnsName(ctx, searchQuery); len(matches) > 0 {
+			return searchResolverResult{RedirectURL: fmt.Sprintf("/address/%s", strings.ToLower(matches[0].Address.Hex()))}, cacheTimeout
+		}
+	}
+
+	if nameMatch, err := db.HasValidatorNameMatch(ctx, "%"+searchQuery+"%"); err == nil && nameMatch {
 		return searchResolverResult{RedirectURL: "/slots/filtered?f&f.missing=1&f.orphaned=1&f.pname=" + searchQuery}, cacheTimeout
 	}
 
 	graffiti := &dbtypes.SearchGraffitiResult{}
-	err = db.ReaderDb.Get(graffiti, db.EngineQuery(map[dbtypes.DBEngineType]string{
+	err = db.ReaderDb.GetContext(ctx, graffiti, db.EngineQuery(map[dbtypes.DBEngineType]string{
 		dbtypes.DBEnginePgsql: `
 			SELECT graffiti
 			FROM slots
@@ -185,10 +192,47 @@ func buildSearchResolverResult(ctx context.Context, searchQuery string) (searchR
 	return searchResolverResult{}, cacheTimeout
 }
 
-// searchAheadCached wraps the JSON result and an optional error for cache/demux.
+// searchAheadCached is the cached result of one search-ahead query. Only the
+// slice of the queried type is set; the result slices are typed per search
+// type so the value is SSZ cacheable. Err carries a build failure so it is
+// cached and demuxed like a result.
 type searchAheadCached struct {
-	Data interface{} `json:"-"`
-	Err  string      `json:"-"`
+	Epochs         []models.SearchAheadEpochsResult        `json:"epochs"`
+	Slots          []*models.SearchAheadSlotsResult        `json:"slots"`
+	ExecBlocks     []*models.SearchAheadExecBlocksResult   `json:"execblocks"`
+	Graffiti       []models.SearchAheadGraffitiResult      `json:"graffiti"`
+	ValidatorNames []models.SearchAheadValidatorNameResult `json:"valname"`
+	Validators     []models.SearchAheadValidatorResult     `json:"validator"`
+	Addresses      []models.SearchAheadAddressResult       `json:"addresses"`
+	Ens            []models.SearchAheadEnsResult           `json:"ens"`
+	Transactions   []models.SearchAheadTransactionResult   `json:"transactions"`
+	Err            string                                  `json:"err"`
+}
+
+// result returns the result slice for searchType as the search-ahead response body.
+func (c *searchAheadCached) result(searchType string) any {
+	switch searchType {
+	case "epochs":
+		return c.Epochs
+	case "slots":
+		return c.Slots
+	case "execblocks":
+		return c.ExecBlocks
+	case "graffiti":
+		return c.Graffiti
+	case "valname":
+		return c.ValidatorNames
+	case "validator":
+		return c.Validators
+	case "addresses":
+		return c.Addresses
+	case "ens":
+		return c.Ens
+	case "transactions":
+		return c.Transactions
+	default:
+		return nil
+	}
 }
 
 // SearchAhead handles responses for the frontend search boxes
@@ -199,8 +243,12 @@ func SearchAhead(w http.ResponseWriter, r *http.Request) {
 	searchType := vars["type"]
 	urlArgs := r.URL.Query()
 	search := strings.Trim(urlArgs.Get("q"), " \t")
-	search = strings.Replace(search, "0x", "", -1)
-	search = strings.Replace(search, "0X", "", -1)
+	if searchType != "ens" {
+		// hex-based types accept queries with or without 0x prefix; ENS labels may
+		// legitimately contain "0x", so the raw query is kept for them
+		search = strings.ReplaceAll(search, "0x", "")
+		search = strings.ReplaceAll(search, "0X", "")
+	}
 
 	// 404 before cache so we don't cache disabled/unknown types
 	allowedTypes := map[string]bool{
@@ -212,6 +260,7 @@ func SearchAhead(w http.ResponseWriter, r *http.Request) {
 		"validator":    true,
 		"addresses":    utils.Config.ExecutionIndexer.Enabled,
 		"transactions": utils.Config.ExecutionIndexer.Enabled,
+		"ens":          ensSearchEnabled(),
 	}
 	if !allowedTypes[searchType] {
 		http.Error(w, "Not found", 404)
@@ -242,7 +291,7 @@ func SearchAhead(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Internal server error", http.StatusServiceUnavailable)
 		return
 	}
-	if err := json.NewEncoder(w).Encode(res.Data); err != nil {
+	if err := json.NewEncoder(w).Encode(res.result(searchType)); err != nil {
 		logrus.WithError(err).Error("error encoding searchAhead")
 		http.Error(w, "Internal server error", http.StatusServiceUnavailable)
 	}
@@ -250,7 +299,7 @@ func SearchAhead(w http.ResponseWriter, r *http.Request) {
 
 func buildSearchAheadResult(ctx context.Context, searchType, search string) (*searchAheadCached, time.Duration) {
 	cacheTimeout := 30 * time.Second
-	var result interface{}
+	out := &searchAheadCached{}
 	var err error
 
 	indexer := services.GlobalBeaconService.GetBeaconIndexer()
@@ -261,7 +310,7 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 	switch searchType {
 	case "epochs":
 		dbres := &dbtypes.SearchAheadEpochsResult{}
-		err = db.ReaderDb.Select(dbres, "SELECT epoch FROM epochs WHERE CAST(epoch AS text) LIKE $1 ORDER BY epoch LIMIT 10", search+"%")
+		err = db.ReaderDb.SelectContext(ctx, dbres, "SELECT epoch FROM epochs WHERE CAST(epoch AS text) LIKE $1 ORDER BY epoch LIMIT 10", search+"%")
 		if err == nil {
 			model := make([]models.SearchAheadEpochsResult, len(*dbres))
 			for idx, entry := range *dbres {
@@ -269,7 +318,7 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 					Epoch: fmt.Sprintf("%v", entry.Epoch),
 				}
 			}
-			result = model
+			out.Epochs = model
 		}
 	case "slots":
 		if len(search) == 0 {
@@ -290,7 +339,7 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 			}
 			if cachedBlock != nil {
 				header := cachedBlock.GetHeader()
-				result = &[]models.SearchAheadSlotsResult{
+				out.Slots = []*models.SearchAheadSlotsResult{
 					{
 						Slot:     fmt.Sprintf("%v", uint64(header.Message.Slot)),
 						Root:     phase0.Root(cachedBlock.Root),
@@ -299,16 +348,16 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 				}
 			} else {
 				dbres := &dbtypes.SearchAheadSlotsResult{}
-				err = db.ReaderDb.Select(dbres, `
-				SELECT slot, root, status 
-				FROM slots 
+				err = db.ReaderDb.SelectContext(ctx, dbres, `
+				SELECT slot, root, status
+				FROM slots
 				WHERE slot < $1 AND (root = $2 OR state_root = $2)
 				ORDER BY slot LIMIT 1`, minSlotIdx, blockHash)
 				if err != nil {
 					return &searchAheadCached{Err: err.Error()}, cacheTimeout
 				}
 				if len(*dbres) > 0 {
-					result = &[]models.SearchAheadSlotsResult{
+					out.Slots = []*models.SearchAheadSlotsResult{
 						{
 							Slot:     fmt.Sprintf("%v", (*dbres)[0].Slot),
 							Root:     phase0.Root((*dbres)[0].Root),
@@ -332,24 +381,24 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 						Orphaned: !indexer.IsCanonicalBlock(cachedBlock, nil),
 					})
 				}
-				result = res
+				out.Slots = res
 			} else {
 				dbres := &dbtypes.SearchAheadSlotsResult{}
-				err = db.ReaderDb.Select(dbres, `
-				SELECT slot, root, status 
-				FROM slots 
+				err = db.ReaderDb.SelectContext(ctx, dbres, `
+				SELECT slot, root, status
+				FROM slots
 				WHERE slot = $1 AND status != 0
 				ORDER BY slot LIMIT 10`, blockNumber)
 				if err == nil {
-					model := make([]models.SearchAheadSlotsResult, len(*dbres))
+					model := make([]*models.SearchAheadSlotsResult, len(*dbres))
 					for idx, entry := range *dbres {
-						model[idx] = models.SearchAheadSlotsResult{
+						model[idx] = &models.SearchAheadSlotsResult{
 							Slot:     fmt.Sprintf("%v", entry.Slot),
 							Root:     phase0.Root(entry.Root),
 							Orphaned: entry.Status == dbtypes.Orphaned,
 						}
 					}
-					result = model
+					out.Slots = model
 				}
 			}
 		}
@@ -380,19 +429,19 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 						Orphaned:   !indexer.IsCanonicalBlock(cachedBlock, nil),
 					}
 				}
-				result = res
+				out.ExecBlocks = res
 			} else {
 				dbres := &dbtypes.SearchAheadExecBlocksResult{}
-				err = db.ReaderDb.Select(dbres, `
-				SELECT slot, root, eth_block_hash, eth_block_number, status 
-				FROM slots 
+				err = db.ReaderDb.SelectContext(ctx, dbres, `
+				SELECT slot, root, eth_block_hash, eth_block_number, status
+				FROM slots
 				WHERE slot < $1 AND eth_block_hash = $2
 				ORDER BY slot LIMIT 10`, minSlotIdx, blockHash)
 				if err != nil {
 					return &searchAheadCached{Err: err.Error()}, cacheTimeout
 				}
 				if len(*dbres) > 0 {
-					result = &[]models.SearchAheadExecBlocksResult{
+					out.ExecBlocks = []*models.SearchAheadExecBlocksResult{
 						{
 							Slot:       fmt.Sprintf("%v", (*dbres)[0].Slot),
 							Root:       phase0.Root((*dbres)[0].Root),
@@ -419,18 +468,18 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 						Orphaned:   !indexer.IsCanonicalBlock(cachedBlock, nil),
 					})
 				}
-				result = res
+				out.ExecBlocks = res
 			} else {
 				dbres := &dbtypes.SearchAheadExecBlocksResult{}
-				err = db.ReaderDb.Select(dbres, `
-				SELECT slot, root, eth_block_hash, eth_block_number, status 
-				FROM slots 
+				err = db.ReaderDb.SelectContext(ctx, dbres, `
+				SELECT slot, root, eth_block_hash, eth_block_number, status
+				FROM slots
 				WHERE slot < $1 AND eth_block_number = $2
 				ORDER BY slot LIMIT 10`, minSlotIdx, blockNumber)
 				if err == nil {
-					model := make([]models.SearchAheadExecBlocksResult, len(*dbres))
+					model := make([]*models.SearchAheadExecBlocksResult, len(*dbres))
 					for idx, entry := range *dbres {
-						model[idx] = models.SearchAheadExecBlocksResult{
+						model[idx] = &models.SearchAheadExecBlocksResult{
 							Slot:       fmt.Sprintf("%v", entry.Slot),
 							Root:       phase0.Root(entry.Root),
 							ExecHash:   phase0.Hash32(entry.ExecHash),
@@ -438,13 +487,13 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 							Orphaned:   entry.Status == dbtypes.Orphaned,
 						}
 					}
-					result = model
+					out.ExecBlocks = model
 				}
 			}
 		}
 	case "graffiti":
 		graffiti := &dbtypes.SearchAheadGraffitiResult{}
-		err = db.ReaderDb.Select(graffiti, db.EngineQuery(map[dbtypes.DBEngineType]string{
+		err = db.ReaderDb.SelectContext(ctx, graffiti, db.EngineQuery(map[dbtypes.DBEngineType]string{
 			dbtypes.DBEnginePgsql: `
 				SELECT graffiti, count(*) as count
 				FROM slots
@@ -468,37 +517,20 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 					Count:    fmt.Sprintf("%v", entry.Count),
 				}
 			}
-			result = model
+			out.Graffiti = model
 		}
 	case "valname":
-		names := &dbtypes.SearchAheadValidatorNameResult{}
-		err = db.ReaderDb.Select(names, db.EngineQuery(map[dbtypes.DBEngineType]string{
-			dbtypes.DBEnginePgsql: `
-				SELECT name, count(*) as count
-				FROM validator_names
-				LEFT JOIN slots ON validator_names."index" = slots.proposer
-				WHERE name ILIKE LOWER($1)
-				GROUP BY name
-				ORDER BY count desc
-				LIMIT 10`,
-			dbtypes.DBEngineSqlite: `
-				SELECT name, count(*) as count
-				FROM validator_names
-				LEFT JOIN slots ON validator_names."index" = slots.proposer
-				WHERE name LIKE LOWER($1)
-				GROUP BY name
-				ORDER BY count desc
-				LIMIT 10`,
-		}), "%"+search+"%")
+		var names dbtypes.SearchAheadValidatorNameResult
+		names, err = db.SearchValidatorNameCounts(ctx, "%"+search+"%", 10)
 		if err == nil {
-			model := make([]models.SearchAheadValidatorNameResult, len(*names))
-			for i, entry := range *names {
+			model := make([]models.SearchAheadValidatorNameResult, len(names))
+			for i, entry := range names {
 				model[i] = models.SearchAheadValidatorNameResult{
 					Name:  utils.FormatGraffitiString(entry.Name),
 					Count: fmt.Sprintf("%v", entry.Count),
 				}
 			}
-			result = model
+			out.ValidatorNames = model
 		}
 	case "validator":
 		if len(search) == 0 {
@@ -512,7 +544,7 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 		if validatorIndex, convertErr := strconv.ParseUint(search, 10, 64); convertErr == nil {
 			validator := services.GlobalBeaconService.GetValidatorByIndex(phase0.ValidatorIndex(validatorIndex), false)
 			if validator != nil {
-				result = &[]models.SearchAheadValidatorResult{
+				out.Validators = []models.SearchAheadValidatorResult{
 					{
 						Index:  fmt.Sprintf("%v", validatorIndex),
 						Pubkey: fmt.Sprintf("0x%x", validator.Validator.PublicKey),
@@ -523,7 +555,7 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 		} else if len(search) >= 2 && len(search) <= 96 {
 			// Search by pubkey prefix
 			validators := &dbtypes.SearchAheadValidatorResult{}
-			err = db.ReaderDb.Select(validators, db.EngineQuery(map[dbtypes.DBEngineType]string{
+			err = db.ReaderDb.SelectContext(ctx, validators, db.EngineQuery(map[dbtypes.DBEngineType]string{
 				dbtypes.DBEnginePgsql: `
 					SELECT v.validator_index, v.pubkey
 					FROM validators v
@@ -546,7 +578,7 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 						Name:   services.GlobalBeaconService.GetValidatorName(entry.Index),
 					}
 				}
-				result = model
+				out.Validators = model
 			}
 		}
 	case "addresses":
@@ -562,7 +594,7 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 			if err == nil && len(addressBytes) == 20 {
 				// Try to get from DB first
 				account, _ := db.GetElAccountByAddress(ctx, addressBytes)
-				result = &[]models.SearchAheadAddressResult{
+				out.Addresses = []models.SearchAheadAddressResult{
 					{
 						Address:    fmt.Sprintf("0x%x", addressBytes),
 						IsContract: account != nil && account.IsContract,
@@ -573,7 +605,7 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 		} else if len(search) >= 2 && len(search) < 40 {
 			// Search by address prefix in DB
 			addresses := &dbtypes.SearchAheadAddressResult{}
-			err = db.ReaderDb.Select(addresses, db.EngineQuery(map[dbtypes.DBEngineType]string{
+			err = db.ReaderDb.SelectContext(ctx, addresses, db.EngineQuery(map[dbtypes.DBEngineType]string{
 				dbtypes.DBEnginePgsql: `
 					SELECT address, is_contract
 					FROM el_accounts
@@ -596,8 +628,54 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 						HasData:    true,
 					}
 				}
-				result = model
+				out.Addresses = model
 			}
+		}
+	case "ens":
+		if len(search) < 2 {
+			break
+		}
+		ensResolver := services.GlobalBeaconService.GetEnsResolver()
+		results := make([]models.SearchAheadEnsResult, 0, 10)
+		seen := make(map[string]struct{}, 10)
+
+		// complete names are forward-resolved (EIP-137) on every configured network
+		if ensNameRE.MatchString(search) {
+			for _, match := range ensResolver.ResolveEnsName(ctx, search) {
+				results = append(results, models.SearchAheadEnsResult{
+					EnsName: utils.FormatGraffitiString(strings.ToLower(search)),
+					Address: strings.ToLower(match.Address.Hex()),
+					Network: match.Network,
+					Local:   match.Local,
+				})
+				seen[strings.ToLower(search)+"\x00"+match.Network] = struct{}{}
+			}
+		}
+
+		// suggest already-known (reverse-resolved) names matching the prefix
+		for _, match := range ensResolver.GetCachedNamesByPrefix(ctx, search, 10) {
+			if _, ok := seen[strings.ToLower(match.Name)+"\x00"+match.Network]; ok {
+				continue
+			}
+			if len(results) >= 10 {
+				break
+			}
+			results = append(results, models.SearchAheadEnsResult{
+				EnsName: utils.FormatGraffitiString(match.Name),
+				Address: strings.ToLower(match.Address.Hex()),
+				Network: match.Network,
+				Local:   match.Local,
+			})
+		}
+
+		for i := range results {
+			addrBytes := common.HexToAddress(results[i].Address).Bytes()
+			account, _ := db.GetElAccountByAddress(ctx, addrBytes)
+			results[i].IsContract = account != nil && account.IsContract
+			results[i].HasData = account != nil && account.ID > 0
+		}
+		if len(results) > 0 {
+			out.Ens = results
 		}
 	case "transactions":
 		if len(search) == 0 {
@@ -614,48 +692,30 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 				if err == nil && len(txs) > 0 {
 					// Use the first (canonical) transaction
 					tx := txs[0]
-					result = &[]models.SearchAheadTransactionResult{
+					out.Transactions = []models.SearchAheadTransactionResult{
 						{
-							TxHash:      fmt.Sprintf("0x%x", txHashBytes),
-							BlockNumber: tx.BlockNumber,
-							Reverted:    tx.Reverted,
+							TxHash:          fmt.Sprintf("0x%x", txHashBytes),
+							BlockNumber:     tx.BlockNumber,
+							Reverted:        txSearchReverted(tx),
+							FrameIncomplete: txSearchFrameIncomplete(tx),
 						},
 					}
 				}
 			}
 		} else if len(search) >= 2 && len(search) < 64 {
-			// Search by transaction hash prefix in DB
-			transactions := &dbtypes.SearchAheadTransactionResult{}
-			err = db.ReaderDb.Select(transactions, db.EngineQuery(map[dbtypes.DBEngineType]string{
-				dbtypes.DBEnginePgsql: `
-					SELECT DISTINCT ON (tx_hash) tx_hash, block_number, reverted
-					FROM el_transactions
-					WHERE ENCODE(tx_hash, 'hex') ILIKE $1
-					ORDER BY tx_hash, block_number DESC
-					LIMIT 10`,
-				dbtypes.DBEngineSqlite: `
-					SELECT t1.tx_hash, t1.block_number, t1.reverted
-					FROM el_transactions t1
-					INNER JOIN (
-						SELECT tx_hash, MAX(block_number) as max_block_number
-						FROM el_transactions
-						WHERE HEX(tx_hash) LIKE UPPER($1)
-						GROUP BY tx_hash
-					) t2 ON t1.tx_hash = t2.tx_hash AND t1.block_number = t2.max_block_number
-					WHERE HEX(t1.tx_hash) LIKE UPPER($1)
-					ORDER BY t1.block_number DESC
-					LIMIT 10`,
-			}), search+"%")
-			if err == nil {
-				model := make([]models.SearchAheadTransactionResult, len(*transactions))
-				for i, entry := range *transactions {
-					model[i] = models.SearchAheadTransactionResult{
-						TxHash:      fmt.Sprintf("0x%x", entry.TxHash),
-						BlockNumber: entry.BlockNumber,
-						Reverted:    entry.Reverted,
+			// Partial hash: resolve via the tx-hash prefix index (the dedicated
+			// tx_hash column index was dropped). Covers prefixes up to 20 hex
+			// chars; the result set is then resolved to currently-stored rows.
+			if blockdb.GlobalBlockDb != nil && blockdb.GlobalBlockDb.SupportsTxHashIndex() {
+				if lo, hi, ok := txHashPrefixBounds(search); ok {
+					uids, lerr := blockdb.GlobalBlockDb.LookupTxHashRange(ctx, lo, hi)
+					if lerr == nil && len(uids) > 0 {
+						txs, terr := db.GetElTransactionsByTxUids(ctx, uids)
+						if terr == nil {
+							out.Transactions = buildTxSearchAheadResults(txs)
+						}
 					}
 				}
-				result = model
 			}
 		}
 	}
@@ -663,5 +723,89 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 	if err != nil {
 		return &searchAheadCached{Err: err.Error()}, cacheTimeout
 	}
-	return &searchAheadCached{Data: result}, cacheTimeout
+	return out, cacheTimeout
+}
+
+// txHashPrefixBounds converts a hex hash prefix (no 0x, up to 20 chars) into the
+// [lo, hi) byte range covering every hash with that prefix. ok is false for an
+// undecodable or all-0xFF prefix.
+func txHashPrefixBounds(hexPrefix string) (lo, hi []byte, ok bool) {
+	p := strings.ToLower(strings.TrimPrefix(hexPrefix, "0x"))
+	if maxLen := 2 * bdbtypes.TxHashPrefixLen; len(p) > maxLen {
+		p = p[:maxLen]
+	}
+
+	loStr, hiStr := p, p
+	if len(p)%2 != 0 {
+		loStr += "0"
+		hiStr += "f"
+	}
+
+	loBytes, err := hex.DecodeString(loStr)
+	if err != nil {
+		return nil, nil, false
+	}
+	hiBytes, err := hex.DecodeString(hiStr)
+	if err != nil {
+		return nil, nil, false
+	}
+	hiBytes = incrementBytes(hiBytes)
+	if hiBytes == nil {
+		return nil, nil, false // all-0xFF prefix
+	}
+	return loBytes, hiBytes, true
+}
+
+// incrementBytes returns b+1 as a big-endian integer, or nil on overflow.
+func incrementBytes(b []byte) []byte {
+	out := make([]byte, len(b))
+	copy(out, b)
+	for i := len(out) - 1; i >= 0; i-- {
+		out[i]++
+		if out[i] != 0 {
+			return out
+		}
+	}
+	return nil
+}
+
+// buildTxSearchAheadResults dedupes resolved transactions by hash (keeping the
+// highest block), capped to 10 search-ahead entries.
+func buildTxSearchAheadResults(txs []*dbtypes.ElTransaction) []models.SearchAheadTransactionResult {
+	seen := make(map[string]int, len(txs))
+	results := make([]models.SearchAheadTransactionResult, 0, 10)
+	for _, tx := range txs {
+		key := string(tx.TxHash)
+		if idx, exists := seen[key]; exists {
+			if tx.BlockNumber > results[idx].BlockNumber {
+				results[idx].BlockNumber = tx.BlockNumber
+				results[idx].Reverted = txSearchReverted(tx)
+				results[idx].FrameIncomplete = txSearchFrameIncomplete(tx)
+			}
+			continue
+		}
+		if len(results) >= 10 {
+			continue
+		}
+		seen[key] = len(results)
+		results = append(results, models.SearchAheadTransactionResult{
+			TxHash:          fmt.Sprintf("0x%x", tx.TxHash),
+			BlockNumber:     tx.BlockNumber,
+			Reverted:        txSearchReverted(tx),
+			FrameIncomplete: txSearchFrameIncomplete(tx),
+		})
+	}
+	return results
+}
+
+// txSearchReverted reports whether a transaction reverted. A frame transaction never
+// does: it reaches the chain only once its validation frames succeed, so a failure
+// status on its row means frames within it failed, which txSearchFrameIncomplete reports.
+func txSearchReverted(tx *dbtypes.ElTransaction) bool {
+	return tx.RevertID > 0 && !dbtypes.IsMultiTarget(tx.TxType)
+}
+
+// txSearchFrameIncomplete reports whether a frame transaction had frames fail.
+func txSearchFrameIncomplete(tx *dbtypes.ElTransaction) bool {
+	return tx.RevertID > 0 && dbtypes.IsMultiTarget(tx.TxType)
 }

@@ -53,55 +53,10 @@ func GetElTokenByContract(ctx context.Context, contract []byte) (*dbtypes.ElToke
 	return token, nil
 }
 
-func GetElTokens(ctx context.Context, offset uint64, limit uint32) ([]*dbtypes.ElToken, uint64, error) {
-	var sql strings.Builder
-	args := []any{}
-
-	fmt.Fprint(&sql, `
-	WITH cte AS (
-		SELECT id, contract, token_type, name, symbol, decimals, flags, metadata_uri, name_synced
-		FROM el_tokens
-	)`)
-
-	args = append(args, limit)
-	fmt.Fprintf(&sql, `
-	SELECT
-		count(*) AS id,
-		null AS contract,
-		0 AS token_type,
-		'' AS name,
-		'' AS symbol,
-		0 AS decimals,
-		0 AS flags,
-		'' AS metadata_uri,
-		0 AS name_synced
-	FROM cte
-	UNION ALL SELECT * FROM (
-	SELECT * FROM cte
-	ORDER BY id ASC
-	LIMIT $%v`, len(args))
-
-	if offset > 0 {
-		args = append(args, offset)
-		fmt.Fprintf(&sql, " OFFSET $%v", len(args))
-	}
-	fmt.Fprint(&sql, ") AS t1")
-
-	tokens := []*dbtypes.ElToken{}
-	err := ReaderDb.SelectContext(ctx, &tokens, sql.String(), args...)
-	if err != nil {
-		logger.Errorf("Error while fetching el tokens: %v", err)
-		return nil, 0, err
-	}
-
-	if len(tokens) == 0 {
-		return []*dbtypes.ElToken{}, 0, nil
-	}
-
-	count := tokens[0].ID
-	return tokens[1:], count, nil
-}
-
+// GetElTokensFiltered returns tokens matching the given filter, paginated and
+// ordered by id ASC. el_tokens is small (~hundreds of thousands of rows) so
+// offset pagination with a total count is acceptable here. The first returned
+// row carries the total count in its ID field.
 func GetElTokensFiltered(ctx context.Context, offset uint64, limit uint32, filter *dbtypes.ElTokenFilter) ([]*dbtypes.ElToken, uint64, error) {
 	var sql strings.Builder
 	args := []any{}
@@ -113,20 +68,22 @@ func GetElTokensFiltered(ctx context.Context, offset uint64, limit uint32, filte
 	`)
 
 	filterOp := "WHERE"
-	if len(filter.Contract) > 0 {
-		args = append(args, filter.Contract)
-		fmt.Fprintf(&sql, " %v contract = $%v", filterOp, len(args))
-		filterOp = "AND"
-	}
-	if filter.Name != "" {
-		args = append(args, "%"+filter.Name+"%")
-		fmt.Fprintf(&sql, " %v name LIKE $%v", filterOp, len(args))
-		filterOp = "AND"
-	}
-	if filter.Symbol != "" {
-		args = append(args, "%"+filter.Symbol+"%")
-		fmt.Fprintf(&sql, " %v symbol LIKE $%v", filterOp, len(args))
-		filterOp = "AND"
+	if filter != nil {
+		if len(filter.Contract) > 0 {
+			args = append(args, filter.Contract)
+			fmt.Fprintf(&sql, " %v contract = $%v", filterOp, len(args))
+			filterOp = "AND"
+		}
+		if filter.Name != "" {
+			args = append(args, "%"+filter.Name+"%")
+			fmt.Fprintf(&sql, " %v name LIKE $%v", filterOp, len(args))
+			filterOp = "AND"
+		}
+		if filter.Symbol != "" {
+			args = append(args, "%"+filter.Symbol+"%")
+			fmt.Fprintf(&sql, " %v symbol LIKE $%v", filterOp, len(args))
+			filterOp = "AND"
+		}
 	}
 
 	fmt.Fprint(&sql, ")")
@@ -176,11 +133,6 @@ func UpdateElToken(ctx context.Context, dbTx *sqlx.Tx, token *dbtypes.ElToken) e
 	return err
 }
 
-func DeleteElToken(ctx context.Context, dbTx *sqlx.Tx, id uint64) error {
-	_, err := dbTx.ExecContext(ctx, "DELETE FROM el_tokens WHERE id = $1", id)
-	return err
-}
-
 // GetElTokensByContracts retrieves multiple tokens by their contract addresses in a single query.
 // Returns a map from contract address (as hex string) to token for efficient lookup.
 func GetElTokensByContracts(ctx context.Context, contracts [][]byte) (map[string]*dbtypes.ElToken, error) {
@@ -193,12 +145,9 @@ func GetElTokensByContracts(ctx context.Context, contracts [][]byte) (map[string
 
 	fmt.Fprint(&sql, "SELECT id, contract, token_type, name, symbol, decimals, flags, metadata_uri, name_synced FROM el_tokens WHERE contract IN (")
 	for i, contract := range contracts {
-		if i > 0 {
-			fmt.Fprint(&sql, ", ")
-		}
-		fmt.Fprintf(&sql, "$%d", i+1)
 		args[i] = contract
 	}
+	appendDollarPlaceholders(&sql, 1, len(contracts), ", ")
 	fmt.Fprint(&sql, ")")
 
 	tokens := []*dbtypes.ElToken{}
@@ -211,9 +160,7 @@ func GetElTokensByContracts(ctx context.Context, contracts [][]byte) (map[string
 	// Build map from contract to token
 	result := make(map[string]*dbtypes.ElToken, len(tokens))
 	for _, token := range tokens {
-		// Use hex string of contract address as key for efficient lookup
-		key := fmt.Sprintf("%x", token.Contract)
-		result[key] = token
+		result[byteSliceMapKey(token.Contract)] = token
 	}
 	return result, nil
 }
@@ -229,12 +176,9 @@ func GetElTokensByIDs(ctx context.Context, ids []uint64) ([]*dbtypes.ElToken, er
 
 	fmt.Fprint(&sql, "SELECT id, contract, token_type, name, symbol, decimals, flags, metadata_uri, name_synced FROM el_tokens WHERE id IN (")
 	for i, id := range ids {
-		if i > 0 {
-			fmt.Fprint(&sql, ", ")
-		}
-		fmt.Fprintf(&sql, "$%d", i+1)
 		args[i] = id
 	}
+	appendDollarPlaceholders(&sql, 1, len(ids), ", ")
 	fmt.Fprint(&sql, ")")
 
 	tokens := []*dbtypes.ElToken{}

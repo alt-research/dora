@@ -8,11 +8,11 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethpandaops/dora/clients/consensus"
 	"github.com/ethpandaops/dora/db"
@@ -21,6 +21,7 @@ import (
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types/models"
 	"github.com/ethpandaops/dora/utils"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -64,6 +65,8 @@ func IndexData(w http.ResponseWriter, r *http.Request) {
 		handlePageError(w, r, pageError)
 		return
 	}
+	// stamp live server time outside of cached page data so clients can correct local clock drift
+	w.Header().Set("X-Server-Time", strconv.FormatInt(time.Now().UnixMilli(), 10))
 	w.Header().Set("Content-Type", "application/json")
 	err := json.NewEncoder(w).Encode(pageData)
 	if err != nil {
@@ -106,6 +109,7 @@ func buildIndexPageData(ctx context.Context) (*models.IndexPageData, time.Durati
 
 	finalizedEpoch, _ := chainState.GetFinalizedCheckpoint()
 	justifiedEpoch, _ := chainState.GetJustifiedCheckpoint()
+	safeSlot, safeRoot, lastFastConfirmation := chainState.GetFastConfirmedBlock()
 
 	syncState := dbtypes.IndexerSyncState{}
 	db.GetExplorerState(ctx, "indexer.syncstate", &syncState)
@@ -121,14 +125,17 @@ func buildIndexPageData(ctx context.Context) (*models.IndexPageData, time.Durati
 		DepositContract:       common.Address(specs.DepositContractAddress).String(),
 		ShowSyncingMessage:    !isSynced,
 		SlotsPerEpoch:         specs.SlotsPerEpoch,
-		SecondsPerSlot:        uint64(specs.SecondsPerSlot),
-		SecondsPerEpoch:       uint64(specs.SecondsPerSlot * specs.SlotsPerEpoch),
+		SlotDurationMs:        uint64(chainState.GetCurrentSlotDuration().Milliseconds()),
+		EpochDurationMs:       uint64(chainState.GetCurrentSlotDuration().Milliseconds()) * specs.SlotsPerEpoch,
 		CurrentEpoch:          uint64(currentEpoch),
 		CurrentFinalizedEpoch: int64(finalizedEpoch),
 		CurrentJustifiedEpoch: int64(justifiedEpoch),
 		CurrentSlot:           uint64(currentSlot),
 		CurrentScheduledCount: specs.SlotsPerEpoch - uint64(currentSlotIndex),
 		CurrentEpochProgress:  float64(100) * float64(currentSlotIndex) / float64(specs.SlotsPerEpoch),
+		FcrEnabled:            !lastFastConfirmation.IsZero(),
+		SafeSlot:              uint64(safeSlot),
+		SafeRoot:              safeRoot[:],
 	}
 	if utils.Config.Chain.DisplayName != "" {
 		pageData.NetworkName = utils.Config.Chain.DisplayName
@@ -147,35 +154,26 @@ func buildIndexPageData(ctx context.Context) (*models.IndexPageData, time.Durati
 	pageData.ExitingValidatorCount = exitQueueLength
 
 	if specs.ElectraForkEpoch != nil && *specs.ElectraForkEpoch <= uint64(currentEpoch) {
-		// electra deposit queue
-		depositQueue := services.GlobalBeaconService.GetBeaconIndexer().GetLatestDepositQueue(nil)
-		if depositQueue != nil {
-			depositAmount := phase0.Gwei(0)
-			validatorCount := uint64(0)
-
-			newValidators := map[phase0.BLSPubKey]interface{}{}
-			for _, deposit := range depositQueue {
-				depositAmount += deposit.Amount
-				_, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(deposit.Pubkey)
-				if !found {
-					_, isNew := newValidators[deposit.Pubkey]
-					if !isNew {
-						newValidators[deposit.Pubkey] = nil
-						validatorCount++
-					}
-				}
-			}
-
-			pageData.EnteringValidatorCount += validatorCount
-			pageData.EnteringEtherAmount = uint64(depositAmount)
-			pageData.EtherChurnPerEpoch = chainState.GetActivationExitChurnLimit(pageData.TotalEligibleEther)
+		// electra deposit queue - use the shared indexed queue so the entering counts match
+		// the deposits page (TotalNew counts projected validators that the raw queue does not).
+		headBlock := services.GlobalBeaconService.GetBeaconIndexer().GetCanonicalHead(nil)
+		queuedDeposits := services.GlobalBeaconService.GetIndexedDepositQueue(ctx, headBlock)
+		if queuedDeposits != nil {
+			pageData.EnteringValidatorCount = queuedDeposits.TotalNew
+			pageData.EnteringEtherAmount = uint64(queuedDeposits.TotalGwei)
+			// Deposits consume the activation-only churn budget from Gloas on (EIP-8061).
+			pageData.EtherChurnPerEpoch = chainState.GetActivationChurnLimit(currentEpoch, pageData.TotalEligibleEther)
 			pageData.EtherChurnPerDay = pageData.EtherChurnPerEpoch * 225
 
-			depositQueueTime := float64(depositAmount) / float64(pageData.EtherChurnPerDay)
-			if depositQueueTime > 0 {
-				depositQueueDays, depositQueueFractionalDays := math.Modf(depositQueueTime)
-				depositQueueHours := int(depositQueueFractionalDays * 24)
-				pageData.NewDepositProcessAfter = fmt.Sprintf("%d days and %d hours", int(depositQueueDays), depositQueueHours)
+			// QueueEstimation is the epoch the queue is fully processed; render the remaining
+			// time as a coarse "X days and Y hours" string (0 for an empty/all-postponed queue).
+			if queuedDeposits.QueueEstimation > 0 {
+				depositQueueTime := time.Until(chainState.EpochToTime(queuedDeposits.QueueEstimation))
+				if depositQueueTime > 0 {
+					depositQueueDays := int(depositQueueTime.Hours()) / 24
+					depositQueueHours := int(depositQueueTime.Hours()) % 24
+					pageData.NewDepositProcessAfter = fmt.Sprintf("%d days and %d hours", depositQueueDays, depositQueueHours)
+				}
 			}
 		}
 	} else {
@@ -290,14 +288,9 @@ func buildIndexPageData(ctx context.Context) (*models.IndexPageData, time.Durati
 			ForkDigest: forkDigest[:],
 		})
 	}
-
-	// Add Gloas fork (EIP-7732 ePBS)
 	if specs.GloasForkEpoch != nil && *specs.GloasForkEpoch < uint64(18446744073709551615) {
-		currentBlobParams := &consensus.BlobScheduleEntry{
-			Epoch:            *specs.ElectraForkEpoch,
-			MaxBlobsPerBlock: specs.MaxBlobsPerBlockElectra,
-		}
-		forkDigest := chainState.GetForkDigest(specs.GloasForkVersion, currentBlobParams)
+		blobParams := chainState.GetBlobScheduleForEpoch(phase0.Epoch(*specs.GloasForkEpoch))
+		forkDigest := chainState.GetForkDigest(specs.GloasForkVersion, blobParams)
 		pageData.NetworkForks = append(pageData.NetworkForks, &models.IndexPageDataForks{
 			Name:       "Gloas",
 			Epoch:      *specs.GloasForkEpoch,
@@ -309,93 +302,59 @@ func buildIndexPageData(ctx context.Context) (*models.IndexPageData, time.Durati
 		})
 	}
 
-	// Add Heze fork (EIP-7805 FOCIL)
-	// Support both HEZE_FORK_EPOCH and EIP7805_FORK_EPOCH naming
-	hezeForkEpoch := specs.HezeForkEpoch
-	if hezeForkEpoch == nil {
-		hezeForkEpoch = specs.EIP7805ForkEpoch
-	}
-	hezeForkVersion := specs.HezeForkVersion
-	if hezeForkVersion == [4]byte{} {
-		hezeForkVersion = specs.EIP7805ForkVersion
-	}
-	if hezeForkEpoch != nil && *hezeForkEpoch < uint64(18446744073709551615) {
-		currentBlobParams := &consensus.BlobScheduleEntry{
-			Epoch:            *specs.ElectraForkEpoch,
-			MaxBlobsPerBlock: specs.MaxBlobsPerBlockElectra,
-		}
-		forkDigest := chainState.GetForkDigest(hezeForkVersion, currentBlobParams)
+	if specs.HezeForkEpoch != nil && *specs.HezeForkEpoch < uint64(18446744073709551615) {
+		blobParams := chainState.GetBlobScheduleForEpoch(phase0.Epoch(*specs.HezeForkEpoch))
+		forkDigest := chainState.GetForkDigest(specs.HezeForkVersion, blobParams)
 		pageData.NetworkForks = append(pageData.NetworkForks, &models.IndexPageDataForks{
 			Name:       "Heze",
-			Epoch:      *hezeForkEpoch,
-			Version:    hezeForkVersion[:],
-			Time:       uint64(chainState.EpochToTime(phase0.Epoch(*hezeForkEpoch)).Unix()),
-			Active:     uint64(currentEpoch) >= *hezeForkEpoch,
+			Epoch:      *specs.HezeForkEpoch,
+			Version:    specs.HezeForkVersion[:],
+			Time:       uint64(chainState.EpochToTime(phase0.Epoch(*specs.HezeForkEpoch)).Unix()),
+			Active:     uint64(currentEpoch) >= *specs.HezeForkEpoch,
 			Type:       "consensus",
 			ForkDigest: forkDigest[:],
 		})
 	}
 
-	// Add BPO forks from BLOB_SCHEDULE
-	elBlobSchedule := services.GlobalBeaconService.GetExecutionChainState().GetFullBlobSchedule()
-	if len(elBlobSchedule) > 0 {
-		// get blob schedule from el config (we have the full blob schedule available)
-		bpoIdx := 0
-		for _, blobSchedule := range elBlobSchedule {
-			if !blobSchedule.IsBpo {
-				continue
-			}
+	if specs.PqForkEpoch != nil && *specs.PqForkEpoch < uint64(18446744073709551615) {
+		blobParams := chainState.GetBlobScheduleForEpoch(phase0.Epoch(*specs.PqForkEpoch))
+		forkDigest := chainState.GetForkDigest(specs.PqForkVersion, blobParams)
+		pageData.NetworkForks = append(pageData.NetworkForks, &models.IndexPageDataForks{
+			Name:       "PQ",
+			Epoch:      *specs.PqForkEpoch,
+			Version:    specs.PqForkVersion[:],
+			Time:       uint64(chainState.EpochToTime(phase0.Epoch(*specs.PqForkEpoch)).Unix()),
+			Active:     uint64(currentEpoch) >= *specs.PqForkEpoch,
+			Type:       "consensus",
+			ForkDigest: forkDigest[:],
+		})
+	}
 
-			bpoIdx++
+	// Add BPO forks (from el genesis config if available, cl BLOB_SCHEDULE otherwise)
+	for _, bpoFork := range services.GlobalBeaconService.GetBpoForks() {
+		pageData.NetworkForks = append(pageData.NetworkForks, &models.IndexPageDataForks{
+			Name:             bpoFork.Name,
+			Epoch:            uint64(bpoFork.Epoch),
+			Version:          nil, // BPO forks don't have fork versions
+			Time:             uint64(bpoFork.Time.Unix()),
+			Active:           currentEpoch >= bpoFork.Epoch,
+			Type:             "bpo",
+			MaxBlobsPerBlock: &bpoFork.MaxBlobsPerBlock,
+			ForkDigest:       bpoFork.ForkDigest[:],
+		})
+	}
 
-			bpoEpoch := phase0.Epoch(0)
-			bpoTime := blobSchedule.Timestamp
-			if blobSchedule.Timestamp.After(networkGenesis.GenesisTime) {
-				bpoEpoch = chainState.EpochOfSlot(chainState.TimeToSlot(blobSchedule.Timestamp))
-			} else {
-				bpoTime = networkGenesis.GenesisTime
-			}
-
-			forkVersion := chainState.GetForkVersionAtEpoch(bpoEpoch)
-			blobParams := &consensus.BlobScheduleEntry{
-				Epoch:            uint64(bpoEpoch),
-				MaxBlobsPerBlock: blobSchedule.Schedule.Max,
-			}
-			forkDigest := chainState.GetForkDigest(forkVersion, blobParams)
-
-			pageData.NetworkForks = append(pageData.NetworkForks, &models.IndexPageDataForks{
-				Name:             fmt.Sprintf("BPO%d", bpoIdx),
-				Epoch:            uint64(bpoEpoch),
-				Version:          nil,
-				Time:             uint64(bpoTime.Unix()),
-				Active:           currentEpoch >= bpoEpoch,
-				Type:             "bpo",
-				MaxBlobsPerBlock: &blobSchedule.Schedule.Max,
-				ForkDigest:       forkDigest[:],
-			})
-		}
-	} else {
-		// get blob schedule from cl specs (no el config available, so we only get the deduplicated blob schedule from the cl specs)
-		for i, blobSchedule := range specs.BlobSchedule {
-			// BPO forks use the fork version that's active at the time of BPO activation
-			forkVersion := chainState.GetForkVersionAtEpoch(phase0.Epoch(blobSchedule.Epoch))
-			blobParams := &consensus.BlobScheduleEntry{
-				Epoch:            blobSchedule.Epoch,
-				MaxBlobsPerBlock: blobSchedule.MaxBlobsPerBlock,
-			}
-			forkDigest := chainState.GetForkDigest(forkVersion, blobParams)
-
-			pageData.NetworkForks = append(pageData.NetworkForks, &models.IndexPageDataForks{
-				Name:             fmt.Sprintf("BPO%d", i+1),
-				Epoch:            blobSchedule.Epoch,
-				Version:          nil, // BPO forks don't have fork versions
-				Time:             uint64(chainState.EpochToTime(phase0.Epoch(blobSchedule.Epoch)).Unix()),
-				Active:           uint64(currentEpoch) >= blobSchedule.Epoch,
-				Type:             "bpo",
-				MaxBlobsPerBlock: &blobSchedule.MaxBlobsPerBlock,
-				ForkDigest:       forkDigest[:],
-			})
-		}
+	// Add EL-only forks (EL fork scheduled while its CL counterpart is not)
+	for _, elFork := range services.GlobalBeaconService.GetElOnlyForks() {
+		pageData.NetworkForks = append(pageData.NetworkForks, &models.IndexPageDataForks{
+			Name:       elFork.Name,
+			Epoch:      uint64(elFork.Epoch),
+			Version:    nil, // the CL fork version does not change
+			Time:       uint64(elFork.Time.Unix()),
+			Active:     currentEpoch >= elFork.Epoch,
+			Type:       "execution",
+			ForkDigest: elFork.ForkDigest[:],
+		})
 	}
 
 	// Sort all forks by epoch
@@ -435,6 +394,19 @@ func buildIndexPageRecentEpochsData(ctx context.Context, pageData *models.IndexP
 		if specs.SlotsPerEpoch > 0 {
 			proposalParticipation = float64(epochData.BlockCount) * 100.0 / float64(specs.SlotsPerEpoch)
 		}
+
+		// Pre-ePBS the execution payload is bundled inside the beacon block, so every
+		// canonical block implicitly carries a payload. Post-ePBS (EIP-7732) payloads are
+		// revealed separately and may be missing, so use the dedicated payload count.
+		payloadCount := uint64(epochData.BlockCount)
+		if chainState.IsEip7732Enabled(phase0.Epoch(epochData.Epoch)) {
+			payloadCount = epochData.PayloadCount
+		}
+		payloadParticipation := float64(0)
+		if specs.SlotsPerEpoch > 0 {
+			payloadParticipation = float64(payloadCount) * 100.0 / float64(specs.SlotsPerEpoch)
+		}
+
 		pageData.RecentEpochs = append(pageData.RecentEpochs, &models.IndexPageDataEpochs{
 			Epoch:                 epochData.Epoch,
 			Ts:                    chainState.EpochToTime(phase0.Epoch(epochData.Epoch)),
@@ -446,9 +418,26 @@ func buildIndexPageRecentEpochsData(ctx context.Context, pageData *models.IndexP
 			BlockCount:            uint64(epochData.BlockCount),
 			SlotsPerEpoch:         specs.SlotsPerEpoch,
 			ProposalParticipation: proposalParticipation,
+			PayloadCount:          payloadCount,
+			PayloadParticipation:  payloadParticipation,
 		})
 	}
 	pageData.RecentEpochCount = uint64(len(pageData.RecentEpochs))
+}
+
+// resolveBuildSource maps a db builder index (-1 = self-built) to the model fields
+// driving the proposer build-source icon (house / hard-hat), matching the slots page.
+func resolveBuildSource(dbBuilderIndex int64) (hasBuilder bool, builderIndex uint64, builderName string, builderURL string) {
+	if dbBuilderIndex == -1 {
+		return true, math.MaxUint64, "", ""
+	}
+	if dbBuilderIndex < 0 {
+		return false, 0, "", ""
+	}
+	builderIndex = uint64(dbBuilderIndex)
+	builderName = services.GlobalBeaconService.GetValidatorName(builderIndex | services.BuilderIndexFlag)
+	builderURL = services.GlobalBeaconService.GetBuilderURL(builderIndex)
+	return true, builderIndex, builderName, builderURL
 }
 
 func buildIndexPageRecentBlocksData(ctx context.Context, pageData *models.IndexPageData, recentBlockCount int) {
@@ -470,15 +459,25 @@ func buildIndexPageRecentBlocksData(ctx context.Context, pageData *models.IndexP
 		if blockData == nil {
 			continue
 		}
-		blockModel := &models.IndexPageDataBlocks{
-			Epoch:        uint64(chainState.EpochOfSlot(phase0.Slot(blockData.Slot))),
-			Slot:         blockData.Slot,
-			Ts:           chainState.SlotToTime(phase0.Slot(blockData.Slot)),
-			Proposer:     blockData.Proposer,
-			ProposerName: services.GlobalBeaconService.GetValidatorName(blockData.Proposer),
-			Status:       uint64(blockData.Status),
-			BlockRoot:    blockData.Root,
+
+		epoch := chainState.EpochOfSlot(phase0.Slot(blockData.Slot))
+
+		payloadStatus := blockData.PayloadStatus
+		if !chainState.IsEip7732Enabled(epoch) {
+			payloadStatus = dbtypes.PayloadStatusCanonical
 		}
+
+		blockModel := &models.IndexPageDataBlocks{
+			Epoch:         uint64(epoch),
+			Slot:          blockData.Slot,
+			Ts:            chainState.SlotToTime(phase0.Slot(blockData.Slot)),
+			Proposer:      blockData.Proposer,
+			ProposerName:  services.GlobalBeaconService.GetValidatorNameAt(blockData.Proposer, phase0.Slot(blockData.Slot)),
+			Status:        uint8(blockData.Status),
+			PayloadStatus: uint8(payloadStatus),
+			BlockRoot:     blockData.Root,
+		}
+		blockModel.HasBuilder, blockModel.BuilderIndex, blockModel.BuilderName, blockModel.BuilderURL = resolveBuildSource(blockData.BuilderIndex)
 		if blockData.EthBlockNumber != nil {
 			blockModel.WithEthBlock = true
 			blockModel.EthBlock = *blockData.EthBlockNumber
@@ -500,6 +499,8 @@ func buildIndexPageRecentSlotsData(ctx context.Context, pageData *models.IndexPa
 	}
 
 	chainState := services.GlobalBeaconService.GetChainState()
+	safeSlot, _, lastFastConfirmation := chainState.GetFastConfirmedBlock()
+	fcrEnabled := !lastFastConfirmation.IsZero()
 
 	// load slots
 	pageData.RecentSlots = make([]*models.IndexPageDataSlots, 0)
@@ -509,22 +510,39 @@ func buildIndexPageRecentSlotsData(ctx context.Context, pageData *models.IndexPa
 	blockCount := uint64(0)
 	openForks := map[int][]byte{}
 	maxOpenFork := 0
+	upgrades := services.GlobalBeaconService.GetUpgradeWindows(ctx, lastSlot, uint64(firstSlot), nil)
+
 	for slotIdx := int64(firstSlot); slotIdx >= int64(lastSlot); slotIdx-- {
 		slot := uint64(slotIdx)
 		for dbIdx < dbCnt && dbSlots[dbIdx] != nil && dbSlots[dbIdx].Slot == slot {
 			dbSlot := dbSlots[dbIdx]
 			dbIdx++
 
+			epoch := chainState.EpochOfSlot(phase0.Slot(dbSlot.Slot))
+
+			payloadStatus := dbSlot.PayloadStatus
+			if !chainState.IsEip7732Enabled(phase0.Epoch(epoch)) {
+				payloadStatus = dbtypes.PayloadStatusCanonical
+			}
+
 			slotData := &models.IndexPageDataSlots{
-				Slot:         slot,
-				Epoch:        uint64(chainState.EpochOfSlot(phase0.Slot(dbSlot.Slot))),
-				Ts:           chainState.SlotToTime(phase0.Slot(slot)),
-				Status:       uint64(dbSlot.Status),
-				Proposer:     dbSlot.Proposer,
-				ProposerName: services.GlobalBeaconService.GetValidatorName(dbSlot.Proposer),
-				BlockRoot:    dbSlot.Root,
-				ParentRoot:   dbSlot.ParentRoot,
-				ForkGraph:    make([]*models.IndexPageDataForkGraph, 0),
+				Slot:          slot,
+				Epoch:         uint64(epoch),
+				Ts:            chainState.SlotToTime(phase0.Slot(slot)),
+				Status:        uint8(dbSlot.Status),
+				PayloadStatus: uint8(payloadStatus),
+				Safe:          fcrEnabled && dbSlot.Status == dbtypes.Canonical && slot <= uint64(safeSlot),
+				Proposer:      dbSlot.Proposer,
+				ProposerName:  services.GlobalBeaconService.GetValidatorNameAt(dbSlot.Proposer, phase0.Slot(slot)),
+				BlockRoot:     dbSlot.Root,
+				ParentRoot:    dbSlot.ParentRoot,
+				ForkGraph:     make([]*models.IndexPageDataForkGraph, 0),
+			}
+			if dbSlot.Status > 0 {
+				slotData.HasBuilder, slotData.BuilderIndex, slotData.BuilderName, slotData.BuilderURL = resolveBuildSource(dbSlot.BuilderIndex)
+			}
+			if dbSlot.Status == dbtypes.Missing || dbSlot.Status == dbtypes.Orphaned {
+				slotData.UpgradeLink, slotData.UpgradeTitle, slotData.UpgradeIcon = upgrades.Marker(slot, dbSlot.Proposer)
 			}
 			pageData.RecentSlots = append(pageData.RecentSlots, slotData)
 			blockCount++
@@ -536,7 +554,7 @@ func buildIndexPageRecentSlotsData(ctx context.Context, pageData *models.IndexPa
 		}
 	}
 	pageData.RecentSlotCount = uint64(blockCount)
-	pageData.ForkTreeWidth = (maxOpenFork * 20) + 20
+	pageData.ForkTreeWidth = int32((maxOpenFork * 20) + 20)
 }
 
 func buildIndexPageSlotGraph(slotData *models.IndexPageDataSlots, maxOpenFork *int, openForks map[int][]byte) {
@@ -551,15 +569,22 @@ func buildIndexPageSlotGraph(slotData *models.IndexPageDataSlots, maxOpenFork *i
 		} else {
 			for graphCount <= forkIdx {
 				forkGraph = &models.IndexPageDataForkGraph{
-					Index: graphCount,
-					Left:  10 + (graphCount * 20),
-					Tiles: map[string]bool{},
+					Index: int32(graphCount),
+					Left:  int32(10 + (graphCount * 20)),
+					Tiles: make([]string, 0),
 				}
 				slotData.ForkGraph = append(slotData.ForkGraph, forkGraph)
 				graphCount++
 			}
 		}
 		return forkGraph
+	}
+
+	addTile := func(forkGraph *models.IndexPageDataForkGraph, tile string) {
+		if slices.Contains(forkGraph.Tiles, tile) {
+			return
+		}
+		forkGraph.Tiles = append(forkGraph.Tiles, tile)
 	}
 
 	for forkIdx := 0; forkIdx < *maxOpenFork; forkIdx++ {
@@ -570,7 +595,7 @@ func buildIndexPageSlotGraph(slotData *models.IndexPageDataSlots, maxOpenFork *i
 			}
 			continue
 		} else {
-			forkGraph.Tiles["vline"] = true
+			addTile(forkGraph, "vline")
 			if bytes.Equal(openForks[forkIdx], slotData.BlockRoot) {
 				if forkGraphIdx != -1 {
 					continue
@@ -585,14 +610,14 @@ func buildIndexPageSlotGraph(slotData *models.IndexPageDataSlots, maxOpenFork *i
 					for idx := forkIdx + 1; idx <= targetIdx; idx++ {
 						splitGraph := getForkGraph(slotData, idx)
 						if idx == targetIdx {
-							splitGraph.Tiles["tline"] = true
-							splitGraph.Tiles["lline"] = true
-							splitGraph.Tiles["fork"] = true
+							addTile(splitGraph, "tline")
+							addTile(splitGraph, "lline")
+							addTile(splitGraph, "fork")
 						} else {
-							splitGraph.Tiles["hline"] = true
+							addTile(splitGraph, "hline")
 						}
 					}
-					forkGraph.Tiles["rline"] = true
+					addTile(forkGraph, "rline")
 					openForks[targetIdx] = nil
 				}
 			}
@@ -607,6 +632,6 @@ func buildIndexPageSlotGraph(slotData *models.IndexPageDataSlots, maxOpenFork *i
 		openForks[freeForkIdx] = slotData.ParentRoot
 		forkGraph := getForkGraph(slotData, freeForkIdx)
 		forkGraph.Block = true
-		forkGraph.Tiles["bline"] = true
+		addTile(forkGraph, "bline")
 	}
 }

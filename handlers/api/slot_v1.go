@@ -1,9 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
+	"github.com/ethpandaops/go-eth2-client/spec/pq"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +18,54 @@ import (
 	"github.com/sirupsen/logrus"
 )
 
+// parseSlotOrHashFilter parses a "slotOrHash" path parameter (slot number or
+// 0x-prefixed 32-byte block root) into a BlockFilter with WithOrphaned=1.
+// Returns nil after writing a 400 response when the value can't be parsed.
+// Callers can layer extra filter fields (WithMissing, BuilderIndex, ...) on
+// top of the returned filter as needed.
+func parseSlotOrHashFilter(w http.ResponseWriter, slotOrHash string) *dbtypes.BlockFilter {
+	if strings.HasPrefix(slotOrHash, "0x") && len(slotOrHash) == 66 {
+		rootBytes, err := hex.DecodeString(strings.TrimPrefix(slotOrHash, "0x"))
+		if err != nil {
+			http.Error(w, `{"status": "ERROR: invalid root format"}`, http.StatusBadRequest)
+			return nil
+		}
+		return &dbtypes.BlockFilter{
+			BlockRoot:    rootBytes,
+			WithOrphaned: 1,
+		}
+	}
+	slot, err := strconv.ParseUint(slotOrHash, 10, 64)
+	if err != nil {
+		http.Error(w, `{"status": "ERROR: invalid slot number or root format"}`, http.StatusBadRequest)
+		return nil
+	}
+	return &dbtypes.BlockFilter{
+		Slot:         &slot,
+		WithOrphaned: 1,
+	}
+}
+
+// resolveSlotOrHash parses a "slotOrHash" path parameter and returns the
+// matching canonical/orphaned slot record. Returns nil after writing the
+// appropriate JSON error response when the value can't be parsed (400) or no
+// block is found (404). Shared by all /v1/slot/{slotOrHash}/... endpoints
+// that only make sense when an actual block exists.
+func resolveSlotOrHash(ctx context.Context, w http.ResponseWriter, slotOrHash string) *dbtypes.Slot {
+	filter := parseSlotOrHashFilter(w, slotOrHash)
+	if filter == nil {
+		return nil
+	}
+
+	assignedSlots := services.GlobalBeaconService.GetDbBlocksByFilter(ctx, filter, 0, 1, 0)
+	if len(assignedSlots) == 0 || assignedSlots[0].Block == nil {
+		http.Error(w, `{"status": "ERROR: slot not found"}`, http.StatusNotFound)
+		return nil
+	}
+
+	return assignedSlots[0].Block
+}
+
 // APISlotResponse represents the response for slot information
 type APISlotResponse struct {
 	Status string       `json:"status"`
@@ -22,31 +74,41 @@ type APISlotResponse struct {
 
 // APISlotData represents detailed slot information
 type APISlotData struct {
-	AttestationsCount          uint64  `json:"attestationscount"`
-	AttesterSlashingsCount     uint64  `json:"attesterslashingscount"`
-	BlockRoot                  string  `json:"blockroot"`
-	DepositsCount              uint64  `json:"depositscount"`
-	Epoch                      uint64  `json:"epoch"`
-	ExecBaseFeePerGas          uint64  `json:"exec_base_fee_per_gas"`
-	ExecBlockHash              string  `json:"exec_block_hash"`
-	ExecBlockNumber            uint64  `json:"exec_block_number"`
-	ExecExtraData              string  `json:"exec_extra_data"`
-	ExecFeeRecipient           string  `json:"exec_fee_recipient"`
-	ExecGasLimit               uint64  `json:"exec_gas_limit"`
-	ExecGasUsed                uint64  `json:"exec_gas_used"`
-	ExecTransactionsCount      uint64  `json:"exec_transactions_count"`
-	Graffiti                   string  `json:"graffiti"`
-	GraffitiText               string  `json:"graffiti_text"`
-	ParentRoot                 string  `json:"parentroot"`
-	Proposer                   uint64  `json:"proposer"`
-	ProposerSlashingsCount     uint64  `json:"proposerslashingscount"`
-	Slot                       uint64  `json:"slot"`
-	StateRoot                  string  `json:"stateroot"`
-	Status                     string  `json:"status"`
-	SyncAggregateParticipation float64 `json:"syncaggregate_participation"`
-	VoluntaryExitsCount        uint64  `json:"voluntaryexitscount"`
-	WithdrawalCount            uint64  `json:"withdrawalcount"`
-	BlobCount                  uint64  `json:"blob_count"`
+	AttestationsCount          uint64         `json:"attestationscount"`
+	AttesterSlashingsCount     uint64         `json:"attesterslashingscount"`
+	BlockRoot                  string         `json:"blockroot"`
+	DepositsCount              uint64         `json:"depositscount"`
+	Epoch                      uint64         `json:"epoch"`
+	ExecBaseFeePerGas          uint64         `json:"exec_base_fee_per_gas"`
+	ExecBlockHash              string         `json:"exec_block_hash"`
+	ExecBlockNumber            uint64         `json:"exec_block_number"`
+	ExecExtraData              string         `json:"exec_extra_data"`
+	ExecFeeRecipient           string         `json:"exec_fee_recipient"`
+	ExecGasLimit               uint64         `json:"exec_gas_limit"`
+	ExecGasUsed                uint64         `json:"exec_gas_used"`
+	ExecTransactionsCount      uint64         `json:"exec_transactions_count"`
+	Graffiti                   string         `json:"graffiti"`
+	GraffitiText               string         `json:"graffiti_text"`
+	ParentRoot                 string         `json:"parentroot"`
+	Proposer                   uint64         `json:"proposer"`
+	ProposerSlashingsCount     uint64         `json:"proposerslashingscount"`
+	Slot                       uint64         `json:"slot"`
+	StateRoot                  string         `json:"stateroot"`
+	Status                     string         `json:"status"`
+	SyncAggregateParticipation float64        `json:"syncaggregate_participation"`
+	VoluntaryExitsCount        uint64         `json:"voluntaryexitscount"`
+	WithdrawalCount            uint64         `json:"withdrawalcount"`
+	BlobCount                  uint64         `json:"blob_count"`
+	PQ                         *APISlotPQData `json:"pq,omitempty"`
+}
+
+// APISlotPQData represents the post-quantum fields of a pq fork block
+type APISlotPQData struct {
+	XMSSSignature        string `json:"xmss_signature"`
+	XMSSLeafIndex        uint64 `json:"xmss_leaf_index"`
+	VRFLeaf              string `json:"vrf_leaf"`
+	VRFProof             string `json:"vrf_proof"`
+	AttestationProofSize uint64 `json:"attestation_proof_size"`
 }
 
 // APISlotV1 returns information about a specific slot by slot number or block root
@@ -64,44 +126,19 @@ type APISlotData struct {
 func APISlotV1(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	vars := mux.Vars(r)
-	slotOrHash := vars["slotOrHash"]
-
-	var filter *dbtypes.BlockFilter
-
-	// Check if it's a block root (0x-prefixed hex) or slot number
-	if strings.HasPrefix(slotOrHash, "0x") && len(slotOrHash) == 66 {
-		// It's a block root
-		rootStr := strings.TrimPrefix(slotOrHash, "0x")
-		rootBytes, err := hex.DecodeString(rootStr)
-		if err != nil {
-			http.Error(w, `{"status": "ERROR: invalid root format"}`, http.StatusBadRequest)
-			return
-		}
-
-		// Create filter for block root
-		filter = &dbtypes.BlockFilter{
-			BlockRoot:    rootBytes,
-			WithOrphaned: 1, // Include all (canonical + orphaned)
-			WithMissing:  0, // Exclude missing (they don't have roots)
-		}
-	} else {
-		// It's a slot number
-		slot, err := strconv.ParseUint(slotOrHash, 10, 64)
-		if err != nil {
-			http.Error(w, `{"status": "invalid slot number or root format"}`, http.StatusBadRequest)
-			return
-		}
-
-		// Create filter for specific slot
-		filter = &dbtypes.BlockFilter{
-			Slot:         &slot,
-			WithOrphaned: 1, // Include all (canonical + orphaned)
-			WithMissing:  1, // Include missing blocks
-		}
+	filter := parseSlotOrHashFilter(w, mux.Vars(r)["slotOrHash"])
+	if filter == nil {
+		return
+	}
+	// Unlike the other slot endpoints, this one surfaces "Missing" slots when
+	// queried by slot number — there's no block but the assignment still tells
+	// us the proposer. Querying by root never matches a missing slot (no root
+	// exists), so this flag only kicks in for slot-number queries.
+	if filter.Slot != nil {
+		filter.WithMissing = 1
 	}
 
-	// Get slot data using ChainService with filter
+	chainState := services.GlobalBeaconService.GetChainState()
 	assignedSlots := services.GlobalBeaconService.GetDbBlocksByFilter(r.Context(), filter, 0, 1, 0)
 
 	// Handle case where slot is not found
@@ -122,7 +159,7 @@ func APISlotV1(w http.ResponseWriter, r *http.Request) {
 				Slot:     assignedSlot.Slot,
 				Proposer: assignedSlot.Proposer,
 				Status:   "Missing",
-				Epoch:    assignedSlot.Slot / 32, // Slots per epoch
+				Epoch:    uint64(chainState.EpochOfSlot(phase0.Slot(assignedSlot.Slot))),
 			},
 		}
 
@@ -155,7 +192,7 @@ func APISlotV1(w http.ResponseWriter, r *http.Request) {
 		AttesterSlashingsCount:     dbSlot.AttesterSlashingCount,
 		BlockRoot:                  fmt.Sprintf("0x%x", dbSlot.Root),
 		DepositsCount:              dbSlot.DepositCount,
-		Epoch:                      dbSlot.Slot / 32, // Slots per epoch
+		Epoch:                      uint64(chainState.EpochOfSlot(phase0.Slot(dbSlot.Slot))),
 		Graffiti:                   fmt.Sprintf("0x%x", dbSlot.Graffiti),
 		GraffitiText:               dbSlot.GraffitiText,
 		ParentRoot:                 fmt.Sprintf("0x%x", dbSlot.ParentRoot),
@@ -187,6 +224,27 @@ func APISlotV1(w http.ResponseWriter, r *http.Request) {
 	data.ExecGasLimit = dbSlot.EthGasLimit
 	data.ExecGasUsed = dbSlot.EthGasUsed
 	data.ExecBaseFeePerGas = dbSlot.EthBaseFee
+
+	if chainState.IsPqEnabled(chainState.EpochOfSlot(phase0.Slot(dbSlot.Slot))) {
+		blockData, err := services.GlobalBeaconService.GetSlotDetailsByBlockroot(r.Context(), phase0.Root(dbSlot.Root))
+		if err == nil && blockData != nil && blockData.Block != nil && blockData.Block.Version == spec.DataVersionPQ {
+			body := blockData.Block.Message.Body
+			vrfProof := make([]byte, 0, pq.VRFProofLength*32)
+
+			for i := range body.VRFReveal {
+				vrfProof = append(vrfProof, body.VRFReveal[i][:]...)
+			}
+
+			signature := blockData.Block.XMSSSignature
+			data.PQ = &APISlotPQData{
+				XMSSSignature:        fmt.Sprintf("0x%x", signature[:]),
+				XMSSLeafIndex:        uint64(signature.LeafIndex()),
+				VRFLeaf:              fmt.Sprintf("0x%x", body.VRFReveal[0][:]),
+				VRFProof:             fmt.Sprintf("0x%x", vrfProof),
+				AttestationProofSize: uint64(len(body.AttestationProof)),
+			}
+		}
+	}
 
 	response := APISlotResponse{
 		Status: "OK",

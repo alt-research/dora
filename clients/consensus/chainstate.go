@@ -4,17 +4,20 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"math"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/utils"
-	"github.com/ethpandaops/ethwallclock"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 )
 
 type ChainState struct {
+	Wallclock
+
 	specMutex   sync.RWMutex
 	specs       *ChainSpec
 	clientSpecs map[*Client]map[string]interface{}
@@ -22,21 +25,25 @@ type ChainState struct {
 	genesisMutex sync.Mutex
 	genesis      *v1.Genesis
 
-	wallclockMutex sync.Mutex
-	wallclock      *ethwallclock.EthereumBeaconChain
-
 	finalityMutex sync.RWMutex
 	finality      *v1.Finality
 
-	checkpointDispatcher     utils.Dispatcher[*v1.Finality]
-	wallclockEpochDispatcher utils.Dispatcher[*ethwallclock.Epoch]
-	wallclockSlotDispatcher  utils.Dispatcher[*ethwallclock.Slot]
+	fastConfirmationMutex sync.RWMutex
+	fastConfirmedSlot     phase0.Slot
+	fastConfirmedRoot     phase0.Root
+	lastFastConfirmation  time.Time
+
+	checkpointDispatcher utils.Dispatcher[*v1.Finality]
 }
 
 func newChainState() *ChainState {
-	return &ChainState{
+	cs := &ChainState{
 		clientSpecs: make(map[*Client]map[string]interface{}),
 	}
+
+	cs.initWallclock()
+
+	return cs
 }
 
 func (cs *ChainState) setGenesis(genesis *v1.Genesis) error {
@@ -73,12 +80,18 @@ func (cs *ChainState) updateClientSpecs(client *Client, specValues map[string]in
 
 	cs.specs = majoritySpecs
 
+	if err := cs.updateWallclock(); err != nil {
+		client.logger.Warnf("wallclock update failed: %v", err)
+	}
+
 	// Update warnings for all clients against the new majority spec
 	if majoritySpecs != nil {
 		for c, specs := range cs.clientSpecs {
 			warnings := cs.checkClientSpecWarnings(majoritySpecs, specs)
+			c.specsMutex.Lock()
 			c.specWarnings = warnings
 			c.hasBadSpecs = len(warnings) > 0
+			c.specsMutex.Unlock()
 		}
 	}
 
@@ -140,12 +153,43 @@ func (cs *ChainState) computeMajoritySpecs() (*ChainSpec, error) {
 		return nil, nil
 	}
 
+	// A fork that is scheduled on some clients wins over clients reporting it unscheduled,
+	// as those are most likely running a release that predates the fork schedule. Values
+	// bound to such a fork are therefore only taken from clients that have it scheduled.
+	forkEpochKeys := specForkEpochKeys()
+	scheduledForks := make(map[string]map[*Client]bool, 8)
+
+	for client, clientSpec := range cs.clientSpecs {
+		for key, value := range clientSpec {
+			// fork epoch fields are bound to their own fork
+			if forkEpochKeys[key] != key {
+				continue
+			}
+
+			if epoch, ok := value.(uint64); !ok || epoch == math.MaxUint64 {
+				continue
+			}
+
+			if scheduledForks[key] == nil {
+				scheduledForks[key] = make(map[*Client]bool, len(cs.clientSpecs))
+			}
+
+			scheduledForks[key][client] = true
+		}
+	}
+
 	// Build a map of spec key -> value -> count
 	valueCounts := make(map[string]map[string]int)
 	valueStore := make(map[string]map[string]interface{})
 
-	for _, clientSpec := range cs.clientSpecs {
+	for client, clientSpec := range cs.clientSpecs {
 		for key, value := range clientSpec {
+			if forkKey, ok := forkEpochKeys[key]; ok {
+				if scheduled := scheduledForks[forkKey]; len(scheduled) > 0 && !scheduled[client] {
+					continue
+				}
+			}
+
 			if valueCounts[key] == nil {
 				valueCounts[key] = make(map[string]int)
 				valueStore[key] = make(map[string]interface{})
@@ -187,25 +231,46 @@ func (cs *ChainState) computeMajoritySpecs() (*ChainSpec, error) {
 	return majoritySpec, nil
 }
 
-func (cs *ChainState) initWallclock() {
-	cs.wallclockMutex.Lock()
-	defer cs.wallclockMutex.Unlock()
-
-	if cs.wallclock != nil {
-		return
+// specForkEpochKeys maps each fork bound spec key to the spec key of its fork epoch, as
+// declared by the check-if-fork tags of the ChainSpec structs. Fork epoch keys map to
+// themselves.
+var specForkEpochKeys = sync.OnceValue(func() map[string]string {
+	configType := reflect.TypeFor[ChainSpecConfig]()
+	specTypes := []reflect.Type{
+		configType,
+		reflect.TypeFor[ChainSpecPreset](),
+		reflect.TypeFor[ChainSpecDomainTypes](),
 	}
 
-	if cs.specs == nil || cs.genesis == nil {
-		return
+	yamlKey := func(field reflect.StructField) string {
+		return strings.Split(field.Tag.Get("yaml"), ",")[0]
 	}
 
-	cs.wallclock = ethwallclock.NewEthereumBeaconChain(cs.genesis.GenesisTime, time.Duration(cs.specs.SecondsPerSlot)*time.Second, cs.specs.SlotsPerEpoch)
-	cs.wallclock.OnEpochChanged(func(current ethwallclock.Epoch) {
-		cs.wallclockEpochDispatcher.Fire(&current)
-	})
-	cs.wallclock.OnSlotChanged(func(current ethwallclock.Slot) {
-		cs.wallclockSlotDispatcher.Fire(&current)
-	})
+	forkEpochKeys := make(map[string]string, 128)
+
+	for _, specType := range specTypes {
+		for i := 0; i < specType.NumField(); i++ {
+			field := specType.Field(i)
+
+			forkField, ok := configType.FieldByName(field.Tag.Get("check-if-fork"))
+			if !ok {
+				continue
+			}
+
+			forkEpochKeys[yamlKey(field)] = yamlKey(forkField)
+		}
+	}
+
+	return forkEpochKeys
+})
+
+// updateWallclock applies the slot timings of the current specs to the wallclock.
+func (cs *ChainState) updateWallclock() error {
+	if cs.genesis == nil || cs.specs == nil {
+		return nil
+	}
+
+	return cs.SetupClock(cs.genesis.GenesisTime, cs.specs)
 }
 
 func (cs *ChainState) setFinalizedCheckpoint(finality *v1.Finality) {
@@ -227,6 +292,43 @@ func (cs *ChainState) GetSpecs() *ChainSpec {
 
 func (cs *ChainState) GetGenesis() *v1.Genesis {
 	return cs.genesis
+}
+
+// setFastConfirmedBlock tracks the network-wide safe block as the highest fast confirmed
+// block reported by any client via the fast_confirmation event stream.
+func (cs *ChainState) setFastConfirmedBlock(slot phase0.Slot, root phase0.Root) {
+	cs.fastConfirmationMutex.Lock()
+	defer cs.fastConfirmationMutex.Unlock()
+
+	cs.lastFastConfirmation = time.Now()
+
+	if slot < cs.fastConfirmedSlot {
+		return
+	}
+
+	cs.fastConfirmedSlot = slot
+	cs.fastConfirmedRoot = root
+}
+
+// GetFastConfirmedBlock returns the network-wide safe block (highest fast confirmed block
+// across all clients) and the time of the last fast confirmation event. The returned time
+// is zero if no client ever reported a fast confirmation.
+func (cs *ChainState) GetFastConfirmedBlock() (phase0.Slot, phase0.Root, time.Time) {
+	cs.fastConfirmationMutex.RLock()
+	defer cs.fastConfirmationMutex.RUnlock()
+
+	return cs.fastConfirmedSlot, cs.fastConfirmedRoot, cs.lastFastConfirmation
+}
+
+// HasFinalityCheckpoint reports whether any client has reported finality checkpoints yet.
+// GetFinalizedCheckpoint returns epoch 0 both before the first report and on a chain that
+// has not finalized past genesis, so callers that must not act on a missing report (e.g.
+// seeding the indexer's finalization position) check this first.
+func (cs *ChainState) HasFinalityCheckpoint() bool {
+	cs.finalityMutex.RLock()
+	defer cs.finalityMutex.RUnlock()
+
+	return cs.finality != nil
 }
 
 func (cs *ChainState) GetFinalizedCheckpoint() (phase0.Epoch, phase0.Root) {
@@ -290,34 +392,6 @@ func (cs *ChainState) EpochToSlot(epoch phase0.Epoch) phase0.Slot {
 	return phase0.Slot(epoch) * phase0.Slot(cs.specs.SlotsPerEpoch)
 }
 
-func (cs *ChainState) SlotToTime(slot phase0.Slot) time.Time {
-	if cs.specs == nil || cs.genesis == nil {
-		return time.Time{}
-	}
-
-	return cs.genesis.GenesisTime.Add(time.Duration(uint64(slot)*cs.specs.SecondsPerSlot) * time.Second)
-}
-
-func (cs *ChainState) EpochToTime(epoch phase0.Epoch) time.Time {
-	if cs.specs == nil || cs.genesis == nil {
-		return time.Time{}
-	}
-
-	return cs.genesis.GenesisTime.Add(time.Duration(uint64(cs.EpochToSlot(epoch))*cs.specs.SecondsPerSlot) * time.Second)
-}
-
-func (cs *ChainState) TimeToSlot(timestamp time.Time) phase0.Slot {
-	if cs.specs == nil || cs.genesis == nil {
-		return 0
-	}
-
-	if cs.genesis.GenesisTime.Compare(timestamp) > 0 {
-		return 0
-	}
-
-	return phase0.Slot(uint64((timestamp.Sub(cs.genesis.GenesisTime)).Seconds()) / cs.specs.SecondsPerSlot)
-}
-
 func (cs *ChainState) SlotToSlotIndex(slot phase0.Slot) phase0.Slot {
 	if cs.specs == nil {
 		return 0
@@ -359,6 +433,34 @@ func (cs *ChainState) GetForkDigestForEpoch(epoch phase0.Epoch) phase0.ForkDiges
 	currentForkVersion := cs.GetForkVersionAtEpoch(epoch)
 
 	return cs.GetForkDigest(currentForkVersion, currentBlobParams)
+}
+
+func (cs *ChainState) GetBlobScheduleForEpoch(epoch phase0.Epoch) *BlobScheduleEntry {
+	if cs.specs == nil {
+		return nil
+	}
+
+	var blobSchedule *BlobScheduleEntry
+
+	if cs.specs.ElectraForkEpoch != nil && epoch >= phase0.Epoch(*cs.specs.ElectraForkEpoch) {
+		blobSchedule = &BlobScheduleEntry{
+			Epoch:            *cs.specs.ElectraForkEpoch,
+			MaxBlobsPerBlock: cs.specs.MaxBlobsPerBlockElectra,
+		}
+	} else if cs.specs.DenebForkEpoch != nil && epoch >= phase0.Epoch(*cs.specs.DenebForkEpoch) {
+		blobSchedule = &BlobScheduleEntry{
+			Epoch:            *cs.specs.DenebForkEpoch,
+			MaxBlobsPerBlock: cs.specs.MaxBlobsPerBlock,
+		}
+	}
+
+	for i, blobScheduleEntry := range cs.specs.BlobSchedule {
+		if blobScheduleEntry.Epoch <= uint64(epoch) {
+			blobSchedule = &cs.specs.BlobSchedule[i]
+		}
+	}
+
+	return blobSchedule
 }
 
 func (cs *ChainState) GetForkDigest(forkVersion phase0.Version, blobParams *BlobScheduleEntry) phase0.ForkDigest {
@@ -408,21 +510,13 @@ func (cs *ChainState) GetForkVersionAtEpoch(epoch phase0.Epoch) phase0.Version {
 		return phase0.Version{}
 	}
 
-	// Get Heze fork epoch, supporting both HEZE_FORK_EPOCH and EIP7805_FORK_EPOCH naming
-	hezeForkEpoch := cs.specs.HezeForkEpoch
-	if hezeForkEpoch == nil {
-		hezeForkEpoch = cs.specs.EIP7805ForkEpoch
-	}
-
-	// Get Heze fork version, supporting both HEZE_FORK_VERSION and EIP7805_FORK_VERSION naming
-	hezeForkVersion := cs.specs.HezeForkVersion
-	if hezeForkVersion == [4]byte{} {
-		hezeForkVersion = cs.specs.EIP7805ForkVersion
-	}
-
 	switch {
-	case hezeForkEpoch != nil && epoch >= phase0.Epoch(*hezeForkEpoch):
-		return hezeForkVersion
+	case cs.specs.IsPqActive(epoch):
+		return cs.specs.PqForkVersion
+	case cs.specs.HezeForkEpoch != nil && epoch >= phase0.Epoch(*cs.specs.HezeForkEpoch):
+		return cs.specs.HezeForkVersion
+	case cs.specs.GloasForkEpoch != nil && epoch >= phase0.Epoch(*cs.specs.GloasForkEpoch):
+		return cs.specs.GloasForkVersion
 	case cs.specs.FuluForkEpoch != nil && epoch >= phase0.Epoch(*cs.specs.FuluForkEpoch):
 		return cs.specs.FuluForkVersion
 	case cs.specs.ElectraForkEpoch != nil && epoch >= phase0.Epoch(*cs.specs.ElectraForkEpoch):
@@ -458,6 +552,38 @@ func (cs *ChainState) GetValidatorChurnLimit(validatorCount uint64) uint64 {
 	return adaptable
 }
 
+func (cs *ChainState) IsEip7732Enabled(epoch phase0.Epoch) bool {
+	if cs.specs == nil {
+		return false
+	}
+
+	return cs.specs.GloasForkEpoch != nil && phase0.Epoch(*cs.specs.GloasForkEpoch) <= epoch
+}
+
+func (cs *ChainState) IsPqEnabled(epoch phase0.Epoch) bool {
+	if cs.specs == nil {
+		return false
+	}
+
+	return cs.specs.IsPqActive(epoch)
+}
+
+func (cs *ChainState) IsEip7805Enabled(epoch phase0.Epoch) bool {
+	if cs.specs == nil {
+		return false
+	}
+
+	return cs.specs.HezeForkEpoch != nil && phase0.Epoch(*cs.specs.HezeForkEpoch) <= epoch
+}
+
+func (cs *ChainState) IsFuluEnabled(epoch phase0.Epoch) bool {
+	if cs.specs == nil {
+		return false
+	}
+
+	return cs.specs.FuluForkEpoch != nil && phase0.Epoch(*cs.specs.FuluForkEpoch) <= epoch
+}
+
 func (cs *ChainState) GetBalanceChurnLimit(totalActiveBalance uint64) uint64 {
 	if cs.specs == nil {
 		return 0
@@ -482,4 +608,93 @@ func (cs *ChainState) GetActivationExitChurnLimit(totalActiveBalance uint64) uin
 	}
 
 	return balanceChurnLimit
+}
+
+// GetActivationChurnLimit returns the per-epoch churn budget that deposits consume.
+//
+// Gloas (EIP-8061) splits this off from the shared activation/exit churn limit and gives it its
+// own quotient and cap, so deposits and exits no longer compete for the same budget.
+// https://github.com/ethereum/consensus-specs/blob/master/specs/gloas/beacon-chain.md#new-get_activation_churn_limit
+func (cs *ChainState) GetActivationChurnLimit(epoch phase0.Epoch, totalActiveBalance uint64) uint64 {
+	if cs.specs == nil {
+		return 0
+	}
+
+	if !cs.IsEip7732Enabled(epoch) || cs.specs.ChurnLimitQuotientGloas == 0 {
+		return cs.GetActivationExitChurnLimit(totalActiveBalance)
+	}
+
+	churn := totalActiveBalance / cs.specs.ChurnLimitQuotientGloas
+	if churn < cs.specs.MinPerEpochChurnLimitElectra {
+		churn = cs.specs.MinPerEpochChurnLimitElectra
+	}
+
+	if churn > cs.specs.MaxPerEpochActivationChurnLimitGloas {
+		churn = cs.specs.MaxPerEpochActivationChurnLimitGloas
+	}
+
+	churn = cs.scaleChurnToSlotDuration(epoch, churn)
+
+	return churn - churn%cs.specs.EffectiveBalanceIncrement
+}
+
+// GetExitChurnLimit returns the per-epoch churn budget that voluntary exits consume.
+//
+// Gloas (EIP-8061) derives it from CHURN_LIMIT_QUOTIENT_GLOAS like the activation churn, but
+// without the MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT_GLOAS cap. Before Gloas exits share the
+// activation/exit churn limit with deposits.
+// https://github.com/ethereum/consensus-specs/blob/master/specs/gloas/beacon-chain.md#new-get_exit_churn_limit
+func (cs *ChainState) GetExitChurnLimit(epoch phase0.Epoch, totalActiveBalance uint64) uint64 {
+	if cs.specs == nil {
+		return 0
+	}
+
+	if !cs.IsEip7732Enabled(epoch) || cs.specs.ChurnLimitQuotientGloas == 0 {
+		return cs.GetActivationExitChurnLimit(totalActiveBalance)
+	}
+
+	churn := totalActiveBalance / cs.specs.ChurnLimitQuotientGloas
+	if churn < cs.specs.MinPerEpochChurnLimitElectra {
+		churn = cs.specs.MinPerEpochChurnLimitElectra
+	}
+
+	churn = cs.scaleChurnToSlotDuration(epoch, churn)
+
+	return churn - churn%cs.specs.EffectiveBalanceIncrement
+}
+
+// GetConsolidationChurnLimit returns the per-epoch churn limit reserved for consolidations
+// at the given epoch.
+//
+// Since Gloas the consolidation churn is derived directly from the total active balance via
+// CONSOLIDATION_CHURN_LIMIT_QUOTIENT, while before it was the leftover of the balance churn
+// after subtracting the activation/exit churn.
+//
+// Gloas: https://github.com/ethereum/consensus-specs/blob/master/specs/gloas/beacon-chain.md#modified-get_consolidation_churn_limit
+// Electra: https://github.com/ethereum/consensus-specs/blob/master/specs/electra/beacon-chain.md#new-get_consolidation_churn_limit
+func (cs *ChainState) GetConsolidationChurnLimit(epoch phase0.Epoch, totalActiveBalance uint64) uint64 {
+	if cs.specs == nil {
+		return 0
+	}
+
+	if cs.IsEip7732Enabled(epoch) && cs.specs.ConsolidationChurnLimitQuotient > 0 {
+		churnLimit := cs.scaleChurnToSlotDuration(epoch, totalActiveBalance/cs.specs.ConsolidationChurnLimitQuotient)
+
+		return churnLimit - (churnLimit % cs.specs.EffectiveBalanceIncrement)
+	}
+
+	return cs.GetBalanceChurnLimit(totalActiveBalance) - cs.GetActivationExitChurnLimit(totalActiveBalance)
+}
+
+// scaleChurnToSlotDuration scales a per-epoch churn by the slot duration at the
+// given epoch relative to the genesis slot duration (Heze, EIP-8198).
+func (cs *ChainState) scaleChurnToSlotDuration(epoch phase0.Epoch, churn uint64) uint64 {
+	genesisDurationMs := cs.specs.SlotDurationMs
+	durationMs := cs.specs.GetSlotDurationMs(epoch)
+
+	if genesisDurationMs == 0 || durationMs == genesisDurationMs {
+		return churn
+	}
+
+	return churn * durationMs / genesisDurationMs
 }

@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 
-	v1 "github.com/attestantio/go-eth2-client/api/v1"
-	"github.com/attestantio/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/services"
+	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
 
@@ -173,9 +173,9 @@ func APISlashingsV1(w http.ResponseWriter, r *http.Request) {
 			Orphaned:       slashing.Orphaned,
 			Reason:         uint8(slashing.Reason),
 			ValidatorIndex: slashing.ValidatorIndex,
-			ValidatorName:  services.GlobalBeaconService.GetValidatorName(slashing.ValidatorIndex),
+			ValidatorName:  services.GlobalBeaconService.GetValidatorNameAt(slashing.ValidatorIndex, phase0.Slot(slashing.SlotNumber)),
 			SlasherIndex:   slashing.SlasherIndex,
-			SlasherName:    services.GlobalBeaconService.GetValidatorName(slashing.SlasherIndex),
+			SlasherName:    services.GlobalBeaconService.GetValidatorNameAt(slashing.SlasherIndex, phase0.Slot(slashing.SlotNumber)),
 		}
 
 		// Get validator information

@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"sync"
 
-	"github.com/attestantio/go-eth2-client/spec/phase0"
+	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"gopkg.in/Knetic/govaluate.v3"
 	"gopkg.in/yaml.v2"
 )
@@ -26,8 +28,9 @@ type BlobScheduleEntry struct {
 
 // https://github.com/ethereum/consensus-specs/blob/dev/configs/mainnet.yaml
 type ChainSpecConfig struct {
-	PresetBase string `yaml:"PRESET_BASE"`
-	ConfigName string `yaml:"CONFIG_NAME" check-if:"false"`
+	ConsensusProfile string `yaml:"CONSENSUS_PROFILE" check-if:"false"`
+	PresetBase       string `yaml:"PRESET_BASE"`
+	ConfigName       string `yaml:"CONFIG_NAME" check-if:"false"`
 
 	// Transition
 	TerminalTotalDifficulty          string `yaml:"TERMINAL_TOTAL_DIFFICULTY"            check-severity:"warning"`
@@ -53,20 +56,22 @@ type ChainSpecConfig struct {
 	ElectraForkEpoch     *uint64        `yaml:"ELECTRA_FORK_EPOCH"     check-if-fork:"ElectraForkEpoch"`
 	FuluForkVersion      phase0.Version `yaml:"FULU_FORK_VERSION"      check-if-fork:"FuluForkEpoch"`
 	FuluForkEpoch        *uint64        `yaml:"FULU_FORK_EPOCH"        check-if-fork:"FuluForkEpoch"`
-
-	// Gloas (EIP-7732 ePBS)
 	GloasForkVersion     phase0.Version `yaml:"GLOAS_FORK_VERSION"     check-if-fork:"GloasForkEpoch"`
 	GloasForkEpoch       *uint64        `yaml:"GLOAS_FORK_EPOCH"       check-if-fork:"GloasForkEpoch"`
-
-	// Heze (EIP-7805 FOCIL)
 	HezeForkVersion      phase0.Version `yaml:"HEZE_FORK_VERSION"      check-if-fork:"HezeForkEpoch"`
 	HezeForkEpoch        *uint64        `yaml:"HEZE_FORK_EPOCH"        check-if-fork:"HezeForkEpoch"`
+	PqForkVersion        phase0.Version `yaml:"PQ_FORK_VERSION"        check-if-fork:"PqForkEpoch"`
+	PqForkEpoch          *uint64        `yaml:"PQ_FORK_EPOCH"          check-if-fork:"PqForkEpoch"`
+
+	// Gloas (EIP-7732 ePBS)
+
+	// Heze (EIP-7805 FOCIL)
 	// Alternative naming used by some configs (e.g., kurtosis)
-	EIP7805ForkVersion   phase0.Version `yaml:"EIP7805_FORK_VERSION"   check-if-fork:"EIP7805ForkEpoch"`
-	EIP7805ForkEpoch     *uint64        `yaml:"EIP7805_FORK_EPOCH"     check-if-fork:"EIP7805ForkEpoch"`
+	EIP7805ForkVersion phase0.Version `yaml:"EIP7805_FORK_VERSION"   check-if-fork:"EIP7805ForkEpoch"`
+	EIP7805ForkEpoch   *uint64        `yaml:"EIP7805_FORK_EPOCH"     check-if-fork:"EIP7805ForkEpoch"`
 
 	// Time parameters
-	SecondsPerSlot                  uint64 `yaml:"SECONDS_PER_SLOT"`
+	SlotDurationMs                  uint64 `yaml:"SLOT_DURATION_MS"`
 	SecondsPerEth1Block             uint64 `yaml:"SECONDS_PER_ETH1_BLOCK"`
 	MinValidatorWithdrawbilityDelay uint64 `yaml:"MIN_VALIDATOR_WITHDRAWABILITY_DELAY"`
 	ShardCommitteePeriod            uint64 `yaml:"SHARD_COMMITTEE_PERIOD"`
@@ -85,6 +90,14 @@ type ChainSpecConfig struct {
 	ReorgHeadWeightThreshold        uint64 `yaml:"REORG_HEAD_WEIGHT_THRESHOLD"`
 	ReorgParentWeightThreshold      uint64 `yaml:"REORG_PARENT_WEIGHT_THRESHOLD"`
 	ReorgMaxEpochsSinceFinalization uint64 `yaml:"REORG_MAX_EPOCHS_SINCE_FINALIZATION"`
+	ProposerReorgCutoffBps          uint64 `yaml:"PROPOSER_REORG_CUTOFF_BPS"`
+	ConfirmationByzantineThreshold  uint64 `yaml:"CONFIRMATION_BYZANTINE_THRESHOLD"`
+
+	// Validator timing
+	AggregateDueBps    uint64 `yaml:"AGGREGATE_DUE_BPS"`
+	AttestationDueBps  uint64 `yaml:"ATTESTATION_DUE_BPS"`
+	ContributionDueBps uint64 `yaml:"CONTRIBUTION_DUE_BPS"`
+	SyncMessageDueBps  uint64 `yaml:"SYNC_MESSAGE_DUE_BPS"`
 
 	// Deposit contract
 	DepositChainId         uint64 `yaml:"DEPOSIT_CHAIN_ID"`
@@ -95,7 +108,6 @@ type ChainSpecConfig struct {
 	MaxPayloadSize                   uint64            `yaml:"MAX_PAYLOAD_SIZE"`
 	MaxRequestBlocks                 uint64            `yaml:"MAX_REQUEST_BLOCKS"`
 	EpochsPerSubnetSubscription      uint64            `yaml:"EPOCHS_PER_SUBNET_SUBSCRIPTION"`
-	MinEpochsForBlockRequests        uint64            `yaml:"MIN_EPOCHS_FOR_BLOCK_REQUESTS"`
 	AttestationPropoagationSlotRange uint64            `yaml:"ATTESTATION_PROPAGATION_SLOT_RANGE"`
 	MaximumGossipClockDisparity      uint64            `yaml:"MAXIMUM_GOSSIP_CLOCK_DISPARITY"`
 	MessageDomainInvalidSnappy       phase0.DomainType `yaml:"MESSAGE_DOMAIN_INVALID_SNAPPY"`
@@ -103,37 +115,61 @@ type ChainSpecConfig struct {
 	SubnetsPerNode                   uint64            `yaml:"SUBNETS_PER_NODE"`
 	AttestationSubnetCount           uint64            `yaml:"ATTESTATION_SUBNET_COUNT"`
 	AttestationSubnetExtraBits       uint64            `yaml:"ATTESTATION_SUBNET_EXTRA_BITS"`
-	AttestationSubnetPrefixBits      uint64            `yaml:"ATTESTATION_SUBNET_PREFIX_BITS"`
 
 	// Deneb
 	MaxRequestBlocksDeneb            uint64 `yaml:"MAX_REQUEST_BLOCKS_DENEB"              check-if-fork:"DenebForkEpoch"`
 	MinEpochsForBlobSidecarsRequests uint64 `yaml:"MIN_EPOCHS_FOR_BLOB_SIDECARS_REQUESTS" check-if-fork:"DenebForkEpoch"`
 	BlobSidecarSubnetCount           uint64 `yaml:"BLOB_SIDECAR_SUBNET_COUNT"             check-if-fork:"DenebForkEpoch"`
 	MaxBlobsPerBlock                 uint64 `yaml:"MAX_BLOBS_PER_BLOCK"                   check-if-fork:"DenebForkEpoch"`
-	MaxRequestBlobSidecars           uint64 `yaml:"MAX_REQUEST_BLOB_SIDECARS"             check-if-fork:"DenebForkEpoch"`
 
 	// Electra
 	MinPerEpochChurnLimitElectra        uint64 `yaml:"MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA"         check-if-fork:"ElectraForkEpoch"`
 	MaxPerEpochActivationExitChurnLimit uint64 `yaml:"MAX_PER_EPOCH_ACTIVATION_EXIT_CHURN_LIMIT" check-if-fork:"ElectraForkEpoch"`
 	BlobSidecarSubnetCountElectra       uint64 `yaml:"BLOB_SIDECAR_SUBNET_COUNT_ELECTRA"         check-if-fork:"ElectraForkEpoch"`
 	MaxBlobsPerBlockElectra             uint64 `yaml:"MAX_BLOBS_PER_BLOCK_ELECTRA"               check-if-fork:"ElectraForkEpoch"`
-	MaxRequestBlobSidecarsElectra       uint64 `yaml:"MAX_REQUEST_BLOB_SIDECARS_ELECTRA"         check-if-fork:"ElectraForkEpoch"`
 
 	// Fulu
 	MinEpochsForDataColumnSidecars   uint64              `yaml:"MIN_EPOCHS_FOR_DATA_COLUMN_SIDECARS_REQUESTS"  check-if-fork:"FuluForkEpoch"`
 	NumberOfCustodyGroups            *uint64             `yaml:"NUMBER_OF_CUSTODY_GROUPS"                      check-if-fork:"FuluForkEpoch"`
 	DataColumnSidecarSubnetCount     *uint64             `yaml:"DATA_COLUMN_SIDECAR_SUBNET_COUNT"              check-if-fork:"FuluForkEpoch"`
-	MaxRequestDataColumnSidecars     uint64              `yaml:"MAX_REQUEST_DATA_COLUMN_SIDECARS"              check-if-fork:"FuluForkEpoch"`
 	SamplesPerSlot                   uint64              `yaml:"SAMPLES_PER_SLOT"                              check-if-fork:"FuluForkEpoch"`
 	CustodyRequirement               *uint64             `yaml:"CUSTODY_REQUIREMENT"                           check-if-fork:"FuluForkEpoch"`
 	ValidatorCustodyRequirement      *uint64             `yaml:"VALIDATOR_CUSTODY_REQUIREMENT"                 check-if-fork:"FuluForkEpoch"`
 	BalancePerAdditionalCustodyGroup *uint64             `yaml:"BALANCE_PER_ADDITIONAL_CUSTODY_GROUP"          check-if-fork:"FuluForkEpoch"`
 	BlobSchedule                     []BlobScheduleEntry `yaml:"BLOB_SCHEDULE"                                 check-if-fork:"FuluForkEpoch"`
+
+	// Gloas
+	MinBuilderWithdrawabilityDelay       uint64 `yaml:"MIN_BUILDER_WITHDRAWABILITY_DELAY"          check-if-fork:"GloasForkEpoch"`
+	ChurnLimitQuotientGloas              uint64 `yaml:"CHURN_LIMIT_QUOTIENT_GLOAS"                 check-if-fork:"GloasForkEpoch"`
+	ConsolidationChurnLimitQuotient      uint64 `yaml:"CONSOLIDATION_CHURN_LIMIT_QUOTIENT"         check-if-fork:"GloasForkEpoch"`
+	MaxPerEpochActivationChurnLimitGloas uint64 `yaml:"MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT_GLOAS" check-if-fork:"GloasForkEpoch"`
+	AggregateDueBpsGloas                 uint64 `yaml:"AGGREGATE_DUE_BPS_GLOAS"                    check-if-fork:"GloasForkEpoch"`
+	AggregationCutoffBps                 uint64 `yaml:"AGGREGATION_CUTOFF_BPS"`
+	AggregateDueBpsPq                    uint64 `yaml:"AGGREGATE_DUE_BPS_PQ"`
+	AggregatorDelayBps                   uint64 `yaml:"AGGREGATOR_DELAY_BPS"`
+	AttestationDueBpsGloas               uint64 `yaml:"ATTESTATION_DUE_BPS_GLOAS"                  check-if-fork:"GloasForkEpoch"`
+	ContributionDueBpsGloas              uint64 `yaml:"CONTRIBUTION_DUE_BPS_GLOAS"                 check-if-fork:"GloasForkEpoch"`
+	SyncMessageDueBpsGloas               uint64 `yaml:"SYNC_MESSAGE_DUE_BPS_GLOAS"                 check-if-fork:"GloasForkEpoch"`
+	PayloadAttestationDueBps             uint64 `yaml:"PAYLOAD_ATTESTATION_DUE_BPS"                check-if-fork:"GloasForkEpoch"`
+	BuilderPaymentThresholdNumerator     uint64 `yaml:"BUILDER_PAYMENT_THRESHOLD_NUMERATOR"        check-if-fork:"GloasForkEpoch"`
+	BuilderPaymentThresholdDenominator   uint64 `yaml:"BUILDER_PAYMENT_THRESHOLD_DENOMINATOR"      check-if-fork:"GloasForkEpoch"`
+	PayloadDueBps                        uint64 `yaml:"PAYLOAD_DUE_BPS"                            check-if-fork:"GloasForkEpoch"`
+	MaxRequestPayloads                   uint64 `yaml:"MAX_REQUEST_PAYLOADS"                       check-if-fork:"GloasForkEpoch"`
+
+	// Heze
+	SlotDurationMsHeze  uint64 `yaml:"SLOT_DURATION_MS_HEZE"  check-if-fork:"HezeForkEpoch"`
+	InclusionListDueBPS uint64 `yaml:"INCLUSION_LIST_DUE_BPS" check-if-fork:"HezeForkEpoch"`
+
+	// PQ
+	XMaxCommitteeCountPerSlot uint64   `yaml:"X_MAX_COMMITTEE_COUNT_PER_SLOT" check-if-fork:"PqForkEpoch"`
+	XCommitteeCounts          []uint64 `yaml:"X_COMMITTEE_COUNTS"             check-if-fork:"PqForkEpoch"`
 }
 
 type ChainSpecPreset struct {
 	// Presets
 	MaxCommitteesPerSlot           uint64 `yaml:"MAX_COMMITTEES_PER_SLOT"`
+	MaxCommitteesPerSlotPq         uint64 `yaml:"MAX_COMMITTEES_PER_SLOT_PQ" check-if-fork:"PqForkEpoch"`
+	MaxStarkProofSize              uint64 `yaml:"MAX_STARK_PROOF_SIZE" check-if-fork:"PqForkEpoch"`
 	TargetCommitteeSize            uint64 `yaml:"TARGET_COMMITTEE_SIZE"`
 	MaxValidatorsPerCommittee      uint64 `yaml:"MAX_VALIDATORS_PER_COMMITTEE"`
 	ShuffleRoundCount              uint64 `yaml:"SHUFFLE_ROUND_COUNT"`
@@ -144,6 +180,7 @@ type ChainSpecPreset struct {
 	MaxEffectiveBalance            uint64 `yaml:"MAX_EFFECTIVE_BALANCE"`
 	EffectiveBalanceIncrement      uint64 `yaml:"EFFECTIVE_BALANCE_INCREMENT"`
 	MinAttestationInclusionDelay   uint64 `yaml:"MIN_ATTESTATION_INCLUSION_DELAY"`
+	MinAttestationInclusionDelayPq uint64 `yaml:"MIN_ATTESTATION_INCLUSION_DELAY_PQ" check-if-fork:"PqForkEpoch"`
 	SlotsPerEpoch                  uint64 `yaml:"SLOTS_PER_EPOCH"`
 	MinSeedLookahead               uint64 `yaml:"MIN_SEED_LOOKAHEAD"`
 	MaxSeedLookahead               uint64 `yaml:"MAX_SEED_LOOKAHEAD"`
@@ -216,6 +253,19 @@ type ChainSpecPreset struct {
 	FieldElementsPerExtBlob           uint64  `yaml:"FIELD_ELEMENTS_PER_EXT_BLOB" check-if-fork:"FuluForkEpoch"`
 	CellsPerExtBlob                   uint64  `yaml:"CELLS_PER_EXT_BLOB" check-if-fork:"FuluForkEpoch"`
 	NumberOfColumns                   *uint64 `yaml:"NUMBER_OF_COLUMNS" check-if-fork:"FuluForkEpoch"`
+
+	// Gloas
+	PtcSize                             uint64 `yaml:"PTC_SIZE" check-if-fork:"GloasForkEpoch"`
+	MaxPayloadAttestations              uint64 `yaml:"MAX_PAYLOAD_ATTESTATIONS" check-if-fork:"GloasForkEpoch"`
+	MaxBuildersPerWithdrawalsSweep      uint64 `yaml:"MAX_BUILDERS_PER_WITHDRAWALS_SWEEP" check-if-fork:"GloasForkEpoch"`
+	MaxBuilderDepositRequestsPerPayload uint64 `yaml:"MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD" check-if-fork:"GloasForkEpoch"`
+	MaxBuilderExitRequestsPerPayload    uint64 `yaml:"MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD" check-if-fork:"GloasForkEpoch"`
+	MaxSignedAggregateAndProofSize      uint64 `yaml:"MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE" check-if-fork:"GloasForkEpoch"`
+	MaxAttesterSlashingSize             uint64 `yaml:"MAX_ATTESTER_SLASHING_SIZE" check-if-fork:"GloasForkEpoch"`
+	MaxSignedExecutionPayloadBidSize    uint64 `yaml:"MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE" check-if-fork:"GloasForkEpoch"`
+
+	// Heze
+	InclusionListCommitteeSize uint64 `yaml:"INCLUSION_LIST_COMMITTEE_SIZE" check-if-fork:"HezeForkEpoch"`
 }
 
 type ChainSpecDomainTypes struct {
@@ -230,6 +280,11 @@ type ChainSpecDomainTypes struct {
 	DomainSyncCommitteeSelectionProof phase0.DomainType `yaml:"DOMAIN_SYNC_COMMITTEE_SELECTION_PROOF"`
 	DomainContributionAndProof        phase0.DomainType `yaml:"DOMAIN_CONTRIBUTION_AND_PROOF"`
 	DomainBlsToExecutionChange        phase0.DomainType `yaml:"DOMAIN_BLS_TO_EXECUTION_CHANGE"`
+	DomainBeaconBuilder               phase0.DomainType `yaml:"DOMAIN_BEACON_BUILDER" check-if-fork:"GloasForkEpoch"`
+	DomainPtcAttester                 phase0.DomainType `yaml:"DOMAIN_PTC_ATTESTER" check-if-fork:"GloasForkEpoch"`
+	DomainProposerPreferences         phase0.DomainType `yaml:"DOMAIN_PROPOSER_PREFERENCES" check-if-fork:"GloasForkEpoch"`
+	DomainBuilderDeposit              phase0.DomainType `yaml:"DOMAIN_BUILDER_DEPOSIT" check-if-fork:"GloasForkEpoch"`
+	DomainExecutionProof              phase0.DomainType `yaml:"DOMAIN_EXECUTION_PROOF" check-severity:"warning"`
 }
 
 type ChainSpec struct {
@@ -261,6 +316,41 @@ func (chain *ChainSpec) ParseAdditive(values map[string]interface{}) error {
 	err = yaml.Unmarshal(valuesYaml, &chain.ChainSpecDomainTypes)
 	if err != nil {
 		return err
+	}
+
+	if chain.HezeForkEpoch == nil {
+		chain.HezeForkEpoch = chain.EIP7805ForkEpoch
+	}
+	if chain.HezeForkVersion == (phase0.Version{}) {
+		chain.HezeForkVersion = chain.EIP7805ForkVersion
+	}
+
+	if chain.DomainExecutionProof == (phase0.DomainType{}) {
+		chain.DomainExecutionProof = phase0.DomainType{0x0f, 0x00, 0x00, 0x00}
+	}
+
+	if chain.PqForkEpoch != nil {
+		if chain.MaxCommitteesPerSlotPq == 0 {
+			chain.MaxCommitteesPerSlotPq = min(chain.MaxCommitteesPerSlot, 16)
+		}
+
+		if chain.MinAttestationInclusionDelayPq == 0 {
+			chain.MinAttestationInclusionDelayPq = 2
+		}
+
+		if chain.MaxStarkProofSize == 0 {
+			chain.MaxStarkProofSize = 1 << 20
+		}
+	}
+
+	if chain.SlotDurationMs == 0 {
+		var legacySlot struct {
+			SecondsPerSlot uint64 `yaml:"SECONDS_PER_SLOT"`
+		}
+
+		if err2 := yaml.Unmarshal(valuesYaml, &legacySlot); err2 == nil && legacySlot.SecondsPerSlot > 0 {
+			chain.SlotDurationMs = legacySlot.SecondsPerSlot * 1000
+		}
 	}
 
 	return nil
@@ -332,6 +422,13 @@ func (chain *ChainSpec) CheckMismatch(chain2 *ChainSpec) ([]SpecMismatch, error)
 				bytesB := field2V.Interface().([]byte)
 
 				if !bytes.Equal(bytesA, bytesB) {
+					mismatches = append(mismatches, SpecMismatch{
+						Name:     chainT.Type().Field(i).Name,
+						Severity: checkSeverity,
+					})
+				}
+			} else if fieldV.Type().Kind() == reflect.Slice && fieldV.Type().Elem().Kind() == reflect.Uint64 {
+				if !slices.Equal(fieldV.Interface().([]uint64), field2V.Interface().([]uint64)) {
 					mismatches = append(mismatches, SpecMismatch{
 						Name:     chainT.Type().Field(i).Name,
 						Severity: checkSeverity,
@@ -432,4 +529,58 @@ func (chain *ChainSpec) Clone() *ChainSpec {
 	}
 
 	return res
+}
+
+func (chain *ChainSpec) IsPqActive(epoch phase0.Epoch) bool {
+	return chain.PqForkEpoch != nil && uint64(epoch) >= *chain.PqForkEpoch
+}
+
+func (chain *ChainSpec) MaxCommitteesPerSlotAt(version spec.DataVersion) uint64 {
+	if version == spec.DataVersionPQ && chain.MaxCommitteesPerSlotPq > 0 {
+		if chain.XMaxCommitteeCountPerSlot > 0 && chain.XMaxCommitteeCountPerSlot < chain.MaxCommitteesPerSlotPq {
+			return chain.XMaxCommitteeCountPerSlot
+		}
+
+		return chain.MaxCommitteesPerSlotPq
+	}
+
+	return chain.MaxCommitteesPerSlot
+}
+
+func (chain *ChainSpec) MaxCommitteesPerSlotAtEpoch(epoch phase0.Epoch) uint64 {
+	if chain.IsPqActive(epoch) {
+		return chain.MaxCommitteesPerSlotAt(spec.DataVersionPQ)
+	}
+
+	return chain.MaxCommitteesPerSlot
+}
+
+const committeeCountStageEpochs = 8
+
+func (chain *ChainSpec) CommitteeCountPerSlot(epoch phase0.Epoch, activeValidatorCount uint64) uint64 {
+	if chain.IsPqActive(epoch) && len(chain.XCommitteeCounts) > 0 {
+		stage := (uint64(epoch) / committeeCountStageEpochs) % uint64(len(chain.XCommitteeCounts))
+		return chain.XCommitteeCounts[stage]
+	}
+
+	committeesPerSlot := activeValidatorCount / chain.SlotsPerEpoch / chain.TargetCommitteeSize
+
+	if maxCommittees := chain.MaxCommitteesPerSlotAtEpoch(epoch); committeesPerSlot > maxCommittees {
+		return maxCommittees
+	}
+
+	if committeesPerSlot == 0 {
+		return 1
+	}
+
+	return committeesPerSlot
+}
+
+// GetSlotDurationMs returns the slot duration in milliseconds in effect at the given epoch.
+func (chain *ChainSpec) GetSlotDurationMs(epoch phase0.Epoch) uint64 {
+	if chain.HezeForkEpoch != nil && chain.SlotDurationMsHeze > 0 && uint64(epoch) >= *chain.HezeForkEpoch {
+		return chain.SlotDurationMsHeze
+	}
+
+	return chain.SlotDurationMs
 }
