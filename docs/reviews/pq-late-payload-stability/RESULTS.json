@@ -1,0 +1,42 @@
+{
+  "old_image": {
+    "id": "sha256:337fcc73feec15b05c0c4972ea7c438994a62d46ab2548d715b30b4771313d3a",
+    "architecture": "arm64",
+    "source": "1d388651ad4854cf313eecbe0bdbb302e560e358"
+  },
+  "image": {
+    "id": "sha256:592388c42d03f970db3f728c8e0293c29f9c687a6cd1285cf364343c844f1036",
+    "architecture": "arm64",
+    "source": "ccd4e522b22591619f0ecde617cecef29fcce778"
+  },
+  "backup": "/Users/fy/Projects/.eth2030-pq-full-20261206-b/backups/bogota3-dora-before-1796575952794325000",
+  "backup_files": 218,
+  "manifest_sha256": "1707561ec0dc296f5b235fe1f88542ec40bd0feee6b4d9e81182a8d4cbb87b98",
+  "preexisting_exit_code": 2,
+  "preexisting_panic": "txindexer.processAndFinalize stats.processing[0] on deferred payload",
+  "started_at": 1796575955,
+  "validated_at": 1796576026,
+  "http_status": 200,
+  "sqlite_integrity": "ok",
+  "retained_unique_transactions": 144,
+  "new_blocks_indexed": true,
+  "tests": {
+    "tests": {
+      "sha256": "3b8fe1f2350ef54e15f9774ce590740ef2eac3162d24dfcfed3c82a5fc2a63b3",
+      "expected_exit": 0
+    },
+    "full": {
+      "sha256": "49c67e532bf63ba5b2370dbb4114c55d21b735358825932a8023e6ad8e62c35a",
+      "expected_exit": 0
+    },
+    "race": {
+      "sha256": "30ef783b499a60df5959f6f263d92320e41db365c138dcc2a336c0d474214d7f",
+      "expected_exit": 0
+    },
+    "negative": {
+      "sha256": "ad9fc0ab4eb3c9a00d6da5dbfb26f177077125d2a4ce5eb2a1ec808a59a218b0",
+      "expected_exit": 1
+    }
+  },
+  "scope": "Retained private PQ network explorer crash fix; no consensus or transaction-root change."
+}

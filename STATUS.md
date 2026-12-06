@@ -8,8 +8,14 @@ completion callback. Logging now tolerates missing samples while preserving
 the existing payload retry and database behavior. A regression covers deferred,
 failed, partial and complete results through the actual logging/completion path.
 
-Validation and retained-database restart qualification are in progress. No
-consensus rules, transaction roots or expected vectors change.
+Validation passes: the full Go suite and the execution/client race suites; the
+original unconditional timing access reproduces the panic in the new regression.
+The Linux ARM64 image rebuilt from `ccd4e522b22591619f0ecde617cecef29fcce778`
+now resumes the retained devnet database, serves HTTP 200 and indexes fresh
+blocks with all 144 distinct historical PQ transactions intact. All 218 backup
+files were verified and the SQLite integrity check passes. CI remains required
+before formal review. No consensus rules, transaction roots or expected vectors
+change.
 
 ---
 
