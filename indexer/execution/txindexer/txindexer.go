@@ -532,6 +532,10 @@ func (t *TxIndexer) createBlockRefFromSlot(slot *dbtypes.AssignedSlot) *BlockRef
 	if slot.Block == nil {
 		return nil
 	}
+	chain := t.indexerCtx.ChainState
+	if !slot.Block.HasRevealedExecutionPayload(chain.IsEip7732Enabled(chain.EpochOfSlot(phase0.Slot(slot.Block.Slot)))) {
+		return nil
+	}
 
 	ref := &BlockRef{
 		Slot:      phase0.Slot(slot.Block.Slot),

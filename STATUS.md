@@ -32,3 +32,29 @@ each independent beacon-client dependency keeps its own unchanged checks. The
 unused private committee mutex was removed; the original FOCIL cache API,
 committee data type, history persistence and source codecs remain present.
 Live image replacement, transaction indexing and hosted CI remain to be accepted.
+
+PR #1 is merged into eth2030 at 449baebb. Continued live acceptance exposed
+three more presentation/indexing defects. Slot upserts retained null execution
+fields after a late envelope or repair scan; private nested gas limits were not
+read and newer public pricing replaced the node's reported budget; a committed
+bid without a revealed payload could be indexed as transaction inclusion.
+
+The follow-up repairs execution fields without erasing already known values or
+live metadata, excludes bid-only rows from transaction inclusion, and retains
+orphaned revealed envelopes. Real multiwallet RPC/receipt fixtures check all six
+frame limits, unchanged transaction ID, actual gas budget/use and nonce domain.
+The original SQL fails the new database regression. Full module race tests, vet,
+staticcheck and existing history/root fixtures pass with the fix. Exact private
+wire bytes remain the copied RLP; confirmed matching RPC content supplies display
+fields only under the exact approved private profile. Live rebuilding/reindexing
+and hosted validation remain pending.
+
+The fixed image repaired the original slot 84 row in place to execution block 5,
+two transactions and the real header gas value. Its complete prior SQL/Pebble
+data remain retained while a separate fresh explorer database reindexes the
+same unchanged CL/EL chain. Browser acceptance now shows one actual canonical
+inclusion, the real 5,067,690 gas budget and 44.97% use, all six frame limits and
+the correct account nonce domain. The remaining private mode-3 label must say
+PROOF (dependency authentication/HASCLAIM), while the newer public ASSERT label
+stays unchanged outside the explicit private profile. A scoped rendering test
+and affected race/vet/staticcheck checks cover that distinction.

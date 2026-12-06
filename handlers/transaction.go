@@ -343,9 +343,12 @@ func buildTransactionPageDataFromDB(ctx context.Context, pageData *models.Transa
 		if block == nil {
 			continue
 		}
+		if !block.HasRevealedExecutionPayload(chainState.IsEip7732Enabled(chainState.EpochOfSlot(phase0.Slot(slot)))) {
+			continue
+		}
 
 		blockTime := chainState.SlotToTime(phase0.Slot(slot))
-		isOrphaned := block.Status == dbtypes.Orphaned
+		isOrphaned := block.Status == dbtypes.Orphaned || block.PayloadStatus == dbtypes.PayloadStatusOrphaned
 		isCanonical := !isOrphaned
 
 		inclusionBlock := &models.TransactionPageDataBlock{
@@ -631,6 +634,7 @@ func buildTransactionPageDataFromEL(ctx context.Context, pageData *models.Transa
 	pageData.ViewMode = models.TxViewModePartial // Start with partial, upgrade if receipt found
 
 	applyEthTxFields(ctx, pageData, ethTx)
+	applyFrameDisplayProfile(pageData, services.GlobalBeaconService.GetChainState().GetSpecs().ConsensusProfile)
 
 	// Generate RLP and JSON
 	if rlpData, err := ethTx.MarshalBinary(); err == nil {
@@ -1633,8 +1637,14 @@ func loadFullTransactionData(ctx context.Context, pageData *models.TransactionPa
 	// Parse the transaction to get input data and JSON representation
 	ethTx, err := txtypes.DecodeTx(rlpData)
 	if err != nil {
-		logrus.WithError(err).Debug("failed to parse transaction RLP")
-		return
+		// The frozen private six-field wire is deliberately different from
+		// the public Frame codec. Keep its exact RLP above, and obtain display
+		// fields from a matching confirmed RPC transaction in that profile.
+		ethTx = loadPrivateFrameDisplay(ctx, tx.TxHash)
+		if ethTx == nil {
+			logrus.WithError(err).Debug("failed to parse transaction RLP")
+			return
+		}
 	}
 
 	// Set input data from parsed transaction
@@ -1659,6 +1669,7 @@ func loadFullTransactionData(ctx context.Context, pageData *models.TransactionPa
 		}
 
 		applyFrameTxEnvelope(pageData, frameTx)
+		applyFrameDisplayProfile(pageData, services.GlobalBeaconService.GetChainState().GetSpecs().ConsensusProfile)
 	}
 
 	// Load blob data. EIP-8141 gives a frame transaction blob hashes and a blob fee cap
@@ -1676,6 +1687,32 @@ func loadFullTransactionData(ctx context.Context, pageData *models.TransactionPa
 	if ethTx.Type() == txtypes.AccessListTxType {
 		loadAccessListData(pageData, ethTx)
 	}
+}
+
+func loadPrivateFrameDisplay(ctx context.Context, hash []byte) *txtypes.Transaction {
+	chain := services.GlobalBeaconService.GetChainState()
+	if chain.GetSpecs() == nil || chain.GetSpecs().ConsensusProfile != "pq8288-87000095-sighash-v1" {
+		return nil
+	}
+	indexer := services.GlobalBeaconService.GetTxIndexer()
+	if indexer == nil {
+		return nil
+	}
+	expected := common.BytesToHash(hash)
+	for _, client := range indexer.GetReadyClients() {
+		rpc := client.GetRPCClient()
+		if rpc == nil {
+			continue
+		}
+		value, pending, err := rpc.GetTransactionByHash(ctx, expected)
+		if err != nil || pending || value == nil || value.Hash() != expected {
+			continue
+		}
+		if _, ok := value.Inner().(*txtypes.FrameTx); ok {
+			return value
+		}
+	}
+	return nil
 }
 
 // loadBlobData populates blob-related data for type 3 (blob) transactions.
@@ -2771,11 +2808,22 @@ func frameShapeLabel(tx *txtypes.FrameTx) string {
 	}
 }
 
-// applyFrameTxEnvelope fills in what only the transaction envelope carries: whether its
-// nonce is an account nonce, and the deadline of an expiry check.
-//
-// The frames' calldata is not stored relationally, so the deadline is only available
-// while the block the transaction came in is still retained.
+// applyFrameDisplayProfile retains the frozen private PROOF meaning while the
+// public Frame model assigns that numeric mode to ASSERT.
+func applyFrameDisplayProfile(pageData *models.TransactionPageData, profile string) {
+	if profile != "pq8288-87000095-sighash-v1" {
+		return
+	}
+	for _, frame := range pageData.Frames {
+		if frame.Mode == 3 {
+			frame.ModeName = "Proof"
+			frame.Species = "Dependency proof"
+			frame.SpeciesInfo = "Authenticates dependencies made available to later frames through HASCLAIM."
+		}
+	}
+}
+
+// applyFrameTxEnvelope fills in the retained envelope's nonce domain and expiry.
 func applyFrameTxEnvelope(pageData *models.TransactionPageData, frameTx *txtypes.FrameTx) {
 	pageData.IsFrameTx = true
 	pageData.NonceIsAccount = frameTx.UsesLegacyNonce()

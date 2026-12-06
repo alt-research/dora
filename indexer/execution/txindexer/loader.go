@@ -24,6 +24,7 @@ import (
 
 // fetchBlockData fetches transactions and receipts for a block with retry logic.
 func (t *TxIndexer) fetchBlockData(ctx context.Context, ref *BlockRef) (*blockData, *execution.Client, error) {
+	reportedGasLimits := make(map[common.Hash]uint64)
 	var transactions []*txtypes.Transaction
 	var blockNumber uint64
 	var blockHash common.Hash
@@ -68,7 +69,7 @@ func (t *TxIndexer) fetchBlockData(ctx context.Context, ref *BlockRef) (*blockDa
 
 		// Fetch transactions if not already available from beacon block
 		if transactions == nil {
-			txs, bn, bh, bf, coinbase, wdt, err := t.fetchBlockTransactions(ctx, rpcClient, ref.BlockHash)
+			txs, bn, bh, bf, coinbase, wdt, err := t.fetchBlockTransactions(ctx, rpcClient, ref.BlockHash, reportedGasLimits)
 			if err != nil {
 				lastErr = fmt.Errorf("fetch transactions from %s: %w", client.GetName(), err)
 				t.logger.WithError(err).WithFields(logrus.Fields{
@@ -115,6 +116,7 @@ func (t *TxIndexer) fetchBlockData(ctx context.Context, ref *BlockRef) (*blockDa
 			FeeRecipient:      feeRecipient,
 			Withdrawals:       withdrawals,
 			TotalPriorityFees: totalPriorityFees,
+			ReportedGasLimits: reportedGasLimits,
 		}
 
 		// What a frame transaction is made of is only in the transaction, and what its
@@ -349,6 +351,7 @@ func (t *TxIndexer) fetchBlockTransactions(
 	ctx context.Context,
 	rpcClient *exerpc.ExecutionClient,
 	blockHash []byte,
+	reportedGasLimits ...map[common.Hash]uint64,
 ) ([]*txtypes.Transaction, uint64, common.Hash, *big.Int, common.Address, []WithdrawalData, error) {
 	ethClient := rpcClient.GetEthClient()
 	if ethClient == nil {
@@ -407,6 +410,15 @@ func (t *TxIndexer) fetchBlockTransactions(
 			}).Debug("skipping transaction")
 
 			continue
+		}
+		if len(reportedGasLimits) > 0 {
+			gas, private, err := exerpc.PrivateFrameGasLimit(rawTx)
+			if err != nil {
+				return nil, 0, common.Hash{}, nil, common.Address{}, nil, err
+			}
+			if private {
+				reportedGasLimits[0][tx.Hash()] = gas
+			}
 		}
 
 		if derived != (common.Hash{}) {

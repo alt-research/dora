@@ -111,6 +111,13 @@ type Slot struct {
 	ProofCount            int16         `db:"proof_count"`             // EIP-8025: number of execution proofs collected for this block
 }
 
+// HasRevealedExecutionPayload distinguishes a post-ePBS bid from an actual
+// envelope. A committed hash alone does not include its transactions. Pre-ePBS
+// blocks carry their payload directly and do not use the payload-status column.
+func (s *Slot) HasRevealedExecutionPayload(epbs bool) bool {
+	return !epbs || (s.PayloadStatus != PayloadStatusMissing && s.EthBlockNumber != nil)
+}
+
 type Epoch struct {
 	Epoch                 uint64  `db:"epoch"`
 	ValidatorCount        uint64  `db:"validator_count"`

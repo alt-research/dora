@@ -977,3 +977,23 @@ func TestProtocolAccountsAreNamedInStateChanges(t *testing.T) {
 		t.Errorf("an ordinary account = %q, want no name", got)
 	}
 }
+
+func TestPrivateProofModeKeepsItsProfileMeaning(t *testing.T) {
+	frame := &txtypes.FrameTx{Sender: frameTestSender, Frames: []*txtypes.Frame{{Mode: txtypes.FrameModeAssert, Value: uint256.NewInt(0)}}}
+	for _, profile := range []string{"", "unknown", "pq8288-87000095-sighash-v1"} {
+		page := &models.TransactionPageData{}
+		buildFramesFromEnvelope(page, frame)
+		applyFrameTxEnvelope(page, frame)
+		applyFrameDisplayProfile(page, profile)
+		want := "Assert"
+		if profile == "pq8288-87000095-sighash-v1" {
+			want = "Proof"
+			if !strings.Contains(page.Frames[0].SpeciesInfo, "HASCLAIM") {
+				t.Fatal("private proof lost its dependency meaning")
+			}
+		}
+		if page.Frames[0].ModeName != want || page.Frames[0].Mode != 3 {
+			t.Fatalf("profile %q changed the wire mode or selected the wrong interpretation", profile)
+		}
+	}
+}

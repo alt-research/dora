@@ -14,3 +14,14 @@
 - [x] Initialize both submodules in every hosted checkout and retain eth2030 PR coverage.
 - [ ] Accept real envelope/transaction indexing and transaction pages on the unchanged live network.
 - [ ] Pass hosted checks and merge normally into eth2030.
+
+## Follow-up from the full live campaign
+
+- [x] Reproduce the late-envelope slot repair failure against the original SQL with a real database regression.
+- [x] Fill execution fields when an envelope arrives later, preserving known payload fields and live metadata through header-only writes.
+- [x] Read EIP-7732 in full and distinguish a committed bid from revealed transaction inclusion, retaining orphaned revealed payload history.
+- [x] Decode actual private nested frame limits and retain the node-reported total gas budget rather than recomputing another draft's pricing.
+- [x] Preserve exact private RLP and use confirmed matching RPC fields only for the explicitly selected private display profile.
+- [x] Run all module race tests, vet, staticcheck and actual multiwallet fixture regressions without changing existing expectations.
+- [ ] Rebuild the native image, prove the original slot row repairs in place, and independently reindex the entire chain while retaining the previous explorer data.
+- [ ] Pass applicable hosted checks and merge normally into eth2030.

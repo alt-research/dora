@@ -35,6 +35,7 @@ type blockData struct {
 	Withdrawals       []WithdrawalData // Withdrawals from beacon block
 	TotalPriorityFees *big.Int         // Total priority fees in the block
 	Stats             *blockStats
+	ReportedGasLimits map[common.Hash]uint64 // Explicit private RPC budgets, not re-derived public pricing.
 
 	// Call traces per transaction (Mode Full + tracesEnabled only, nil otherwise).
 	// Indexed by position matching Transactions slice.
@@ -69,6 +70,11 @@ type dbCommitCallback func(ctx context.Context, tx *sqlx.Tx) error
 func (t *TxIndexer) processElBlock(ref *BlockRef) (*blockStats, error) {
 	t2 := time.Now()
 	stats := &blockStats{}
+	if ref.Block != nil && t.indexerCtx.ChainState.IsEip7732Enabled(t.indexerCtx.ChainState.EpochOfSlot(ref.Slot)) && !ref.Block.HasExecutionPayload() {
+		// Leave the row absent so finalized synchronization can retry after
+		// a late reveal. A bid is not evidence of transaction inclusion.
+		return stats, nil
+	}
 
 	defer func() {
 		stats.processing = append(stats.processing, time.Since(t2))
