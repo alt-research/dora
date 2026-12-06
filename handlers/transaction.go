@@ -634,6 +634,7 @@ func buildTransactionPageDataFromEL(ctx context.Context, pageData *models.Transa
 	pageData.ViewMode = models.TxViewModePartial // Start with partial, upgrade if receipt found
 
 	applyEthTxFields(ctx, pageData, ethTx)
+	applyFrameDisplayProfile(pageData, services.GlobalBeaconService.GetChainState().GetSpecs().ConsensusProfile)
 
 	// Generate RLP and JSON
 	if rlpData, err := ethTx.MarshalBinary(); err == nil {
@@ -1668,6 +1669,7 @@ func loadFullTransactionData(ctx context.Context, pageData *models.TransactionPa
 		}
 
 		applyFrameTxEnvelope(pageData, frameTx)
+		applyFrameDisplayProfile(pageData, services.GlobalBeaconService.GetChainState().GetSpecs().ConsensusProfile)
 	}
 
 	// Load blob data. EIP-8141 gives a frame transaction blob hashes and a blob fee cap
@@ -2806,11 +2808,22 @@ func frameShapeLabel(tx *txtypes.FrameTx) string {
 	}
 }
 
-// applyFrameTxEnvelope fills in what only the transaction envelope carries: whether its
-// nonce is an account nonce, and the deadline of an expiry check.
-//
-// The frames' calldata is not stored relationally, so the deadline is only available
-// while the block the transaction came in is still retained.
+// applyFrameDisplayProfile retains the frozen private PROOF meaning while the
+// public Frame model assigns that numeric mode to ASSERT.
+func applyFrameDisplayProfile(pageData *models.TransactionPageData, profile string) {
+	if profile != "pq8288-87000095-sighash-v1" {
+		return
+	}
+	for _, frame := range pageData.Frames {
+		if frame.Mode == 3 {
+			frame.ModeName = "Proof"
+			frame.Species = "Dependency proof"
+			frame.SpeciesInfo = "Authenticates dependencies made available to later frames through HASCLAIM."
+		}
+	}
+}
+
+// applyFrameTxEnvelope fills in the retained envelope's nonce domain and expiry.
 func applyFrameTxEnvelope(pageData *models.TransactionPageData, frameTx *txtypes.FrameTx) {
 	pageData.IsFrameTx = true
 	pageData.NonceIsAccount = frameTx.UsesLegacyNonce()

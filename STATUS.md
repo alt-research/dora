@@ -48,3 +48,13 @@ staticcheck and existing history/root fixtures pass with the fix. Exact private
 wire bytes remain the copied RLP; confirmed matching RPC content supplies display
 fields only under the exact approved private profile. Live rebuilding/reindexing
 and hosted validation remain pending.
+
+The fixed image repaired the original slot 84 row in place to execution block 5,
+two transactions and the real header gas value. Its complete prior SQL/Pebble
+data remain retained while a separate fresh explorer database reindexes the
+same unchanged CL/EL chain. Browser acceptance now shows one actual canonical
+inclusion, the real 5,067,690 gas budget and 44.97% use, all six frame limits and
+the correct account nonce domain. The remaining private mode-3 label must say
+PROOF (dependency authentication/HASCLAIM), while the newer public ASSERT label
+stays unchanged outside the explicit private profile. A scoped rendering test
+and affected race/vet/staticcheck checks cover that distinction.
