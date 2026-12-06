@@ -37,8 +37,6 @@ type InclusionListIndexer struct {
 
 	// committeeCache stores committee assignments: slot -> committeeRoot
 	committeeCache map[uint64]*ILCommitteeInfo
-	// committeeCacheMutex protects committeeCache
-	committeeCacheMutex sync.RWMutex
 }
 
 // ILSatisfactionStatus represents the IL satisfaction status for a block.

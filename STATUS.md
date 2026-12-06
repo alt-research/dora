@@ -17,3 +17,18 @@ Actual private Frame fee/receipt spellings have dedicated adapters and public
 live-transaction regressions. The old SourceJSON and database restart tests pass.
 All Go module tests, the frontend build and a native explorer binary build have
 passed locally. The Docker image build and actual chain indexing remain pending.
+
+Live indexing has now identified and fixed two independent failures: genesis
+backfill attempted an all-zero parent RPC, and private payload envelopes carried
+an additional bounded dependency proof absent from the historical schema. The
+modern client is pinned to the separately reviewed private payload update;
+actual signed envelope regression fixtures retain exact wire bytes and native
+XMSS-authenticated roots. Historical client 79989d2 is unchanged.
+
+All repository Go tests with the race detector, go vet, staticcheck, API document
+generation and the frontend build pass locally. Recursive submodules are now
+initialized in CI. Formatting checks cover this repository's tracked Go files;
+each independent beacon-client dependency keeps its own unchanged checks. The
+unused private committee mutex was removed; the original FOCIL cache API,
+committee data type, history persistence and source codecs remain present.
+Live image replacement, transaction indexing and hosted CI remain to be accepted.
