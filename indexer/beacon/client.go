@@ -574,6 +574,13 @@ func (c *Client) storeHezeInclusionView(root phase0.Root, slot phase0.Slot) {
 
 // backfillParentBlocks backfills parent blocks up to the finalization checkpoint or known in cache.
 func (c *Client) backfillParentBlocks(headBlock *Block) error {
+	if headBlock == nil {
+		return fmt.Errorf("cannot backfill a missing head block")
+	}
+	// The genesis block has no parent to fetch (GENESIS_SLOT == 0).
+	if headBlock.Slot == 0 {
+		return nil
+	}
 	chainState := c.client.GetPool().GetChainState()
 
 	// walk backwards and load all blocks until we reach a block that is marked as seen by this client or is smaller than finalized
