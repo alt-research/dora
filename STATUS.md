@@ -1,3 +1,18 @@
+# Deferred payload indexer stability
+
+The retained private PQ devnet exposed a panic in result logging at slot 5302.
+`processElBlock` correctly defers an ePBS block whose execution payload has not
+arrived, returning non-nil statistics with no timing samples. The result logger
+indexed the first sample unconditionally and crashed the explorer before its
+completion callback. Logging now tolerates missing samples while preserving
+the existing payload retry and database behavior. A regression covers deferred,
+failed, partial and complete results through the actual logging/completion path.
+
+Validation and retained-database restart qualification are in progress. No
+consensus rules, transaction roots or expected vectors change.
+
+---
+
 # Current PQ explorer integration
 
 The source starts from yq's eth2030 fork, fast-forwarded to its existing
