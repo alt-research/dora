@@ -16,6 +16,7 @@ import (
 	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/go-eth2-client/spec/bellatrix"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
+	"github.com/ethpandaops/go-eth2-client/spec/pq"
 	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/golang/snappy"
 	dynssz "github.com/pk910/dynamic-ssz"
@@ -69,7 +70,7 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 	case "header-ssz":
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=header-%d-%x.ssz", blockData.Header.Message.Slot, blockData.Root[:]))
-		headerSSZ, err := blockData.Header.MarshalSSZ()
+		headerSSZ, err := marshalDownloadedHeader(blockData, true)
 		if err != nil {
 			return fmt.Errorf("error serializing header: %v", err)
 		}
@@ -79,7 +80,7 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 	case "header-json":
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=header-%d-%x.json", blockData.Header.Message.Slot, blockData.Root[:]))
-		jsonRes, err := blockData.Header.MarshalJSON()
+		jsonRes, err := marshalDownloadedHeader(blockData, false)
 		if err != nil {
 			return fmt.Errorf("error serializing header: %v", err)
 		}
@@ -148,6 +149,25 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 	default:
 		return fmt.Errorf("unknown download type: %s", downloadType)
 	}
+}
+
+// The fork-agnostic header cache carries a BLS-sized signature field. PQ
+// downloads must use the full retained XMSS signature from the signed block.
+func marshalDownloadedHeader(block *services.CombinedBlockResponse, ssz bool) ([]byte, error) {
+	if block == nil || block.Header == nil || block.Header.Message == nil {
+		return nil, fmt.Errorf("block header is unavailable")
+	}
+	if block.Block != nil && block.Block.Version == spec.DataVersionPQ {
+		header := &pq.SignedBeaconBlockHeader{Message: block.Header.Message, XMSSSignature: block.Block.XMSSSignature}
+		if ssz {
+			return header.MarshalSSZ()
+		}
+		return header.MarshalJSON()
+	}
+	if ssz {
+		return block.Header.MarshalSSZ()
+	}
+	return block.Header.MarshalJSON()
 }
 
 // resolveExecutionPayload returns the block's fork-agnostic execution payload,

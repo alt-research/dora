@@ -44,7 +44,7 @@ type ValidatorsPageDataValidator struct {
 	Index               uint64    `json:"index"`
 	ProjectedIndex      bool      `json:"projected_index"`
 	Name                string    `json:"name"`
-	PublicKey           []byte    `json:"pubkey" ssz-size:"48"`
+	PublicKey           []byte    `json:"pubkey" ssz-max:"48"`
 	Balance             uint64    `json:"balance"`
 	EffectiveBalance    uint64    `json:"eff_balance"`
 	State               string    `json:"state"`

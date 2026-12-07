@@ -247,3 +247,11 @@ classification. Regression tests preserve genuine tokens and original stored
 rows. Full target race suites pass without changing any expected root.
 All124 canonical aggregate proofs (57+67) pass the genuine pinned SDK, and all
 248 corrupt-proof/changed-claim attacks reject. No signing/proving jobs run.
+
+Raw-download and warm-cache review reveals two additional PQ defects: a
+fixed48-byte frontend cache vector pads32-byte XMSS keys after a cache hit,
+and header JSON/SSZ exports use the96-byte legacy header signature. The real
+nonzero cache round-trip fails before the fix, then passes for32/48-byte keys;
+PQ exports now preserve the complete2404-byte XMSS signature and112-byte
+header message. Legacy JSON/SSZ bytes remain identical in the new regression.
+These follow-up fixes require a new qualified Dora image before final acceptance.

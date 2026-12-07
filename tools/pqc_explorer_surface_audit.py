@@ -164,7 +164,8 @@ def main():
                     '/validators/withdrawal-dashboard?json', '/validators?p=2',
                     '/validators?p=3', '/transactions?p=2', '/transactions?p=3',
                     '/pqc?before=1', '/pqc?before=bad', '/slot/0', '/epoch/0',
-                    '/slot/363?download=payload-json'))
+                    '/slot/363?download=payload-json', '/slot/363?download=header-json',
+                    '/slot/363?download=header-ssz'))
     targets.update('/validator/' + v['index'] for v in validators)
     targets.update('/api/v1/validator/' + v['index'] for v in validators)
     targets.update('/validator/' + v['validator']['pubkey'] for v in validators)
@@ -187,6 +188,13 @@ def main():
             rows.append(row)
             if i % 50 == 0:
                 print(json.dumps({'completed': i + 1, 'total': len(targets)}), flush=True)
+    # A cold render can be correct while serialization pads a 32-byte key on a
+    # cache hit. Exercise both representations twice using the same cache key.
+    for path in ('/validators?json&c=50', '/validators'):
+        for hit in (1, 2):
+            row = read_response(args.dora, path, args.output)
+            row['cache_probe'] = hit
+            rows.append(row)
     # Follow the real keyset cursor links, rather than treating an arbitrary
     # page number as a cursor. A small frozen workload must fit within this cap.
     pagination = []
