@@ -639,18 +639,25 @@ func (t *TxIndexer) runProcessingLoop() {
 // persists the sync epoch when applicable, and triggers cleanup checks.
 func (t *TxIndexer) processAndFinalize(ref *BlockRef) {
 	stats, err := t.processElBlockGuarded(ref)
+	t.finalizeBlockResult(ref, stats, err)
+}
 
+// finalizeBlockResult also accepts partial statistics from deferred payloads.
+// Logging a result must not prevent its completion callback or stop the worker.
+func (t *TxIndexer) finalizeBlockResult(ref *BlockRef, stats *blockStats, err error) {
 	logger := t.logger.WithFields(logrus.Fields{
 		"slot":     ref.Slot,
 		"blockUid": ref.BlockUID,
 	})
 
 	if stats != nil {
+		if len(stats.processing) > 0 {
+			logger = logger.WithField("load", stats.processing[0])
+		}
 		if len(stats.processing) > 1 {
 			logger = logger.WithField("commit", stats.processing[1])
 		}
 		logger = logger.WithFields(logrus.Fields{
-			"load": stats.processing[0],
 			"txs":  stats.transactions,
 			"logs": stats.events,
 		})
