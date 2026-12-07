@@ -281,3 +281,7 @@ recovery. Old host-bind startup recovery remains a failed performance gate;
 complete native 8288 mempool/FOCIL and eligible lifecycle acceptance remain open.
 Full code hosted CI passes at 33c2e3c9. Final exact-head/PR CI and ordinary merge
 remain GitHub delivery gates; do not claim full original8288 protocol completion.
+
+Latest empty-block execution/header exports pass. Empty receipts without DXTX
+still return explicit400 instead of an empty array; this remaining export
+limitation is recorded separately from the retained nonempty workload.

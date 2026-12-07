@@ -219,3 +219,7 @@ EL 中已有 EIP-8504 dependency wrapper 的编码、txpool 内存/替换/过期
 - 新镜像启动后首轮主网络 validator 页面明确显示 registry loading；短缓存到期、注册表加载后再次全部读取，128 个 VRF/key 正常。该首轮观察与最终 warm 结果分开保留，不把启动期间未就绪伪装成已加载。
 
 新镜像最终真实浏览器复验涵盖两网各 18 个主要页面类别，36/36 返回正常、无 pageerror 或失败资源请求；执行区块页及 11 类下载按钮另外检查。见 `browser-pages-exports-final.json` 与 `private-download-browser-final.json`。
+
+### 空块导出的剩余能力限制
+
+另抽查两网实时最新的无交易区块：header JSON、执行区块 JSON/RLP 均为 200，私有 header/wire 导出可处理空交易列表。但没有 DXTX 的空块，`receipts-json` 仍返回明确的 400 execution data not available，而非空数组；这是尚未改善的导出体验限制，不能把固定非空工作负载的 22/22 结果扩展为所有空块下载都通过。完整原始响应范围见 `latest-empty-block-download-scope.json`。本轮不填造收据或缺失索引。

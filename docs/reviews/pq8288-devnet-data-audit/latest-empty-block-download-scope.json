@@ -1,0 +1,94 @@
+{
+  "time": 1796648500,
+  "rows": [
+    {
+      "port": 49080,
+      "slot": "5151",
+      "root": "0xe83ea82275ac6a787ab4bb3d180ad8cf5afb1d8aa8854b57536606e477672ef8",
+      "kind": "block-body-json",
+      "status": 200,
+      "bytes": 2541,
+      "error": null,
+      "payload_transactions": 0,
+      "classification": "export available"
+    },
+    {
+      "port": 49080,
+      "slot": "5151",
+      "root": "0xe83ea82275ac6a787ab4bb3d180ad8cf5afb1d8aa8854b57536606e477672ef8",
+      "kind": "block-body-rlp",
+      "status": 200,
+      "bytes": 837,
+      "error": null,
+      "payload_transactions": 0,
+      "classification": "export available"
+    },
+    {
+      "port": 49080,
+      "slot": "5151",
+      "root": "0xe83ea82275ac6a787ab4bb3d180ad8cf5afb1d8aa8854b57536606e477672ef8",
+      "kind": "receipts-json",
+      "status": 400,
+      "bytes": 44,
+      "error": "execution data not available for this block\n",
+      "payload_transactions": 0,
+      "classification": "empty receipt storage unavailable"
+    },
+    {
+      "port": 49080,
+      "slot": "5151",
+      "root": "0xe83ea82275ac6a787ab4bb3d180ad8cf5afb1d8aa8854b57536606e477672ef8",
+      "kind": "header-json",
+      "status": 200,
+      "bytes": 5120,
+      "error": null,
+      "payload_transactions": 0,
+      "classification": "export available"
+    },
+    {
+      "port": 50080,
+      "slot": "17762",
+      "root": "0x8503f35754a022d7238a9aeb089adb629f04a2f41049869e57207de6793c6092",
+      "kind": "block-body-json",
+      "status": 200,
+      "bytes": 2545,
+      "error": null,
+      "payload_transactions": 0,
+      "classification": "export available"
+    },
+    {
+      "port": 50080,
+      "slot": "17762",
+      "root": "0x8503f35754a022d7238a9aeb089adb629f04a2f41049869e57207de6793c6092",
+      "kind": "block-body-rlp",
+      "status": 200,
+      "bytes": 837,
+      "error": null,
+      "payload_transactions": 0,
+      "classification": "export available"
+    },
+    {
+      "port": 50080,
+      "slot": "17762",
+      "root": "0x8503f35754a022d7238a9aeb089adb629f04a2f41049869e57207de6793c6092",
+      "kind": "receipts-json",
+      "status": 400,
+      "bytes": 44,
+      "error": "execution data not available for this block\n",
+      "payload_transactions": 0,
+      "classification": "empty receipt storage unavailable"
+    },
+    {
+      "port": 50080,
+      "slot": "17762",
+      "root": "0x8503f35754a022d7238a9aeb089adb629f04a2f41049869e57207de6793c6092",
+      "kind": "header-json",
+      "status": 200,
+      "bytes": 5122,
+      "error": null,
+      "payload_transactions": 0,
+      "classification": "export available"
+    }
+  ],
+  "scope": "Latest empty blocks are separate from151 retained nonempty workload payloads; empty receipt export lacks DXTX and still returns explicit400."
+}

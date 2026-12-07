@@ -1,6 +1,6 @@
 {
   "README.md": "bcb13ef5dd6972f5e9a732b9eb34d4b427f5dd5080c8670735cc10d689413c89",
-  "REPORT.zh-CN.md": "23c6bb6ba57cca120e3f5481a3d794594823e8ba09a4e7d5dd96623ed9e96660",
+  "REPORT.zh-CN.md": "fc27c1e006fbe35e53374892b1653b31e7778d625e39d54bce261f7b64caab31",
   "active-database-correction.json": "52a4bc85502891a7ef0aa5b93060cf8623eba1bf59493e0db4f2c06ad1f8e9ce",
   "all-retained-payload-availability.json": "279e959c5f6a83bca0536ebc1f9c5ebb6dda9f4a0f564cfca6e7f2e037edff56",
   "beacon-orphan-driver.py.txt": "0d60c7e9892ffadaf6e7828d34bb34b4de56413cdc2d3cf976445607e2d4325a",
@@ -35,6 +35,7 @@
   "initial-database-scope-note.txt": "fd571db5886a6fb3072fcd3492690cb77c948b4fca0e78ab434f0e65c4154937",
   "initial-preregistration-states.json": "346c625a4bd3095b91cc7d86949813f00e855686a5e4222fa00f9b39cda45da4",
   "inline-driver.go.txt": "cfe0f3d8fd649b1bfab7fa8cfb729acc6b862305e1cf2476a27d7f5e5c86bfd1",
+  "latest-empty-block-download-scope.json": "05ea6b62c810098ab4a6655a9021090735bee802d380a46c9ca9620cc8ba7e9b",
   "lighthouse-ssz-driver.py.txt": "1668545158444ea3ebe2d8785b52e0ebc60a2d85f86beddbda95af953b690aa9",
   "lighthouse-ssz-parity.json": "10f6f6c374574bd02daf6a8d14927ca278462fae2c8a0aff93ea0467f1622e07",
   "live-health-primary-final.json": "c9587bbfd0b39e69e492ce9ee20aa16f25d37dc7f70f20f25788f3c601cae029",
