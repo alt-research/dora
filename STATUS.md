@@ -255,3 +255,10 @@ nonzero cache round-trip fails before the fix, then passes for32/48-byte keys;
 PQ exports now preserve the complete2404-byte XMSS signature and112-byte
 header message. Legacy JSON/SSZ bytes remain identical in the new regression.
 These follow-up fixes require a new qualified Dora image before final acceptance.
+
+Final cross-page comparison found startup-only missing VRF roots persisted for
+all ten minutes of the validator detail cache. The unchanged behavior fails a
+five-second readiness retry regression; incomplete balances/VRF now expire in
+five seconds, and absent PQ registry data is explicitly unavailable. Existing
+complete PQ/BLS snapshots retain their normal TTL. Final image acceptance must
+be repeated for this change; the67b34414 first-final receipt remains preserved.

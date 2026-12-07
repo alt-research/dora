@@ -98,7 +98,7 @@ func Validator(w http.ResponseWriter, r *http.Request) {
 
 func getValidatorPageData(validatorIndex uint64, tabView string) (*models.ValidatorPageData, error) {
 	pageData := &models.ValidatorPageData{}
-	pageCacheKey := fmt.Sprintf("validator:%v:%v", validatorIndex, tabView)
+	pageCacheKey := fmt.Sprintf("validator:v2:%v:%v", validatorIndex, tabView)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildValidatorPageData(pageCall.CallCtx, validatorIndex, tabView)
 		pageCall.CacheTimeout = cacheTimeout
@@ -920,5 +920,14 @@ func buildValidatorPageData(ctx context.Context, validatorIndex uint64, tabView 
 	}
 	pageData.SetEnsNames(resolveEnsNames(ctx, ensAddrs))
 
-	return pageData, 10 * time.Minute
+	return pageData, validatorPageCacheTimeout(pageData)
+}
+
+// Retry incomplete startup snapshots instead of freezing missing public data for
+// the normal ten-minute detail cache lifetime. Never infer a zero VRF root.
+func validatorPageCacheTimeout(pageData *models.ValidatorPageData) time.Duration {
+	if !pageData.BalanceResolved || (len(pageData.XMSSPublicKey) > 0 && len(pageData.VRFRoot) == 0) {
+		return 5 * time.Second
+	}
+	return 10 * time.Minute
 }
