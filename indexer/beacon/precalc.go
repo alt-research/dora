@@ -7,6 +7,12 @@ import (
 )
 
 func (indexer *Indexer) precalcNextEpochStats(epoch phase0.Epoch) error {
+	// Genesis statistics come from the genesis state. There is no parent
+	// epoch from which to precompute them (GENESIS_EPOCH is zero).
+	if epoch == 0 {
+		return nil
+	}
+
 	chainState := indexer.consensusPool.GetChainState()
 	canonicalHead := indexer.GetCanonicalHead(nil)
 	if canonicalHead == nil {
