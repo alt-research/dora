@@ -11,7 +11,10 @@ No connection to an external devnet is required.
   byte counts, distinct block claims, inline witness blocks and data availability.
   Counters describe distinct canonical EL payloads represented in the displayed
   page of at most100 beacon rows, not all history. Losing revealed payloads
-  remain separately visible. Canonical EL membership is checked with a configured
+  remain separately visible. Transaction inclusion selection matches exact sparse UIDs and a confirmed
+  canonical receipt mapping; the v2 transaction cache key prevents stale
+  pre-upgrade selections from surviving in persistent frontend caches.
+  Canonical EL membership is checked with a configured
   node's number→hash mapping; beacon finality and old index metadata alone are
   insufficient. Envelope beacon-root binding is checked before using its material.
 - `/slot/{indexed-slot-or-root}/pqc`: retained envelope evidence, canonical/orphan
@@ -161,3 +164,15 @@ layouts and the dark theme. Check that hash mismatch/unavailable states do not
 render success, request sources remain distinct, original signature material
 is not described as recovered, and no token appears in public HTML/JSON or
 browser requests. See `PQ8288_DISPLAY_RESULTS.md` for this revision's acceptance.
+
+## Reproduce the public evidence audit
+
+Use the existing qualified EL devnet Python virtualenv (its pinned requirements
+include RLP, Keccak and the independent transaction trie). Run
+`tools/pqc_display_audit.py --help`, then supply `--dora`, one `--rpc` per EL,
+`--campaign`, `--el-source` and `--output`. The audit compares actual retained
+envelopes, frozen transactions, original25-field headers, independent MPT/claim
+roots, proof/wire downloads, all canonical transaction pages and peer mappings.
+It never requests a proof job or accesses validator keys/recovery histories.
+Its proof hash comparisons carry forward the identical previously accepted EL
+proof bytes; they do not claim a new SDK cryptographic verification run.

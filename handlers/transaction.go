@@ -141,7 +141,7 @@ func Transaction(w http.ResponseWriter, r *http.Request) {
 
 func getTransactionPageData(txHash []byte, tabView string, selectedBlockUid uint64) (*models.TransactionPageData, error) {
 	pageData := &models.TransactionPageData{}
-	pageCacheKey := fmt.Sprintf("tx:%x:%v:%v", txHash, tabView, selectedBlockUid)
+	pageCacheKey := fmt.Sprintf("tx:v2:%x:%v:%v", txHash, tabView, selectedBlockUid)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildTransactionPageData(pageCall.CallCtx, txHash, tabView, selectedBlockUid)
 		pageCall.CacheTimeout = cacheTimeout
@@ -309,6 +309,8 @@ func buildTransactionPageDataFromDB(ctx context.Context, pageData *models.Transa
 	}
 	allBlocks := services.GlobalBeaconService.GetDbBlocksByFilter(ctx, blockFilter, 0, uint32(len(blockUids)), 0)
 
+	canonicalExecutionHash := pqTransactionInclusion(ctx, pageData.TxHash, chainState)
+
 	// Build block map for quick lookup by slot
 	blockMap := make(map[uint64][]*dbtypes.Slot)
 	for _, b := range allBlocks {
@@ -333,14 +335,9 @@ func buildTransactionPageDataFromDB(ctx context.Context, pageData *models.Transa
 			continue
 		}
 
-		// Find the matching block by block index within slot
-		blockIdx := tx.BlockUid & 0xFFFF
-		var block *dbtypes.Slot
-		if int(blockIdx) < len(blocks) {
-			block = blocks[blockIdx]
-		} else if len(blocks) > 0 {
-			block = blocks[0]
-		}
+		// Block UIDs can be sparse and returned in a different order. They
+		// identify an inclusion; the slice position is not the UID's low bits.
+		block := transactionInclusionBlock(tx.BlockUid, blocks)
 		if block == nil {
 			continue
 		}
@@ -349,7 +346,7 @@ func buildTransactionPageDataFromDB(ctx context.Context, pageData *models.Transa
 		}
 
 		blockTime := chainState.SlotToTime(phase0.Slot(slot))
-		isOrphaned := block.Status == dbtypes.Orphaned || block.PayloadStatus == dbtypes.PayloadStatusOrphaned
+		isOrphaned := !transactionInclusionCanonical(block, canonicalExecutionHash)
 		isCanonical := !isOrphaned
 
 		inclusionBlock := &models.TransactionPageDataBlock{
@@ -430,7 +427,7 @@ func buildTransactionPageDataFromDB(ctx context.Context, pageData *models.Transa
 	if displayBlock != nil {
 		pageData.BlockHash = displayBlock.EthBlockHash
 		pageData.BlockRoot = displayBlock.Root
-		pageData.TxOrphaned = displayBlock.Status == dbtypes.Orphaned
+		pageData.TxOrphaned = !transactionInclusionCanonical(displayBlock, canonicalExecutionHash)
 
 		// Check if finalized
 		if !pageData.TxOrphaned && phase0.Slot(displayBlock.Slot) <= finalizedSlot {
@@ -3165,4 +3162,45 @@ func readFrameReceiptFromBlockdb(
 	}
 
 	return frameData
+}
+
+// pqTransactionInclusion resolves only the explicitly selected private profile.
+// It corrects display selection without rewriting historical metadata or
+// overriding an explicitly selected orphan inclusion.
+func pqTransactionInclusion(ctx context.Context, txHash []byte, chain *consensus.ChainState) common.Hash {
+	if chain.GetSpecs() == nil || chain.GetSpecs().ConsensusProfile != "pq8288-87000095-sighash-v1" || len(txHash) != 32 {
+		return common.Hash{}
+	}
+	for i, client := range services.GlobalBeaconService.GetExecutionClients() {
+		if i >= 2 || ctx.Err() != nil {
+			break
+		}
+		callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		hash, err := client.GetRPCClient().GetPQTransactionInclusion(callCtx, common.BytesToHash(txHash))
+		cancel()
+		if err == nil {
+			return hash
+		}
+	}
+	return common.Hash{}
+}
+func transactionInclusionBlock(uid uint64, blocks []*dbtypes.Slot) *dbtypes.Slot {
+	for _, block := range blocks {
+		if block != nil && block.BlockUid == uid {
+			return block
+		}
+	}
+	if len(blocks) == 1 && blocks[0] != nil && blocks[0].BlockUid == 0 && blocks[0].Slot == uid>>16 {
+		return blocks[0]
+	}
+	return nil
+}
+func transactionInclusionCanonical(block *dbtypes.Slot, canonical common.Hash) bool {
+	if block == nil || block.Status == dbtypes.Orphaned {
+		return false
+	}
+	if canonical != (common.Hash{}) {
+		return len(block.EthBlockHash) == 32 && common.BytesToHash(block.EthBlockHash) == canonical
+	}
+	return block.PayloadStatus != dbtypes.PayloadStatusOrphaned
 }

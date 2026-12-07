@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/pqc"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types"
@@ -119,5 +121,27 @@ func TestPQInventoryBoundsConcurrencyPreservesOrderAndHonorsCancellation(t *test
 	canceled, complete := collectPQBlocks(ctx, roots, func(context.Context, phase0.Root) *pqc.Block { calls++; return &pqc.Block{} })
 	if complete || calls != 0 || len(canceled) != 40 {
 		t.Fatal("cancellation ignored")
+	}
+}
+
+func TestPQTransactionSelectionUsesExactSparseUIDAndCanonicalReceiptMapping(t *testing.T) {
+	hash := common.HexToHash("0x01")
+	other := common.HexToHash("0x02")
+	canonical := &dbtypes.Slot{BlockUid: 12<<16 | 9, Slot: 12, Status: dbtypes.Canonical, PayloadStatus: dbtypes.PayloadStatusOrphaned, EthBlockHash: hash[:]}
+	losing := &dbtypes.Slot{BlockUid: 12<<16 | 3, Slot: 12, Status: dbtypes.Canonical, PayloadStatus: dbtypes.PayloadStatusCanonical, EthBlockHash: other[:]}
+	blocks := []*dbtypes.Slot{losing, canonical}
+	if transactionInclusionBlock(canonical.BlockUid, blocks) != canonical || transactionInclusionBlock(losing.BlockUid, blocks) != losing || transactionInclusionBlock(12<<16|5, blocks) != nil {
+		t.Fatal("slice order substituted a different inclusion root")
+	}
+	if !transactionInclusionCanonical(canonical, hash) || transactionInclusionCanonical(losing, hash) {
+		t.Fatal("stale payload metadata overrode the current canonical receipt mapping")
+	}
+	orphan := *canonical
+	orphan.Status = dbtypes.Orphaned
+	if transactionInclusionCanonical(&orphan, hash) {
+		t.Fatal("canonical EL hash made an orphan beacon inclusion canonical")
+	}
+	if transactionInclusionCanonical(canonical, common.Hash{}) {
+		t.Fatal("missing oracle silently corrected orphan metadata")
 	}
 }

@@ -42,3 +42,27 @@ func (ec *ExecutionClient) GetPQCanonicalHash(ctx context.Context, number uint64
 	}
 	return result.Hash, nil
 }
+
+// GetPQTransactionInclusion resolves the node's receipt without reinterpreting
+// private Frame receipt fields, then confirms its canonical number/hash mapping.
+func (ec *ExecutionClient) GetPQTransactionInclusion(ctx context.Context, hash common.Hash) (common.Hash, error) {
+	if ec.rpcClient == nil {
+		return common.Hash{}, fmt.Errorf("execution RPC is not initialized")
+	}
+	var result *struct {
+		Hash      common.Hash    `json:"transactionHash"`
+		BlockHash common.Hash    `json:"blockHash"`
+		Number    hexutil.Uint64 `json:"blockNumber"`
+	}
+	if err := ec.rpcClient.CallContext(ctx, &result, "eth_getTransactionReceipt", hash); err != nil {
+		return common.Hash{}, err
+	}
+	if result == nil || result.Hash != hash || result.BlockHash == (common.Hash{}) {
+		return common.Hash{}, fmt.Errorf("transaction inclusion unavailable")
+	}
+	canonical, err := ec.GetPQCanonicalHash(ctx, uint64(result.Number))
+	if err != nil || canonical != result.BlockHash {
+		return common.Hash{}, fmt.Errorf("receipt does not resolve to a canonical execution block")
+	}
+	return canonical, nil
+}

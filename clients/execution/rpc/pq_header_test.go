@@ -101,3 +101,55 @@ func TestPQCanonicalMappingUsesNumberAndRejectsUnknownOrWrongNumber(t *testing.T
 		}
 	}
 }
+
+func TestPQTransactionInclusionRejectsMismatchedReceiptAndReorg(t *testing.T) {
+	tx := common.HexToHash("0x01")
+	block := common.HexToHash("0x02")
+	other := common.HexToHash("0x03")
+	mode := "good"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		var result any
+		if req.Method == "eth_getTransactionReceipt" {
+			result = map[string]any{"transactionHash": tx.Hex(), "blockHash": block.Hex(), "blockNumber": "0xa"}
+			if mode == "wrong-tx" {
+				result = map[string]any{"transactionHash": other.Hex(), "blockHash": block.Hex(), "blockNumber": "0xa"}
+			}
+			if mode == "missing" {
+				result = nil
+			}
+		} else if req.Method == "eth_getBlockByNumber" {
+			hash := block
+			if mode == "reorg" {
+				hash = other
+			}
+			result = map[string]any{"hash": hash.Hex(), "number": "0xa"}
+		} else {
+			t.Error("unexpected RPC method")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	defer server.Close()
+	client, e := NewExecutionClient("test", server.URL, nil, nil, logrus.New())
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = client.Initialize(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	hash, e := client.GetPQTransactionInclusion(context.Background(), tx)
+	if e != nil || hash != block {
+		t.Fatalf("valid inclusion lost: %s %v", hash, e)
+	}
+	for _, bad := range []string{"wrong-tx", "missing", "reorg"} {
+		mode = bad
+		if _, e = client.GetPQTransactionInclusion(context.Background(), tx); e == nil {
+			t.Fatalf("%s receipt accepted", bad)
+		}
+	}
+}

@@ -141,3 +141,13 @@ mapping independently, counts distinct canonical EL payloads and keeps losing
 revealed payload evidence visible separately. Envelope beacon-root binding is
 checked before claims or downloads are associated with a slot. All historical
 SQL/Pebble data remain untouched; no root expectations change.
+
+The public transaction-page audit found a second real display issue: default
+inclusion selection trusted old payload flags and used a UID's low bits as an
+index into a filtered block slice. The private view now confirms the receipt's
+canonical execution mapping, matches exact sparse block UIDs and preserves an
+explicitly selected orphan. Canonical beacon finality still cannot relabel a
+losing EL payload. Tests cover stale flags, sparse/reordered inclusions, unknown
+oracles, mismatched receipt identities and reorgs. The retained older network
+already serves all144 real transaction pages through its existing retained/EL
+fallback despite137 relational rows; no historical database is erased or padded.
