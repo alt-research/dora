@@ -151,3 +151,10 @@ losing EL payload. Tests cover stale flags, sparse/reordered inclusions, unknown
 oracles, mismatched receipt identities and reorgs. The retained older network
 already serves all144 real transaction pages through its existing retained/EL
 fallback despite137 relational rows; no historical database is erased or padded.
+
+A native Docker compile on the8GiB running-network VM overlapped the CL's live
+memory usage and the kernel OOM-killed cl-2 (exit137). The unchanged original
+container is restarted with its existing data/config; no genesis or signer
+history is reinitialized. Future Docker builds now bound Go concurrency to2 and
+set a768MiB soft heap budget, rather than inheriting the VM's build parallelism.
+The next source image build must demonstrate that all live nodes remain healthy.
