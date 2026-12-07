@@ -28,8 +28,6 @@ class SurfaceAuditTests(unittest.TestCase):
         self.assertNotIn('/_rpc', routes)
 
 
-if __name__ == '__main__':
-    unittest.main()
 
 
 class LiveHealthTests(unittest.TestCase):
@@ -54,3 +52,7 @@ class LiveHealthTests(unittest.TestCase):
                 return {'data': {'head_slot': '10', 'is_syncing': False, 'is_optimistic': False, 'el_offline': False}}
             return {'data': {'finalized': {'epoch': '1', 'root': '0x01'}}}
         self.assertFalse(sample(['rpc'], ['cl'], read, 100)['healthy'])
+
+
+if __name__ == '__main__':
+    unittest.main()

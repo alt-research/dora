@@ -1,0 +1,31 @@
+{
+  "time": 1796641605,
+  "cause": "Host filesystem exhausted; bind-mounted blobs_db write returned ENOSPC",
+  "before": {
+    "Status": "exited",
+    "Running": false,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 0,
+    "ExitCode": 1,
+    "Error": "",
+    "StartedAt": "2026-12-07T05:37:31.830985554Z",
+    "FinishedAt": "2026-12-07T11:01:41.870585359Z"
+  },
+  "backup": "/Users/fy/Projects/.eth2030-pq-service-20261207-a/backups/cl1-disk-failure-1796641602301604000",
+  "snapshot_files": 406,
+  "inventory_sha256": "d1869a8c119c1cde9d4d742d0afd630a09dd35b575f9a460f0a7bc0c41fa8b53",
+  "same_database": true,
+  "no_reset_or_signer_changes": true,
+  "secondary_effect": "A later full-copy explorer backup exhausted host space again; only that incomplete copy was removed and replaced by a verified APFS clone. The primary VM Docker ext4 journal aborted and remounted read-only; EL calls then returned errors despite live cached CL APIs.",
+  "space_recovery": {
+    "only_generated_Go_build_cache": true,
+    "older_than_hours": 6,
+    "eligible_bytes": 43751229227,
+    "removed_bytes": 12886191171,
+    "removed_files": 83144,
+    "free_bytes": 15894786048
+  }
+}

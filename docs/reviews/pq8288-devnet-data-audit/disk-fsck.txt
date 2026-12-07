@@ -1,0 +1,2 @@
+lima-colima-eth2 contains a file system with errors, check forced.
+lima-colima-eth2: 942816/2621440 files (0.1% non-contiguous), 8293038/10485248 blocks

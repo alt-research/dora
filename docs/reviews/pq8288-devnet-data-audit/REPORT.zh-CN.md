@@ -1,6 +1,6 @@
 # 独立 8288/PQC devnet 与 Dora 全页面数据审计
 
-阶段记录：首轮运行实现为 d4ee2302；后续缓存与 header 下载修复已通过回归，第二轮镜像验收进行中。最终验收完成后更新本段与来源。
+阶段记录：首轮 d4ee2302、第二轮 67b34414 的原始证据均保留。最终运行实现为 8c45e1d5，另修复启动时缺失 VRF root 的长缓存；最终数据验收与磁盘故障恢复分开记录。
 
 日期：2026-12-07。主网络 Dora：`http://127.0.0.1:49080`；保留网络：`http://127.0.0.1:50080`。
 
@@ -10,7 +10,7 @@
 
 不能用“持续出块”“聚合服务 ready”或“Dora 有 aggregate 标签”替代完整功能验收。这里分别核对规范要求、真实密码学、EL/CL 原始数据、网页和索引文件。
 
-本轮覆盖全部公开 GET 路由声明对应的页面类别、参数分支、128 个验证者、固定 144 笔交易和所有相关保留 payload；检查分页、懒加载 tab、JSON 与原始证明下载。并非宣称对两条链所有空区块及任意未来分页都做了第三方独立验签。历史恢复沿用既有 source-bound 冷备/恢复证据，本轮不重新初始化或重放签名器历史。
+本轮覆盖全部公开 GET 路由声明对应的页面类别、参数分支、128 个验证者、固定 144 笔交易和所有相关保留 payload；检查分页、懒加载 tab、JSON 与原始证明下载。并非宣称对两条链所有空区块及任意未来分页都做了第三方独立验签。历史恢复保留既有 source-bound 冷备/恢复证据；新增本轮磁盘故障恢复见专节，不重新初始化或重放签名器历史。
 
 ## 验收基线与来源
 
@@ -29,10 +29,10 @@
 | Lighthouse CL/VC | `d60a798a5754e45a44d680dc5b81576f36bf6a2b`，原有密钥与历史 |
 | SDK | 0.19.2 / `17cb5cc6bb9af2321cfff3a50ccbeaf612e0113b` |
 | 实际 native worker SHA-256 | `c4c53db2c5ab10acfc3e67fc38125c04b3e95b60ba1e9471a2c24cfaf0f7032a` |
-| 本轮 Dora 运行实现 | `d4ee230212d4008e8808c0aa0846a6adefec031f` |
-| 本轮 Dora image | `89c7df58ede6fde5455cbe4e7ac0633cb79813afd17cd8a522ec4d311d576322` |
+| 本轮 Dora 运行实现 | `8c45e1d5d843cf69919d4bff54465a0aeb2230f9` |
+| 本轮 Dora image | `c8ea8c3fef282c39b653353847feb1f641d2f8809a3d3e160850351b7e421a4c` |
 
-后续报告提交只增加证据、说明和工具缓存忽略规则；运行实现不改动 EL/CL、genesis、任何预期根值或签名历史。
+后续报告与工具提交只增加证据、说明和审计工具，不改变 Dora 运行代码；运行实现不改动 EL/CL、genesis、任何预期根值或签名历史。
 
 ## 最早要求逐项对照
 
@@ -45,10 +45,10 @@
 | 每个 EL 自行验证准确 claims | 已达到当前区块路径 | 本轮对所有保留聚合重新使用真实 native SDK 验证，并做损坏证明、错 claim 控制；没有用远程服务响应替代本地验证 |
 | 原始证明、claims、header、交易根、CL envelope 绑定 | 已达到固定工作负载 | 3 EL peer、全部 288 笔交易页面、全部相关保留 payload/wire/proof 下载核对通过 |
 | 不可用与证明无效区分 | 当前控制保留 | 资源限制过紧时 worker 返回 unavailable，本轮未将其当作 INVALID；满足 SDK 资源配置后完成真实验签 |
-| CL XMSS、VRF、共识聚合 | 已有原生运行与状态证据 | 本轮独立重建 136 个相关 beacon header 的 SSZ root/domain/signing root 并 native XMSS 验签；attestation aggregate 仍由实际 CL 验证，本轮不把 proposer 验签冒称为另一套 attestation verifier |
+| CL XMSS、VRF、共识聚合 | 已有原生运行与状态证据 | 本轮独立重建 151 个相关 beacon header 的 SSZ root/domain/signing root 并 native XMSS 验签；attestation aggregate 仍由实际 CL 验证，本轮不把 proposer 验签冒称为另一套 attestation verifier |
 | EL 登记/PoP 与 CL 应用 | 预登记路径有真实状态证据 | 固定工作负载中 1 笔交易产生 0x07/08/09 三个请求；state 3 已有验证者/builder 预登记，expiry epoch 8；本地配置 TTL 8 epochs，后续过期清理为 0 符合规则 |
 | 全部活跃生命周期 | 未完成当前网络验收 | 没有真实活跃 builder 入金/退出，也没有 eligible-validator exit；unknown-key exit 被忽略不等于完成有效退出 |
-| 签名历史与全节点冷恢复 | 既有验收保留 | 原始冷备、空目标恢复、历史 reservation 子集检查与运行镜像证据保留；本轮只读检查不重新做这些操作 |
+| 签名历史与全节点冷恢复 | 既有验收保留 | 原始冷备、空目标恢复、历史 reservation 子集检查与运行镜像证据保留；本轮另做磁盘故障后的原库恢复，不冒称新的空库恢复 |
 | mempool wrapper 接收/验证、真实 hash 引用解析 | 未完成 | 原有 gap 仍存在；SDK 的独立 merge/prune 能力不能证明节点已接入 |
 | 每秒 wrapper 聚合、peer 广播、expiry/reorg 裁剪、builder 消费保留聚合 | 未完成 | 当前 `AggregateTransactions` 对最终选中的完整签名直接证明，拒绝无 retained coverage 的 aggregate-only 输入；没有建立该完整节点链路的运行证据 |
 | FOCIL 的递归依赖证明合并/裁剪 | 未完成组合验收 | 空 inclusion-list 页面及保留实现不构成 wrapper/FOCIL/builder 端到端验证 |
@@ -63,9 +63,10 @@
 | 规范 aggregate 区块 | 57 | 67 |
 | 完整 inline 签名区块 | 2 | 0 |
 | 单独保留的丢弃 EL payload | 10 | 0 |
-| 当前页面所见非空 revealed payload | 69 | 67 |
+| PQC 总览中的非空 revealed payload | 69 | 67 |
+| 全量交易/地址分页所指向的全部保留非空 payload | 84 | 67 |
 | 活跃、未 slash 验证者 | 128 | 128 |
-| 修复后页面/接口请求数 | 811 | 805 |
+| 修复后页面/接口请求数 | 817 | 811 |
 | 验证者 key、详情、按 key 查询、列表及 JSON 导出一致 | 128 | 128 |
 | 全部规范交易列表收据手续费核对 | 144 | 144 |
 | 钱包原始 ETH 余额与 EL 一致 | 3 | 3 |
@@ -77,8 +78,9 @@
 - 124 个规范 aggregate：全部 valid，248 个损坏证明/更改 claim 控制全部拒绝。
 - 10 个保留丢弃 payload 的 aggregate：全部 valid，20 个相应控制全部拒绝。证明有效并不使 payload 自动成为规范链。
 - 4 个 inline leanSPHINCS 签名：直接 native 验签全部通过，8 个损坏签名/错消息控制全部拒绝。
-- 136 个相关 beacon proposer XMSS 签名：独立 header/root/domain 推导后全部通过；错 signing root 与修改叶索引的 4 个控制全部拒绝。
-- 全过程不签名、不提交新交易、不产生新 proof job，不读取签名私钥或恢复历史。prover 当前进程计数器不被用作这些结论的依据。
+- 全量分页额外涉及 15 个 beacon orphan：重新核对 EL header、交易 trie、完整/剥离 wire、claims 和 envelope，15 个 aggregate 全部 valid，30 个攻击控制拒绝；其 proposer 签名也全部通过。CL 已不再提供这些孤块 header，但 Dora 保留原始材料，SSZ root 独立重建。总计 149 个 aggregate、298 个攻击控制。
+- 151 个相关 beacon proposer XMSS 签名：独立 header/root/domain 推导后全部通过；错 signing root 与修改叶索引的 4 个控制全部拒绝。
+- 这些密码学核验驱动只执行 verify，不签 EL 交易、不提交交易、不发起 EL proving job，不读取签名私钥。在线 CL/VC 的正常共识签名和 attestation proving 可继续；运维恢复严格保留原签名历史，冷备只做完整性与 reservation 子集校验。prover 当前进程计数器不被用作这些结论的依据。
 
 例如 slot 363 的 proposer leaf 为 `1610648408`，符合本网络 signer policy 的 `2^15 + 2^29 + 2^30 + 8*363`。这个较大的数值是已分区的真实叶索引，不是解码错误。
 
@@ -94,6 +96,9 @@
 | D06 | 把 finalized checkpoint 所在 epoch 的后续区块也标记为 finalized；slot/block JSON 的 finalized/scheduled 标签互换 | 使用 checkpoint slot/root 与 ancestry 边界，保留 beacon orphan 判断；修复 JSON 标签并补回归 |
 | D07 | epoch 0 同时显示 Finalized 和“该 epoch 不能 justified” | 不用显示索引投票量作共识判决，保留实际 checkpoint finality 并说明索引可不完整 |
 | D08 | 配置关闭的 5 类提交页面返回内部错误 500 | 显式返回 action disabled / 404；没有擅自启用或提交登记、存款、退出 |
+| D09 | header JSON/SSZ 下载仍使用 96 字节 BLS 签名，截断真实 XMSS 签名 | PQ 分支保留完整 2,404 字节签名；151 份下载与已验签 API 材料逐字节相同，SSZ 总长 2,516；legacy wire 不变 |
+| D10 | validators 列表前端缓存使用固定 48 字节 vector，命中后把真实 32 字节公钥补零 | 仅前端缓存模型使用可变长 key，并升级缓存命名；真实非零缓存往返 RED→GREEN，冷/热 JSON 与 HTML 均按 32 字节核对 |
+| D11 | 启动时部分 validator 详情缺少尚未加载的 VRF root，并把此不完整模型缓存十分钟 | 未就绪的 VRF/余额显式标为 unavailable，并在 5 秒后重新读取；完整 PQ/BLS 模型仍保持原缓存期限；保留初次失败报告并重新检查全部 128 个 VRF root |
 
 D04 的实际例子：block 314 中 `gasUsed=512881`、`effectiveGasPrice=3 wei`，正确费用是 **1,538,643 wei**。旧列表采用报价 1403 wei，算成 719,572,043 wei。修复后列表按既有格式近似显示正确费用，详情页保留完整精度。
 
@@ -126,7 +131,7 @@ D03 的旧索引中仍保留 5 处 payload flags 与当前 EL 映射不同的历
 | Xatu/CBT、arrival、attesters、tracoor、summary、提交 actions | 未配置/关闭的接口为 404 或明确 disabled；真实页面未发出错误懒加载请求。不将这些不可用功能写成全部通过 |
 | 校验错误路径 | 无参数 names/status API、非法 PQ cursor、无样例 proof/blob 路径的 400/404 单独记录，不混同服务错误 |
 
-初始两网各 523 请求；扩大到按实际 XMSS key 查询、有效参数、全部真实 keyset 分页后，分别 811 和 805 请求。修复后没有 transport、invalid JSON、模板错误或 500；剩余非 200 均有明确的缺参数、关闭功能或不存在数据含义。浏览器 20 个页面类别和 slot/validator/transaction tabs 未发现 JS error 或失败懒加载。
+初始两网各 523 请求；扩大到按实际 XMSS key 查询、有效参数、全部真实 keyset 分页后，最终分别 817 和 811 请求。修复后没有 transport、invalid JSON、模板错误或 500；剩余非 200 均有明确的缺参数、关闭功能或不存在数据含义。浏览器 20 个页面类别和 slot/validator/transaction tabs 未发现 JS error 或失败懒加载。
 
 ## 性能目标尚未达成
 
@@ -152,8 +157,26 @@ D03 的旧索引中仍保留 5 处 payload flags 与当前 EL 映射不同的历
 
 完整本地 Go normal/race、受影响 DB/indexer/handler/service 回归、vet、CI 版本 staticcheck、原有 API-doc generation、真实生产 UI/native Docker build 通过。新增纯 Python 审计工具测试与原有主题行为测试都加入/保留 CI；没有跳过测试或修改预期根值。
 
-仅 Dora 被替换。两网分别完整备份 129 文件 / 690,513,226 bytes 与 386 文件 / 3,117,023,787 bytes，库存 SHA-256 一致；active SQLite integrity 通过。其余 10/9 个服务的容器 ID 与启动时间不变。构建/部署窗口 30 次 health sample 全部执行验证通过，最后两网均推进并有共同 finalized root。
+仅 Dora 被替换。首轮及后续完整备份均保留，完整 SQLite/Pebble 库存 SHA-256 一致；active SQLite integrity 通过。最终备份数量与大小见最终 deployment receipt；没有只备份旧 SQLite 而漏掉 active v2。Dora 替换窗口内，其余 10/9 个服务身份未变；后续磁盘故障另有明确恢复记录，不能声称整个审计期间它们都未重启。早期各 30 次 CL API health sample 只能证明当时接口返回值；最终健康门槛另加三个 EL 实时 header、时间戳、区块推进和 checkpoint 推进。
 
 复现入口：`tools/pqc_explorer_surface_audit.py`、`tools/pqc_display_audit.py`、`tools/pqc_native_retained_audit.py`。后两项分别是公共材料绑定检查与实际 SDK 检查，不互相冒称。附带的 `.txt` driver 与 public witnesses 可复现本轮 inline、XMSS 与跨页面检查；不含私钥、JWT 或聚合服务 token。
 
 数据文件、摘要与源 pin 位于本目录。GitHub 最终提交 CI 与 PR 合并状态以对应 PR 为准，避免在静态报告中将尚未完成的检查写成已经通过。
+
+## 原始失败与来源范围
+
+`surfaces-*-baseline.json` 为初始数据；`surfaces-*-fixed.json` 为 d4ee2302；`surfaces-*-67b34414.json` 为第二轮；最终验收另存，不把中间运行的数据改名冒充最终镜像。`cross-page-startup-cache-failure.json` 保留第二轮缺失 VRF root 的失败结论。native 证明、签名回执来自本轮只读真实 SDK 验证；最终 export parity 把修复下载逐字节绑定到这些输入。
+
+测试曾因宿主磁盘耗尽而无法链接；仅清理已完成导入的临时镜像传输归档和无进程使用的 Go 临时构建目录后重新执行，不修改测试或预期。原始失败日志保留本地，成功结果以重跑及 hosted CI 为准。
+
+## 审计期间磁盘故障与健康检查盲区
+
+宿主文件系统耗尽导致主网络 CL1 `blobs_db` 写入 ENOSPC 后退出。后续保留网络 Dora 的完整复制备份再次耗尽空间，该备份安排有误；仅移除该未完成副本，改用 SHA-256 库存校验的 APFS clone，并清理超过 6 小时未使用的自动生成 Go build cache，释放约 12 GiB。所有既有已核验备份均保留。
+
+主网络 VM 的 Docker 数据盘 ext4 journal 因 I/O error 中止并转为只读。此时 CL API 的 `is_syncing=false/is_optimistic=false/el_offline=false` 仍可来自已有接受的 head，不能证明 EL 还可工作。先停 VC、其余服务和 VM，保存 40 GiB Docker 数据盘与 20 GiB root disk 的完整冷克隆并逐盘核对 SHA-256；再离线卸载该设备所有 bind mount，执行 `e2fsck -p`，结果见 `disk-fsck.txt`。不在已挂载设备上检查或强行清库。
+
+恢复前只读比较两份完整签名历史：72,335 / 72,706 条叶索引与 signing-root 记录全部保留，每份 64 个 genesis 绑定不变。原容器、原 EL 卷、原配置、原 CL state 和原签名器恢复，没有初始化 unused keys、重新生成 key 或改写历史。Docker 只读期间无法正常保存 exit metadata，后续 255 状态不能冒称 clean-stop receipt；本次属于有完整故障快照和历史完整性核验的 crash recovery。
+
+保留网络 VM 仍为可写，但 FileDB 正确锁住先前写失败后的操作，Engine API 明确报 `reopen required after write failure`。这也导致 beacon 空块继续出现而 EL head 不推进。停稳三个 EL 后完整克隆各自的 FileDB 与 guard-link、校验库存，再原地重开 EL；该网络的 CL/VC 不重启、签名历史不变。其最终恢复和实时验收另存，不把旧成功回执套用为当前健康。
+
+新增 `tools/pqc_devnet_health_audit.py` 直接验证各 EL 最新 header、时效、错误响应，并在多次采样中要求 execution height 与 finalized epoch 均推进；CL cached-success/EL error 与 stale-head 两项回归均通过。连续健康验收仍须在恢复完成后通过，不能用单次进程 running 代替。
