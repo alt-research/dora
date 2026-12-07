@@ -1,0 +1,90 @@
+{
+  "rows": [
+    {
+      "port": 49080,
+      "path": "/validators",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 49080,
+      "path": "/validator/0",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 49080,
+      "path": "/tokens",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 49080,
+      "path": "/transactions",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 49080,
+      "path": "/epoch/0",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 49080,
+      "path": "/slot/363/pqc",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 49080,
+      "path": "/pqc",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 50080,
+      "path": "/validators",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 50080,
+      "path": "/validator/0",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 50080,
+      "path": "/tokens",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 50080,
+      "path": "/transactions",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 50080,
+      "path": "/epoch/0",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 50080,
+      "path": "/slot/363/pqc",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    },
+    {
+      "port": 50080,
+      "path": "/pqc",
+      "status": 200,
+      "footer": "Powered by ethpandaops/dora | 8c45e1d5 (git-)"
+    }
+  ],
+  "errors": [],
+  "failed": []
+}

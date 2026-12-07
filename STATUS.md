@@ -219,3 +219,74 @@ health samples pass, and both chains advance with verified execution and common
 finalized roots. Production dark/light/mobile screenshots and scoped verification
 receipts are retained in docs/evidence/explorer-design. Hosted final-head checks
 and English PR/ordinary merge are the remaining delivery gate on GitHub.
+
+Full data audit begins from merged eth2030/0f088bd2. The user requests an
+independent check against the original8288 goals and every Dora page/data path,
+not a restatement of previous screenshot acceptance. Existing original refs
+remain untouched. Start with read-only live EL/CL/public pages, identify enabled
+and unsupported features separately, and test real defects before changes.
+
+Baseline read-only audits cover523 registered/parameterized GET requests per
+network, including all128 validator details/APIs and144 transaction pages. Both
+networks reproduce mixed JSON/HTML validator exports, padded XMSS API keys and
+real32-byte key lookup panic. Disabled actions return500; epoch0 contradicts
+its finalized checkpoint with an index-based justification verdict. Fixes retain
+all existing client pins, index keys, proofs, histories and expected roots;
+targeted race tests and key/disabled/template regressions pass. Native retained
+aggregate positive/corrupt/changed-claim verification and browser tab/data audits
+are in progress; do not promote these pending results to complete qualification.
+
+Expanded audit finds further real display defects: EIP-7708 native ETH logs
+were classified as an ERC-20 asset; lists used offered fee caps rather than
+actual effective receipt prices; address/transaction rows trusted beacon
+canonicality for EL inclusion; checkpoint epochs incorrectly finalized their
+later blocks. Read-only public models now use bounded EL number/hash lookups,
+exact receipt price fields and checkpoint roots. Original token/event/index
+rows remain intact; native logs are excluded from ERC-20 read models and future
+classification. Regression tests preserve genuine tokens and original stored
+rows. Full target race suites pass without changing any expected root.
+All124 canonical aggregate proofs (57+67) pass the genuine pinned SDK, and all
+248 corrupt-proof/changed-claim attacks reject. No signing/proving jobs run.
+
+Raw-download and warm-cache review reveals two additional PQ defects: a
+fixed48-byte frontend cache vector pads32-byte XMSS keys after a cache hit,
+and header JSON/SSZ exports use the96-byte legacy header signature. The real
+nonzero cache round-trip fails before the fix, then passes for32/48-byte keys;
+PQ exports now preserve the complete2404-byte XMSS signature and112-byte
+header message. Legacy JSON/SSZ bytes remain identical in the new regression.
+These follow-up fixes require a new qualified Dora image before final acceptance.
+
+Final cross-page comparison found startup-only missing VRF roots persisted for
+all ten minutes of the validator detail cache. The unchanged behavior fails a
+five-second readiness retry regression; incomplete balances/VRF now expire in
+five seconds, and absent PQ registry data is explicitly unavailable. Existing
+complete PQ/BLS snapshots retain their normal TTL. Final image acceptance must
+be repeated for this change; the67b34414 first-final receipt remains preserved.
+
+Private download matrix reproduced six failures across both networks: the public
+Frame decoder rejects the selected private six-field transactions, and stock
+headers omit two private commitments. Profile-gated exports now bind the full
+25-field header, exact opaque wire, shared transaction IDs, withdrawals and
+dependency proof. Native block RLP retains four fields and keeps proof outside
+the body. Frozen aggregate/inline fixture roots are unchanged; target race tests
+pass. A new image and complete live export acceptance remain required.
+
+Final private-devnet data audit fixes 13 explorer defects, preserving original
+roots, private genesis, implementations, client pins and all historical rows.
+The report records actual native 149 aggregate validations/298 rejection controls,
+151 proposer signatures, 4 inline signatures and full 151 payload material parity.
+Both networks complete final page/transaction/key/balance and live EL/CL
+progression acceptance after the documented capacity incident and original-data
+recovery. Old host-bind startup recovery remains a failed performance gate;
+complete native 8288 mempool/FOCIL and eligible lifecycle acceptance remain open.
+Full code hosted CI passes at 33c2e3c9. Final exact-head/PR CI and ordinary merge
+remain GitHub delivery gates; do not claim full original8288 protocol completion.
+
+Latest empty-block execution/header exports pass. Empty receipts without DXTX
+still return explicit400 instead of an empty array; this remaining export
+limitation is recorded separately from the retained nonempty workload.
+
+Additional288 receipt/870 frame comparison passes payer, sender and execution
+results. JSON names and top-level recipient differ: private EL reports null,
+while Dora retains its preexisting normalized sender representation. Record
+this contract difference explicitly; do not claim byte-for-byte receipt RPC parity.

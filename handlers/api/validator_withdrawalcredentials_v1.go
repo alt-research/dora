@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -66,9 +67,11 @@ func ApiWithdrawalCredentialsValidatorsV1(w http.ResponseWriter, r *http.Request
 	relevantValidators, _ := services.GlobalBeaconService.GetFilteredValidatorSet(r.Context(), filter, true)
 
 	data := []*ApiWithdrawalCredentialsResponseV1{}
+	state := services.GlobalBeaconService.GetChainState()
+	pqEnabled := state.IsPqEnabled(state.CurrentEpoch())
 	for _, validator := range relevantValidators {
 		data = append(data, &ApiWithdrawalCredentialsResponseV1{
-			PublicKey:      validator.Validator.PublicKey.String(),
+			PublicKey:      fmt.Sprintf("0x%x", utils.ValidatorPublicKeyBytes(validator.Validator.PublicKey, pqEnabled)),
 			ValidatorIndex: uint64(validator.Index),
 		})
 	}

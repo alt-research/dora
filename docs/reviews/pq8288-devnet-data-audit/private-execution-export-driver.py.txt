@@ -1,0 +1,51 @@
+import json,pathlib,urllib.request,hashlib,time,sys,rlp
+from eth_hash.auto import keccak
+sys.path.insert(0,'/Users/fy/Projects/eth2030-dora-pq-display-ops/pkg/devnet/pq8288-genesis')
+import verify
+SOURCE='33c2e3c9'
+def get(port,path):return urllib.request.urlopen(f'http://127.0.0.1:{port}'+path,timeout=30).read()
+def rpc(port,method,params):
+ req=urllib.request.Request(f'http://127.0.0.1:{port}',data=json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params}).encode(),headers={'Content-Type':'application/json'})
+ out=json.load(urllib.request.urlopen(req,timeout=20));assert 'error' not in out,out;return out['result']
+rows=[];errors=[]
+for entry in json.load(open('/tmp/dora-pq8288-list-payload-availability.json')):
+ try:
+  port=49080 if entry['network']=='new' else 50080;rpcs=[49001,49011,49021] if port==49080 else [50001,50011,50021];root=entry['root'];path='/slot/'+root
+  assert SOURCE.encode() in get(port,'/')
+  payload=json.loads(get(port,path+'?download=payload-json'))['message']['payload'];wires=[bytes.fromhex(v[2:]) for v in payload['transactions']]
+  body=json.loads(get(port,path+'?download=block-body-json'));encoded=get(port,path+'?download=block-body-rlp');fields=rlp.decode(encoded)
+  assert len(fields)==4 and len(fields[0])==25 and fields[2]==[]
+  assert '0x'+keccak(rlp.encode(fields[0])).hex()==payload['block_hash']==body['hash']
+  assert fields[1]==wires and body['rawTransactions']==payload['transactions']
+  assert body['dependencyProof']==payload['dependency_proof']
+  header=None
+  for p in rpcs:
+   header=rpc(p,'eth_getBlockByHash',[body['hash'],False])
+   if header:break
+  assert header and header['transactions']==body['transactions']
+  verify.check_header(header)
+  assert int(body['size'],16)==len(encoded)
+  def uint(x):return x.to_bytes((x.bit_length()+7)//8,'big')
+  withdrawals=[[uint(int(v['index'])),uint(int(v['validator_index'])),bytes.fromhex(v['address'][2:]),uint(int(v['amount']))] for v in payload['withdrawals']]
+  assert fields[3]==withdrawals
+  receipts=json.loads(get(port,path+'?download=receipts-json'));assert len(receipts)==len(wires)
+  compared=0
+  for i,rec in enumerate(receipts):
+   assert rec['transactionHash']==body['transactions'][i] and rec['blockHash']==body['hash'] and int(rec['transactionIndex'],16)==i
+   reference=rpc(rpcs[0],'eth_getTransactionReceipt',[rec['transactionHash']])
+   if reference and reference['blockHash']==body['hash']:
+    for key in ('gasUsed','effectiveGasPrice','status','cumulativeGasUsed','blockNumber','type','logsBloom'):
+     assert rec[key]==reference[key],(key,rec[key],reference[key])
+    # Receipt logs retain block and transaction context, including native ETH logs.
+    assert len(rec['logs'])==len(reference['logs'])
+    for log, actual in zip(rec['logs'],reference['logs']):
+     assert log=={k:v for k,v in actual.items() if k!='blockTimestamp'}
+     assert int(actual.get('blockTimestamp',header['timestamp']),16)==int(header['timestamp'],16)
+    compared+=1
+  rows.append({'network':entry['network'],'root':root,'execution_hash':body['hash'],'canonical':entry['payload_canonical'],'transactions':len(wires),'rlp_bytes':len(encoded),'rlp_sha256':hashlib.sha256(encoded).hexdigest(),'header_fields':25,'native_body_fields':4,'wire_and_withdrawals':'identical','log_scope':'All persisted log fields compared; optional EL blockTimestamp independently matches header but is not included in Dora receipt export','receipt_id_and_block_bindings':'match','canonical_receipts_compared_to_rpc':compared})
+ except Exception as e:
+  errors.append({'root':entry['root'],'error':repr(e)})
+ print(json.dumps({'checked':len(rows),'errors':len(errors),'network':entry['network']}),flush=True)
+report={'time':int(time.time()),'runtime_source':SOURCE,'payloads':len(rows),'canonical_receipts_compared_to_rpc':sum(r['canonical_receipts_compared_to_rpc'] for r in rows),'rows':rows,'errors':errors}
+pathlib.Path('/tmp/dora-pq8288-private-export-check.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({k:v for k,v in report.items() if k!='rows'}))
+if errors:raise SystemExit(1)

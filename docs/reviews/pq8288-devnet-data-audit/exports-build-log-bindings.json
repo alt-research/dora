@@ -1,0 +1,39 @@
+{
+  "runtime_source": "33c2e3c915cdfbadfd6b4b6da9ccb2cdc3b520aa",
+  "logs": {
+    "normal": {
+      "log_sha256": "d26879b965bea17e005301ef6ea68275a158fe8e3d32264e1da3489cbebe3fee",
+      "bytes": 2707
+    },
+    "race": {
+      "log_sha256": "2566153faf24d8eee37a9512ca46d28f74e76ca7098c2f442b418f3bf18f363d",
+      "bytes": 2709
+    },
+    "vet": {
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "staticcheck": {
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "api": {
+      "log_sha256": "4689727c35694f78bc376cb58b21be1041bcc533152f2e1995426d01f49d5415",
+      "bytes": 11419
+    },
+    "python": {
+      "log_sha256": "86794120640779cb671ba5e0c86a20ba9e34a1c58d875f22e893ed52afef9026",
+      "bytes": 103
+    },
+    "theme": {
+      "log_sha256": "8ea724f35944639ea05f2adbb2fd60859346a1d36e35a2c87abd8488454db15c",
+      "bytes": 1458
+    },
+    "docker": {
+      "log_sha256": "26708679979bec8a60416fe7ff834fbcaf148ca9c602f8f666f966e85200f1b8",
+      "bytes": 116314
+    }
+  },
+  "expected_roots_changed": false,
+  "skipped_tests": false
+}

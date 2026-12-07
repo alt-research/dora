@@ -1,0 +1,26 @@
+[
+  {
+    "name": "/eth2030-pq-f9dcb15305-el-1-1",
+    "image": "sha256:e99814926dd9db5c201bb6da8da5813d95fccea067c5907eb61a8c9f2b2db24d",
+    "labels": {
+      "org.eth2030.pq.profile": "pq8288-87000095-sighash-v1",
+      "org.eth2030.pq.runtime-parent": "eth2030:pq-runtime-833ed3402ac4",
+      "org.opencontainers.image.revision": "7417a1efccff734c74198e0cdcb824c778facf4f",
+      "org.opencontainers.image.version": "24.04"
+    },
+    "worker": {
+      "--pq8288.worker": "/usr/local/bin/pq8288-worker",
+      "--pq8288.worker-sha256": "fafdcd1ba26d345a94d5d4daf73d6d9e7ed9f8cb782c7a2ef0accb71036f230a"
+    }
+  },
+  {
+    "name": "/eth2030-pq-f9dcb15305-cl-1-1",
+    "image": "sha256:ccb9cb1913f84ec5cc2baf9fddf4d75882b4b995408f1a1dbe12683fce14b4cd",
+    "labels": {
+      "org.eth2030.pq.profile": "pq8288-87000095-sighash-v1",
+      "org.opencontainers.image.revision": "d89649ccaae3d43da5ce78c555a2e9bdeaea7aef",
+      "org.opencontainers.image.version": "24.04"
+    },
+    "worker": {}
+  }
+]

@@ -76,7 +76,7 @@ func GetElBalancesByAccountID(ctx context.Context, accountID uint64, offset uint
 	WITH cte AS (
 		SELECT account_id, token_id, balance, balance_raw, updated
 		FROM el_balances
-		WHERE account_id = $1
+		WHERE account_id = $1 AND `+genuineTokenSQL("token_id")+`
 	)`)
 
 	args = append(args, limit)

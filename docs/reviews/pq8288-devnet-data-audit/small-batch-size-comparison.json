@@ -1,0 +1,20 @@
+[
+  {
+    "network": "new",
+    "canonical_aggregate_blocks": 57,
+    "claims": 140,
+    "raw_signature_witness_bytes": 1083600,
+    "aggregate_proof_bytes": 8934464,
+    "proof_to_witness_byte_ratio": 8.245167958656332,
+    "scope": "Canonical aggregate material only; excludes inline witnesses, RLP and transport overhead. Not a throughput or gas-saving benchmark."
+  },
+  {
+    "network": "old",
+    "canonical_aggregate_blocks": 67,
+    "claims": 144,
+    "raw_signature_witness_bytes": 1114560,
+    "aggregate_proof_bytes": 10408360,
+    "proof_to_witness_byte_ratio": 9.338537180591445,
+    "scope": "Canonical aggregate material only; excludes inline witnesses, RLP and transport overhead. Not a throughput or gas-saving benchmark."
+  }
+]

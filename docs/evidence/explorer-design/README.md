@@ -78,9 +78,11 @@ Only Dora is stopped/recreated on each network. Complete closed SQLite/Pebble
 backups have identical SHA-256 inventories and pass SQLite integrity checks:
 107 files/577,086,271 bytes on the independent network and
 385 files/3,004,868,870 bytes on the retained network. All 10/9 other services retain
-the same container IDs and start times. The older network's preexisting 137 SQL
-transaction rows remain unchanged; all 144 workload pages resolve through its
-existing retained/EL fallback. Its 7 relational omissions predate this upgrade.
+the same container IDs and start times. The retained network keeps both an old `explorer.sqlite` (137 distinct
+transactions) and the configured active `explorer-v2.sqlite` (144). The earlier
+claim of seven active relational omissions measured the unused file and is
+withdrawn. Both files remain backed up unchanged; see the
+[full data audit correction](../../reviews/pq8288-devnet-data-audit/active-database-correction.json).
 
 - [Deployment summaries](deployment-receipts.json)
 - [Independent public evidence](public-audit-independent.json)

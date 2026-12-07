@@ -60,16 +60,17 @@ type TransactionsFilter struct {
 
 // TransactionsPageDataTransaction is a single row of the transactions list.
 type TransactionsPageDataTransaction struct {
-	TxHash         []byte    `json:"tx_hash"`
-	BlockNumber    uint64    `json:"block_number"`
-	BlockRoot      []byte    `json:"block_root"`
-	BlockOrphaned  bool      `json:"block_orphaned"`
-	BlockTime      time.Time `json:"block_time"`
-	FromAddr       []byte    `json:"from_addr"`
-	FromIsContract bool      `json:"from_is_contract"`
-	ToAddr         []byte    `json:"to_addr"`
-	ToIsContract   bool      `json:"to_is_contract"`
-	HasTo          bool      `json:"has_to"`
+	TxHash           []byte    `json:"tx_hash"`
+	BlockNumber      uint64    `json:"block_number"`
+	BlockRoot        []byte    `json:"block_root"`
+	BlockOrphaned    bool      `json:"block_orphaned"`
+	PayloadCanonical string    `json:"payload_canonical"`
+	BlockTime        time.Time `json:"block_time"`
+	FromAddr         []byte    `json:"from_addr"`
+	FromIsContract   bool      `json:"from_is_contract"`
+	ToAddr           []byte    `json:"to_addr"`
+	ToIsContract     bool      `json:"to_is_contract"`
+	HasTo            bool      `json:"has_to"`
 	// IsMultiTarget marks a transaction that addresses several recipients rather than
 	// one, so a missing recipient is not a contract creation.
 	IsMultiTarget bool    `json:"is_multi_target"`

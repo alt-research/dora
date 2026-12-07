@@ -1,0 +1,25 @@
+{
+  "time": 1796641979,
+  "backup": "/Users/fy/Projects/.eth2030-pq-service-cold-incident-1796641924937182000",
+  "method": "Stopped VM, APFS copy-on-write clone; both complete disk hashes verified",
+  "disks": [
+    {
+      "scope": "docker-datadisk",
+      "path": "/Users/fy/.colima/_lima/_disks/colima-eth2030-pq-service/datadisk",
+      "snapshot": "/Users/fy/Projects/.eth2030-pq-service-cold-incident-1796641924937182000/docker-datadisk",
+      "logical_bytes": 42949672960,
+      "sha256": "f8700df1d0cebbba9c2dbdf997c05bc89ef72213a4eef29468e24e8f382cfacc"
+    },
+    {
+      "scope": "vm-root",
+      "path": "/Users/fy/.colima/_lima/colima-eth2030-pq-service/disk",
+      "snapshot": "/Users/fy/Projects/.eth2030-pq-service-cold-incident-1796641924937182000/vm-root",
+      "logical_bytes": 21474836480,
+      "sha256": "89d8d2caa14df07e08eaed1f60c707e6a4359e8e1e2fbb5322ab5bd956e640db"
+    }
+  ],
+  "signer_history_files": 397,
+  "signer_histories_sha256": "fa5e6e2404e2dc7312cbd653bf4545ccd4af3227521678eff5519c7bf6beb4b4",
+  "all_campaign_files_preserved": true,
+  "free_bytes": 14862684160
+}

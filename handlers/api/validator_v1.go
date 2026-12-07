@@ -7,6 +7,7 @@ import (
 
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/services"
+	"github.com/ethpandaops/dora/utils"
 	"github.com/gorilla/mux"
 	"github.com/sirupsen/logrus"
 )
@@ -93,6 +94,8 @@ func getApiValidator(w http.ResponseWriter, r *http.Request) {
 		Indices: queryIndices,
 	}, true)
 
+	state := services.GlobalBeaconService.GetChainState()
+	pqEnabled := state.IsPqEnabled(state.CurrentEpoch())
 	data := []*ApiValidatorResponseV1{}
 	for _, validator := range relevantValidators {
 		isOnline := services.GlobalBeaconService.GetValidatorLiveness(validator.Index, 3) > 0
@@ -104,7 +107,7 @@ func getApiValidator(w http.ResponseWriter, r *http.Request) {
 			Exitepoch:                  uint64(validator.Validator.ExitEpoch),
 			Isonline:                   isOnline,
 			Name:                       services.GlobalBeaconService.GetValidatorName(uint64(validator.Index)),
-			Pubkey:                     validator.Validator.PublicKey.String(),
+			Pubkey:                     fmt.Sprintf("0x%x", utils.ValidatorPublicKeyBytes(validator.Validator.PublicKey, pqEnabled)),
 			Slashed:                    validator.Validator.Slashed,
 			Status:                     validator.Status.String(),
 			Validatorindex:             uint64(validator.Index),

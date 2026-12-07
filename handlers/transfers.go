@@ -184,7 +184,7 @@ func Transfers(w http.ResponseWriter, r *http.Request) {
 
 func getTransfersPageData(beforeTxUid uint64, beforeTxIdx uint32, pageNum uint64, pageSize uint64, filterForm *models.TransfersFilter, filterSuffix string, colMask uint64) (*models.TransfersPageData, error) {
 	pageData := &models.TransfersPageData{}
-	pageCacheKey := fmt.Sprintf("transfers:%v:%v:%v:%v:%v:%v", beforeTxUid, beforeTxIdx, pageNum, pageSize, filterSuffix, colMask)
+	pageCacheKey := fmt.Sprintf("transfers:v2:%v:%v:%v:%v:%v:%v", beforeTxUid, beforeTxIdx, pageNum, pageSize, filterSuffix, colMask)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildTransfersPageData(pageCall.CallCtx, beforeTxUid, beforeTxIdx, pageNum, pageSize, filterForm, filterSuffix, colMask)
 		pageCall.CacheTimeout = cacheTimeout
@@ -315,6 +315,7 @@ func enrichElTokenTransferRows(ctx context.Context, dbTransfers []*dbtypes.ElTok
 	}
 
 	blockMap := make(map[uint64]*dbtypes.AssignedSlot, len(blockUids))
+	payloadCanonical := executionInclusionLookup(ctx, blockMap)
 	if len(blockUids) > 0 {
 		filter := &dbtypes.BlockFilter{
 			BlockUids:    blockUids,
@@ -419,7 +420,8 @@ func enrichElTokenTransferRows(ctx context.Context, dbTransfers []*dbtypes.ElTok
 		}
 		if blockInfo, ok := blockMap[blockUid]; ok && blockInfo.Block != nil {
 			row.BlockRoot = blockInfo.Block.Root
-			row.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned
+			row.PayloadCanonical = payloadCanonical(blockInfo.Block.BlockUid)
+			row.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned || row.PayloadCanonical == "orphaned"
 			if blockInfo.Block.EthBlockNumber != nil {
 				row.BlockNumber = *blockInfo.Block.EthBlockNumber
 			}

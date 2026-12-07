@@ -68,7 +68,7 @@ func InsertElTokenTransfers(ctx context.Context, dbTx *sqlx.Tx, transfers []*dbt
 func GetElTokenTransferCountByTxUid(ctx context.Context, txUid uint64) (uint64, error) {
 	var count uint64
 	err := ReaderDb.GetContext(ctx, &count,
-		"SELECT COUNT(*) FROM el_token_transfers WHERE tx_uid = $1",
+		"SELECT COUNT(*) FROM el_token_transfers WHERE tx_uid = $1 AND "+genuineTokenSQL("token_id"),
 		txUid,
 	)
 	if err != nil {
@@ -79,7 +79,7 @@ func GetElTokenTransferCountByTxUid(ctx context.Context, txUid uint64) (uint64, 
 
 func GetElTokenTransfersByTxUid(ctx context.Context, txUid uint64) ([]*dbtypes.ElTokenTransfer, error) {
 	transfers := []*dbtypes.ElTokenTransfer{}
-	err := ReaderDb.SelectContext(ctx, &transfers, "SELECT tx_uid, tx_idx, token_id, token_type, token_index, from_id, to_id, amount, amount_raw FROM el_token_transfers WHERE tx_uid = $1 ORDER BY tx_idx DESC", txUid)
+	err := ReaderDb.SelectContext(ctx, &transfers, "SELECT tx_uid, tx_idx, token_id, token_type, token_index, from_id, to_id, amount, amount_raw FROM el_token_transfers WHERE tx_uid = $1 AND "+genuineTokenSQL("token_id")+" ORDER BY tx_idx DESC", txUid)
 	if err != nil {
 		return nil, err
 	}
@@ -95,6 +95,8 @@ const elTokenTransferColumns = "tx_uid, tx_idx, token_id, token_type, token_inde
 // token_id / from_id / to_id use existing composite indexes; the rest are
 // predicates.
 func appendElTokenTransferFilterConds(sql *strings.Builder, args *[]any, filter *dbtypes.ElTokenTransferFilter, filterOp string) string {
+	fmt.Fprintf(sql, " %s %s", filterOp, genuineTokenSQL("token_id"))
+	filterOp = "AND"
 	if filter == nil {
 		return filterOp
 	}

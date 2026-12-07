@@ -182,7 +182,9 @@
                   <td class="text-nowrap">{{ formatTransactionValue .Amount }}</td>
                   <td class="text-nowrap fee-value">{{ formatTransactionFee .TxFee }}</td>
                   <td class="text-nowrap">
-                    {{ if .BlockOrphaned }}
+                    {{ if eq .PayloadCanonical "unavailable" }}
+                      <span class="badge text-bg-secondary" title="The EL canonical number/hash mapping is unavailable">Inclusion unknown</span>
+                    {{ else if .BlockOrphaned }}
                       {{ if and .Reverted .IsMultiTarget }}
                         <span class="badge status-split" data-bs-toggle="tooltip" title="Orphaned block · {{ if .RevertReason }}{{ .RevertReason }}{{ else }}not every frame succeeded{{ end }}">Orphaned</span>
                       {{ else if .Reverted }}

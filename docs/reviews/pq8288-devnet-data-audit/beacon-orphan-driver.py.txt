@@ -1,0 +1,36 @@
+import sys,json,pathlib,urllib.request,hashlib,base64,subprocess,time
+sys.path.insert(0,'/Users/fy/Projects/dora-pq8288-data-audit/tools')
+sys.path.insert(0,'/Users/fy/Projects/eth2030-dora-pq-display-ops/pkg/devnet/pq8288-genesis')
+import pqc_native_retained_audit as native,verify,full_acceptance
+sha=lambda v:hashlib.sha256(v).digest()
+base='http://127.0.0.1:49080';cl='http://127.0.0.1:49152';image='sha256:a968f9839af3c0d7cd774ac8921049bd9fba2f89b0d0873d90ea10fe54dbd541'
+def read(base,path):return json.load(urllib.request.urlopen(base+path,timeout=20))
+def rpc(port,method,params):
+ req=urllib.request.Request(f'http://127.0.0.1:{port}',data=json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params}).encode(),headers={'Content-Type':'application/json'})
+ return json.load(urllib.request.urlopen(req,timeout=20))['result']
+spec=read(cl,'/eth/v1/config/spec')['data'];g=read(cl,'/eth/v1/beacon/genesis')['data'];keys={int(v['index']):bytes.fromhex(v['validator']['pubkey'][2:]) for v in read(cl,'/eth/v1/beacon/states/finalized/validators')['data']};domain=bytes.fromhex(spec['DOMAIN_BEACON_PROPOSER'][2:])+sha(bytes.fromhex(spec['PQ_FORK_VERSION'][2:])+bytes(28)+bytes.fromhex(g['genesis_validators_root'][2:]))[:28]
+frozen={v['id']:v for v in json.load(open('/Users/fy/Projects/.eth2030-pq-service-20261207-a/bootstrap/transactions.json'))};records=[]
+for row in json.load(open('/tmp/dora-pq8288-list-payload-availability.json')):
+ if row['network']!='new' or not row.get('beacon_orphaned'):continue
+ root=row['root'];v=read(base,'/slot/'+root+'/pqc?format=json');envelope=read(base,'/slot/'+root+'?download=payload-json')['message'];block=None
+ for port in [49001,49011,49021]:
+  block=rpc(port,'eth_getBlockByHash',[v['execution_hash'],False])
+  if block:break
+ if not block:raise ValueError('retained EL header unavailable')
+ verify.check_header(block);full_acceptance.check_envelope(block,envelope,full_acceptance.expected_requests([frozen[h] for h in block['transactions']]))
+ claims=[]
+ for tx,wire in zip(block['transactions'],envelope['payload']['transactions']):
+  derived,_=verify.check_transaction(frozen[tx]['raw'],wire,tx);claims.extend(derived)
+ claims=sorted(set(claims));shown=sorted((bytes.fromhex(c['message'][2:]),bytes.fromhex(c['key'][2:])) for c in v['aggregation']['claims'])
+ if claims!=shown:raise ValueError('retained orphan claims differ')
+ proof=native.read(base,'/slot/'+root+'/pqc/proof');native.verify(image,proof,claims,'valid');native.verify(image,bytes([proof[0]^1])+proof[1:],claims,'invalid');changed=[(bytes([claims[0][0][0]^1])+claims[0][0][1:],claims[0][1])]+claims[1:];native.verify(image,proof,changed,'invalid')
+ h=read(base,'/slot/'+root+'?download=header-json');m=h['message'];sig=bytes.fromhex(read(base,'/api/v1/slot/'+root)['data']['pq']['xmss_signature'][2:]);nodes=[int(m[k]).to_bytes(32,'little') for k in ['slot','proposer_index']]+[bytes.fromhex(m[k][2:]) for k in ['parent_root','state_root','body_root']]+[bytes(32)]*3
+ while len(nodes)>1:nodes=[sha(nodes[i]+nodes[i+1]) for i in range(0,len(nodes),2)]
+ if '0x'+nodes[0].hex()!=root:raise ValueError('retained header root differs')
+ message=sha(nodes[0]+domain);key=keys[int(m['proposer_index'])]
+ job={'Version':2,'Action':'verify_xmss','Signatures':[{'Claim':{'Key':list(key),'Message':list(message)},'Signature':base64.b64encode(sig).decode()}]}
+ r=subprocess.run(['docker','run','--rm','-i','--network','none','--memory=768m','--cpus=2','--pids-limit=256','--entrypoint','pq8288-worker',image,'--serve-one'],input=json.dumps(job),text=True,capture_output=True,timeout=120);ans=json.loads(r.stdout)
+ if r.returncode or ans.get('Status')!='valid' or ans.get('LeanVMRevision')!=native.SDK:raise ValueError('retained proposer signature differs')
+ records.append({'root':root,'slot':row['slot'],'el_header_hash':block['hash'],'proof_sha256':hashlib.sha256(proof).hexdigest(),'claims':len(claims),'block_bindings':'match','native_aggregate':'valid','corrupt_proof':'invalid','changed_claim':'invalid','native_proposer_xmss':'valid','header_source':'Retained public header message plus full PQ signature API; independently reconstructed SSZ root and signing domain. Header download truncation is tested separately.'});print(json.dumps({'verified_retained_beacon_orphans':len(records)}),flush=True)
+value={'time':int(time.time()),'image':image,'sdk_revision':native.SDK,'retained_beacon_orphans':len(records),'native_aggregate_cases':len(records),'aggregate_negative_controls':len(records)*2,'native_proposer_xmss_cases':len(records),'signing_or_proving_jobs':0,'records':records}
+pathlib.Path('/tmp/dora-pq8288-orphan-native.json').write_text(json.dumps(value,indent=2)+'\n');print(json.dumps({k:v for k,v in value.items() if k!='records'}))

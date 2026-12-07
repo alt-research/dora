@@ -1,0 +1,36 @@
+import sys,json,pathlib,urllib.request,hashlib,time,copy,rlp
+sys.path.insert(0,'/Users/fy/Projects/eth2030-dora-pq-display-ops/pkg/devnet/pq8288-genesis');import verify,full_acceptance
+native={}
+for f in ('/tmp/dora-pq8288-native-new.json','/tmp/dora-pq8288-native-old.json','/tmp/dora-pq8288-native-losing.json','/tmp/dora-pq8288-orphan-native.json'):
+ d=json.load(open(f));native.update({r['root']:r for r in d.get('rows',d.get('records',[]))})
+def get(url):return urllib.request.urlopen(url,timeout=20).read()
+def rpc(port,root):
+ q=urllib.request.Request(f'http://127.0.0.1:{port}',data=json.dumps({'jsonrpc':'2.0','id':1,'method':'eth_getBlockByHash','params':[root,False]}).encode(),headers={'Content-Type':'application/json'});return json.load(urllib.request.urlopen(q,timeout=20))['result']
+records=[]
+for label,port,rpcs,campaign in [('new',49080,[49001,49011,49021],'/Users/fy/Projects/.eth2030-pq-service-20261207-a'),('old',50080,[50001,50011,50021],'/Users/fy/Projects/.eth2030-pq-full-20261206-b')]:
+ frozen={v['id']:v for v in json.load(open(campaign+'/bootstrap/transactions.json'))};base=f'http://127.0.0.1:{port}'
+ for row in json.load(open('/tmp/dora-pq8288-list-payload-availability.json')):
+  if row['network']!=label:continue
+  root=row['root'];v=json.loads(get(base+'/slot/'+root+'/pqc?format=json'));envelope=json.loads(get(base+'/slot/'+root+'?download=payload-json'))['message'];block=None
+  for rpcport in rpcs:
+   block=rpc(rpcport,v['execution_hash'])
+   if block:break
+  assert block,'Retained execution header is unavailable'
+  verify.check_header(block);full_acceptance.check_envelope(block,envelope,full_acceptance.expected_requests([frozen[h] for h in block['transactions']]))
+  claims=[]
+  for tx,wire in zip(block['transactions'],envelope['payload']['transactions']):
+   if row['material']=='inline':
+    assert verify.data(wire)==verify.data(frozen[tx]['raw']), 'Inline wire differs from complete frozen witness'
+    complete=rlp.decode(verify.data(frozen[tx]['raw'])[1:]);normalized=copy.deepcopy(complete)
+    for frame in normalized[3]:
+     if frame[0]==b'\x03':frame[5]=[frame[5][:64],7740]
+    normalized_wire='0x'+(b'\x06'+rlp.encode(normalized)).hex();derived,_=verify.check_transaction(frozen[tx]['raw'],normalized_wire,tx)
+   else:derived,_=verify.check_transaction(frozen[tx]['raw'],wire,tx)
+   claims.extend(derived)
+  if row['material']=='aggregate':
+   claims=sorted(set(claims));shown=sorted((bytes.fromhex(c['message'][2:]),bytes.fromhex(c['key'][2:])) for c in v['aggregation']['claims']);assert claims==shown
+   proof=get(base+'/slot/'+root+'/pqc/proof');assert hashlib.sha256(proof).hexdigest()==native[root]['proof_sha256']
+  assert row['payload_canonical']==v['payload_canonical']
+  records.append({'network':label,'root':root,'material':row['material'],'independent_header_trie_wire_claims_requests':'match','native_verified_proof_bytes_unchanged':row['material']=='aggregate','payload_canonical':v['payload_canonical']})
+ print(json.dumps({'completed_network':label,'payloads':sum(r['network']==label for r in records)}),flush=True)
+r={'time':int(time.time()),'runtime_source':'33c2e3c915cdfbadfd6b4b6da9ccb2cdc3b520aa','payloads':len(records),'aggregate_proofs_bound_to_native_receipts':sum(r['material']=='aggregate' for r in records),'scope':'Read-only post-recovery public binding and exact proof SHA256 parity; native cryptography separately qualified by preserved receipts. No signing, proving or submission.','records':records,'errors':[]};pathlib.Path('/tmp/dora-pq8288-exports-material-check.json').write_text(json.dumps(r,indent=2)+'\n');print(json.dumps({k:v for k,v in r.items() if k!='records'}))

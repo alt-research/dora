@@ -1,0 +1,17 @@
+[
+  {
+    "el": 1,
+    "started_after_complete_SHA256_inventory": true,
+    "time": 1796642998
+  },
+  {
+    "el": 2,
+    "started_after_complete_SHA256_inventory": true,
+    "time": 1796643271
+  },
+  {
+    "el": 3,
+    "started_after_complete_SHA256_inventory": true,
+    "time": 1796643502
+  }
+]

@@ -1,0 +1,34 @@
+{
+  "runtime_source": "8c45e1d5d843cf69919d4bff54465a0aeb2230f9",
+  "qualification": "Commands returned zero in tool receipts; these hashes bind retained local logs. Hosted checks remain separately identified.",
+  "logs": [
+    {
+      "check": "normal",
+      "sha256": "86e432ad985321527030570b7d4efe3dd82e54eb25f97f5ea97edcb9952f4335",
+      "bytes": 2752
+    },
+    {
+      "check": "race",
+      "sha256": "e066fc9d934aa5f36ffd6f75bbce86eefaad36772afe7f18190ec4344eef6023",
+      "bytes": 2752
+    },
+    {
+      "check": "vet",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "check": "staticcheck",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "check": "production_docker",
+      "sha256": "cee7f675ac576d891ed88915b3c0b2c0ff2244262ead80068b7c117de0fe4d57",
+      "bytes": 59379
+    }
+  ],
+  "expected_roots_changed": false,
+  "existing_test_skips_added": false,
+  "client_submodule_pins_changed": false
+}

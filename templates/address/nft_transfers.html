@@ -84,7 +84,9 @@
                 </td>
                 {{ if gt .TxHashRowspan 0 }}
                 <td class="text-nowrap align-top"{{ if gt .TxHashRowspan 1 }} rowspan="{{ .TxHashRowspan }}"{{ end }}>
-                  {{ if .BlockOrphaned }}
+                  {{ if eq .PayloadCanonical "unavailable" }}
+                      <span class="badge text-bg-secondary" title="The EL canonical number/hash mapping is unavailable">Inclusion unknown</span>
+                    {{ else if .BlockOrphaned }}
                     <span class="badge text-bg-info" data-bs-toggle="tooltip" title="Block was orphaned">Orphaned</span>
                   {{ else }}
                     <span class="badge text-bg-success" data-bs-toggle="tooltip" title="Block is canonical">Included</span>

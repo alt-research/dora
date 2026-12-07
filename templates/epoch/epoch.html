@@ -102,7 +102,7 @@
               <div class="position-absolute" style="top: -3px; bottom: -3px; left: {{ formatFloat .FinalityThreshold 4 }}%; width: 2px; background-color: #dc3545;" title="Finality threshold (66.7%)"></div>
             </div>
             {{ if lt .TargetVoteParticipation .FinalityThreshold }}
-            <div class="mt-1"><small class="text-danger">Below the 66.7% finality threshold &rarr; this epoch cannot be justified.</small></div>
+            <div class="mt-1"><small class="text-warning">Indexed target votes are below 66.7%. {{ if .Finalized }}Consensus has finalized this epoch; indexed votes can be incomplete, including at genesis.{{ else }}These indexed votes alone do not determine consensus justification.{{ end }}</small></div>
             {{ end }}
           </div>
         </div>

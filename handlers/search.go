@@ -55,7 +55,7 @@ func Search(w http.ResponseWriter, r *http.Request) {
 	var result searchResolverResult
 	var pageErr error
 	if searchQuery != "" {
-		pageCacheKey := fmt.Sprintf("search:%s", searchQuery)
+		pageCacheKey := fmt.Sprintf("search:v2:%s", searchQuery)
 		result, pageErr = getSearchResolverResult(pageCacheKey, searchQuery)
 	}
 	if pageErr != nil {
@@ -120,6 +120,14 @@ func buildSearchResolverResult(ctx context.Context, searchQuery string) (searchR
 
 	hashQuery := strings.Replace(searchQuery, "0x", "", -1)
 	hashQuery = strings.Replace(hashQuery, "0X", "", -1)
+	chainState := services.GlobalBeaconService.GetChainState()
+	if chainState.IsPqEnabled(chainState.CurrentEpoch()) && len(hashQuery) == 64 {
+		if key, err := utils.ParseValidatorPublicKey(hashQuery, true); err == nil {
+			if index, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(key); found {
+				return searchResolverResult{RedirectURL: fmt.Sprintf("/validator/%v", index)}, cacheTimeout
+			}
+		}
+	}
 	if len(hashQuery) == 96 {
 		validatorPubkey, err := hex.DecodeString(hashQuery)
 		if err == nil && len(validatorPubkey) == 48 {
@@ -267,7 +275,7 @@ func SearchAhead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pageCacheKey := fmt.Sprintf("search_ahead:%s:%s", searchType, search)
+	pageCacheKey := fmt.Sprintf("search_ahead:v2:%s:%s", searchType, search)
 	var pageData searchAheadCached
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, &pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		out, cacheTimeout := buildSearchAheadResult(pageCall.CallCtx, searchType, search)
@@ -547,13 +555,17 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 				out.Validators = []models.SearchAheadValidatorResult{
 					{
 						Index:  fmt.Sprintf("%v", validatorIndex),
-						Pubkey: fmt.Sprintf("0x%x", validator.Validator.PublicKey),
+						Pubkey: fmt.Sprintf("0x%x", utils.ValidatorPublicKeyBytes(validator.Validator.PublicKey, chainState.IsPqEnabled(chainState.CurrentEpoch()))),
 						Name:   services.GlobalBeaconService.GetValidatorName(validatorIndex),
 					},
 				}
 			}
 		} else if len(search) >= 2 && len(search) <= 96 {
-			// Search by pubkey prefix
+			// The retained index uses deposit-key aliases; users search consensus keys.
+			prefix := search
+			if chainState.IsPqEnabled(chainState.CurrentEpoch()) && len(search) <= 64 {
+				prefix = strings.Repeat("0", 32) + search
+			}
 			validators := &dbtypes.SearchAheadValidatorResult{}
 			err = db.ReaderDb.SelectContext(ctx, validators, db.EngineQuery(map[dbtypes.DBEngineType]string{
 				dbtypes.DBEnginePgsql: `
@@ -568,13 +580,13 @@ func buildSearchAheadResult(ctx context.Context, searchType, search string) (*se
 					WHERE HEX(v.pubkey) LIKE UPPER($1)
 					ORDER BY v.validator_index
 					LIMIT 10`,
-			}), search+"%")
+			}), prefix+"%")
 			if err == nil {
 				model := make([]models.SearchAheadValidatorResult, len(*validators))
 				for i, entry := range *validators {
 					model[i] = models.SearchAheadValidatorResult{
 						Index:  fmt.Sprintf("%v", entry.Index),
-						Pubkey: fmt.Sprintf("0x%x", entry.Pubkey),
+						Pubkey: fmt.Sprintf("0x%x", utils.ValidatorPublicKeyBytes(phase0.BLSPubKey(entry.Pubkey), chainState.IsPqEnabled(chainState.CurrentEpoch()))),
 						Name:   services.GlobalBeaconService.GetValidatorName(entry.Index),
 					}
 				}

@@ -1,0 +1,8 @@
+{
+  "only_generated_Go_build_cache": true,
+  "older_than_hours": 6,
+  "removed_bytes": 12889330037,
+  "removed_files": 71805,
+  "free_bytes": 26536296448,
+  "prior_cleanup_receipt": "cache-space-recovery.json"
+}

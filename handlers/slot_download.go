@@ -6,16 +6,19 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/rlp"
 
 	"github.com/ethpandaops/dora/blockdb"
 	bdbtypes "github.com/ethpandaops/dora/blockdb/types"
+	"github.com/ethpandaops/dora/pqc"
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/utils"
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/go-eth2-client/spec/bellatrix"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
+	"github.com/ethpandaops/go-eth2-client/spec/pq"
 	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/golang/snappy"
 	dynssz "github.com/pk910/dynamic-ssz"
@@ -69,7 +72,7 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 	case "header-ssz":
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=header-%d-%x.ssz", blockData.Header.Message.Slot, blockData.Root[:]))
-		headerSSZ, err := blockData.Header.MarshalSSZ()
+		headerSSZ, err := marshalDownloadedHeader(blockData, true)
 		if err != nil {
 			return fmt.Errorf("error serializing header: %v", err)
 		}
@@ -79,7 +82,7 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 	case "header-json":
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=header-%d-%x.json", blockData.Header.Message.Slot, blockData.Root[:]))
-		jsonRes, err := blockData.Header.MarshalJSON()
+		jsonRes, err := marshalDownloadedHeader(blockData, false)
 		if err != nil {
 			return fmt.Errorf("error serializing header: %v", err)
 		}
@@ -90,10 +93,10 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 		return handleReceiptsDownload(ctx, w, blockData)
 
 	case "block-body-json":
-		return handleBlockBodyDownload(w, blockData)
+		return handleBlockBodyDownload(ctx, w, blockData)
 
 	case "block-body-rlp":
-		return handleBlockBodyRlpDownload(w, blockData)
+		return handleBlockBodyRlpDownload(ctx, w, blockData)
 
 	case "payload-ssz":
 		if blockData.Payload == nil {
@@ -148,6 +151,25 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 	default:
 		return fmt.Errorf("unknown download type: %s", downloadType)
 	}
+}
+
+// The fork-agnostic header cache carries a BLS-sized signature field. PQ
+// downloads must use the full retained XMSS signature from the signed block.
+func marshalDownloadedHeader(block *services.CombinedBlockResponse, ssz bool) ([]byte, error) {
+	if block == nil || block.Header == nil || block.Header.Message == nil {
+		return nil, fmt.Errorf("block header is unavailable")
+	}
+	if block.Block != nil && block.Block.Version == spec.DataVersionPQ {
+		header := &pq.SignedBeaconBlockHeader{Message: block.Header.Message, XMSSSignature: block.Block.XMSSSignature}
+		if ssz {
+			return header.MarshalSSZ()
+		}
+		return header.MarshalJSON()
+	}
+	if ssz {
+		return block.Header.MarshalSSZ()
+	}
+	return block.Header.MarshalJSON()
 }
 
 // resolveExecutionPayload returns the block's fork-agnostic execution payload,
@@ -223,7 +245,17 @@ func verifyExecutionBlock(blockData *services.CombinedBlockResponse, executionPa
 
 // handleBlockBodyRlpDownload returns the reconstructed execution block RLP encoded,
 // as served by debug_getRawBlock (the BAL is not part of it).
-func handleBlockBodyRlpDownload(w http.ResponseWriter, blockData *services.CombinedBlockResponse) error {
+func handleBlockBodyRlpDownload(ctx context.Context, w http.ResponseWriter, blockData *services.CombinedBlockResponse) error {
+	if downloadProfile() == pqc.PrivateProfile {
+		body, err := resolvePrivateBlockDownload(ctx, blockData)
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=block-body-%d-%x.rlp", blockData.Header.Message.Slot, blockData.Root[:]))
+		_, err = w.Write(body.RLP)
+		return err
+	}
 	execBlock, err := resolveVerifiedExecutionBlock(blockData)
 	if err != nil {
 		return err
@@ -241,7 +273,16 @@ func handleBlockBodyRlpDownload(w http.ResponseWriter, blockData *services.Combi
 
 // handleBlockBodyDownload returns the execution block reconstructed from the beacon
 // block's execution payload, in go-ethereum's JSON encoding of its header and body.
-func handleBlockBodyDownload(w http.ResponseWriter, blockData *services.CombinedBlockResponse) error {
+func handleBlockBodyDownload(ctx context.Context, w http.ResponseWriter, blockData *services.CombinedBlockResponse) error {
+	if downloadProfile() == pqc.PrivateProfile {
+		body, err := resolvePrivateBlockDownload(ctx, blockData)
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=block-body-%d-%x.json", blockData.Header.Message.Slot, blockData.Root[:]))
+		return json.NewEncoder(w).Encode(body.JSON)
+	}
 	execBlock, err := resolveVerifiedExecutionBlock(blockData)
 	if err != nil {
 		return err
@@ -345,7 +386,7 @@ func handleReceiptsDownload(ctx context.Context, w http.ResponseWriter, blockDat
 
 	receipts, err := buildReceiptsFromFullBlob(
 		fullBlob, transactions,
-		blockHashHex, blockNumberHex,
+		blockHashHex, blockNumberHex, downloadProfile(),
 	)
 	if err != nil {
 		return fmt.Errorf("failed to build receipts: %w", err)
@@ -369,6 +410,7 @@ func buildReceiptsFromFullBlob(
 	data []byte,
 	transactions []bellatrix.Transaction,
 	blockHashHex, blockNumberHex string,
+	profiles ...string,
 ) ([]*receiptJSON, error) {
 	obj, err := bdbtypes.ParseExecDataIndex(data)
 	if err != nil {
@@ -403,12 +445,19 @@ func buildReceiptsFromFullBlob(
 	receipts := make([]*receiptJSON, 0, len(transactions))
 
 	for i, txBytes := range transactions {
-		tx, err := txtypes.DecodeTx(txBytes)
+		var txHash common.Hash
+		if len(profiles) > 0 && profiles[0] == pqc.PrivateProfile {
+			txHash, err = pqc.TransactionID(profiles[0], txBytes)
+		} else {
+			var tx *txtypes.Transaction
+			tx, err = txtypes.DecodeTx(txBytes)
+			if err == nil {
+				txHash = tx.Hash()
+			}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("failed to decode tx %d: %w", i, err)
 		}
-
-		txHash := tx.Hash()
 		entry := obj.FindTxEntry(txHash[:])
 		if entry == nil {
 			return nil, fmt.Errorf("tx %d (%s) not found in exec data", i, txHash.Hex())

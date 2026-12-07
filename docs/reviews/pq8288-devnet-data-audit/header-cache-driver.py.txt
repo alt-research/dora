@@ -1,0 +1,23 @@
+import json,urllib.request,pathlib,hashlib,base64,time
+records=[]
+for port in (49080,50080):assert b'33c2e3c9' in urllib.request.urlopen(f'http://127.0.0.1:{port}/').read()
+def get(base,path):return urllib.request.urlopen(base+path,timeout=20).read()
+for r in json.load(open('/tmp/dora-pq8288-list-payload-availability.json')):
+ base='http://127.0.0.1:'+('49080' if r['network']=='new' else '50080');root=r['root'];api=json.loads(get(base,'/api/v1/slot/'+root))['data'];sig=bytes.fromhex(api['pq']['xmss_signature'][2:]);header=json.loads(get(base,'/slot/'+root+'?download=header-json'));ssz=get(base,'/slot/'+root+'?download=header-ssz');m=header['message'];nodes=[int(m[k]).to_bytes(32,'little') for k in ('slot','proposer_index')]+[bytes.fromhex(m[k][2:]) for k in ('parent_root','state_root','body_root')]+[bytes(32)]*3
+ while len(nodes)>1:nodes=[hashlib.sha256(nodes[i]+nodes[i+1]).digest() for i in range(0,len(nodes),2)]
+ assert '0x'+nodes[0].hex()==root
+ assert bytes.fromhex(header['signature'][2:])==sig and len(sig)==2404
+ message=b''.join(int(m[k]).to_bytes(8,'little') for k in ('slot','proposer_index'))+b''.join(bytes.fromhex(m[k][2:]) for k in ('parent_root','state_root','body_root'))
+ assert ssz==message+sig and len(ssz)==2516
+ records.append({'network':r['network'],'root':root,'slot':r['slot'],'signature_bytes':len(sig),'header_ssz_bytes':len(ssz),'ssz_root':'match','json_ssz_api_signature':'identical','signature_sha256':hashlib.sha256(sig).hexdigest()})
+warm=[]
+for network,port,cl in [('new',49080,49152),('old',50080,50152)]:
+ base=f'http://127.0.0.1:{port}';validators=json.loads(get(f'http://127.0.0.1:{cl}','/eth/v1/beacon/states/head/validators'))['data'];keys={int(v['index']):v['validator']['pubkey'] for v in validators}
+ for hit in (1,2,3):
+  data=json.loads(get(base,'/validators?json&c=50'))
+  for v in data['validators']:assert '0x'+base64.b64decode(v['pubkey']).hex()==keys[v['index']]
+  html=get(base,'/validators').decode()
+  assert keys[0] in html and '0x'+'00'*16+keys[0][2:] not in html
+  warm.append({'network':network,'hit':hit,'json_key_count':len(data['validators']),'json_and_html_key_bytes':32,'matches_CL':True})
+receipt={'source':'33c2e3c915cdfbadfd6b4b6da9ccb2cdc3b520aa','time':int(time.time()),'headers':len(records),'records':records,'warm_cache':warm,'errors':[]}
+pathlib.Path('/tmp/dora-pq8288-exports-header-check.json').write_text(json.dumps(receipt,indent=2)+'\n');print(json.dumps({k:v for k,v in receipt.items() if k not in ('records','warm_cache')}))

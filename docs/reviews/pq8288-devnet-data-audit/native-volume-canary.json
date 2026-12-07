@@ -1,0 +1,23 @@
+{
+  "time": 1796647048,
+  "image": "sha256:e99814926dd9db5c201bb6da8da5813d95fccea067c5907eb61a8c9f2b2db24d",
+  "work": "/Users/fy/Projects/.eth2030-pq-full-20261206-b/backups/native-canary-1796646271790171000",
+  "source": "/Users/fy/Projects/.eth2030-pq-full-20261206-b/backups/el-disk-reopen-1796642241635234000/el-1",
+  "volume": "eth2030-pq-f9dcb15305-audit-native-canary-1796646271790171000",
+  "container": "eth2030-pq-f9dcb15305-audit-native-canary-1796646271790171000",
+  "network": "none",
+  "validator_keys_or_histories_mounted": false,
+  "source_database_written": false,
+  "regular_files_verified": 508316,
+  "guard_links_verified": 1,
+  "import_seconds": 661.433719208,
+  "readiness_seconds": 66.19327354431152,
+  "unchanged180_second_gate": "pass",
+  "snapshot_head": "0xd61c35bbf56141bc9225bd3d7ab407223345be72434b1f56db502faa1e3c986a",
+  "snapshot_height": 15689,
+  "receipts": 144,
+  "clean_exit": true,
+  "scope": "Isolated identical cold database on native storage; not a live-chain throughput benchmark and not a production migration.",
+  "head_and144_receipts_match_live_reference": true,
+  "owned_diagnostic_container_and_volume_removed": true
+}

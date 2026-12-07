@@ -69,7 +69,7 @@ func Block(w http.ResponseWriter, r *http.Request) {
 
 func getBlockPageRedirect(numberOrHash string) ([]byte, error) {
 	pageData := []byte{}
-	pageCacheKey := fmt.Sprintf("block_redirect:%s", numberOrHash)
+	pageCacheKey := fmt.Sprintf("block_redirect:v2:%s", numberOrHash)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, &pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		redirect, cacheTimeout := buildBlockPageRedirect(pageCall.CallCtx, numberOrHash)
 		pageCall.CacheTimeout = cacheTimeout
@@ -118,6 +118,22 @@ func buildBlockPageRedirect(ctx context.Context, numberOrHash string) ([]byte, t
 		return []byte("notfound"), 2 * time.Minute
 	}
 
+	if filter.EthBlockNumber != nil {
+		rows := make([]*dbtypes.Slot, 0, len(blocks))
+		for _, block := range blocks {
+			if block != nil {
+				rows = append(rows, block.Block)
+			}
+		}
+		if states := services.GlobalBeaconService.ExecutionPayloadStates(ctx, rows); states != nil {
+			for _, block := range blocks {
+				if block.Block != nil && block.Block.Status == dbtypes.Canonical && states[block.Block.BlockUid] == "canonical" {
+					return block.Block.Root, 15 * time.Second
+				}
+			}
+			return []byte("notfound"), 15 * time.Second
+		}
+	}
 	// Found the block - redirect to slot page using the block root
 	block := blocks[0].Block
 

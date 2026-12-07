@@ -1,0 +1,43 @@
+{
+  "receipts": [
+    {
+      "time": 1796648184,
+      "root": "/Users/fy/Projects/.eth2030-pq-service-20261207-a",
+      "backup": "/Users/fy/Projects/.eth2030-pq-service-20261207-a/backups/dora-data-audit-exports-1796648178705882000",
+      "source": "33c2e3c915cdfbadfd6b4b6da9ccb2cdc3b520aa",
+      "image": {
+        "id": "sha256:609407565b96c3e8cae332e4021d53d3d17bbc13fd61747248d5c6b14f4a2c24",
+        "architecture": "arm64",
+        "source": "33c2e3c915cdfbadfd6b4b6da9ccb2cdc3b520aa"
+      },
+      "backup_files": 178,
+      "backup_bytes": 948888907,
+      "sqlite_integrity": "ok",
+      "distinct_historical_transactions": 144,
+      "other_services_unchanged": true,
+      "other_service_count": 10
+    },
+    {
+      "time": 1796648227,
+      "root": "/Users/fy/Projects/.eth2030-pq-full-20261206-b",
+      "backup": "/Users/fy/Projects/.eth2030-pq-full-20261206-b/backups/dora-data-audit-exports-1796648211296003000",
+      "source": "33c2e3c915cdfbadfd6b4b6da9ccb2cdc3b520aa",
+      "image": {
+        "id": "sha256:609407565b96c3e8cae332e4021d53d3d17bbc13fd61747248d5c6b14f4a2c24",
+        "architecture": "arm64",
+        "source": "33c2e3c915cdfbadfd6b4b6da9ccb2cdc3b520aa"
+      },
+      "backup_files": 405,
+      "backup_bytes": 3272672355,
+      "backup_method": "APFS copy-on-write clone with complete SHA-256 inventory equality",
+      "sqlite_integrity": "ok",
+      "distinct_historical_transactions": 144,
+      "active_sqlite_file": "/data/explorer-v2.sqlite",
+      "frozen_workload_transactions": 144,
+      "preexisting_sql_missing_workload_transactions": 0,
+      "other_services_unchanged": true,
+      "other_service_count": 9
+    }
+  ],
+  "scope": "Other service identity assertion applies to the Dora-only replacement window, not the separate documented disk incident/recovery."
+}

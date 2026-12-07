@@ -882,7 +882,7 @@ func (ctx *txProcessingContext) detectTokenTransfers(
 	log *txtypes.Log,
 	funderAccount *pendingAccount,
 ) []*pendingTokenTransfer {
-	if len(log.Topics) == 0 {
+	if len(log.Topics) == 0 || dbtypes.IsETHTransferLogEmitter(log.Address[:]) {
 		return nil
 	}
 

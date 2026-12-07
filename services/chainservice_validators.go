@@ -403,6 +403,11 @@ func (bs *ChainService) GetFilteredValidatorSet(ctx context.Context, filter *dbt
 		balances = bs.beaconIndexer.GetRecentValidatorBalances(overrideForkId)
 	}
 	currentEpoch := bs.consensusPool.GetChainState().CurrentEpoch()
+	if bs.GetChainState().IsPqEnabled(currentEpoch) {
+		ownedFilter := *filter
+		ownedFilter.PubKey = utils.ValidatorPublicKeyFilter(filter.PubKey, true)
+		filter = &ownedFilter
+	}
 
 	// The cache only carries full validator objects for validators whose state changed
 	// since startup (and for projected validators); every other validator is read from

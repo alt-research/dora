@@ -1,0 +1,1 @@
+The original deployment receipt checked explorer.sqlite. The old network actually configures explorer-v2.sqlite. Both were copied and hashed by the complete backup. The additional active-file integrity check and same-Linux-guest read-only count qualify the active144-row database. No historical receipt values are rewritten.

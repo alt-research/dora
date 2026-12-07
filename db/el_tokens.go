@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -45,6 +46,9 @@ func GetElTokenByID(ctx context.Context, id uint64) (*dbtypes.ElToken, error) {
 }
 
 func GetElTokenByContract(ctx context.Context, contract []byte) (*dbtypes.ElToken, error) {
+	if dbtypes.IsETHTransferLogEmitter(contract) {
+		return nil, sql.ErrNoRows
+	}
 	token := &dbtypes.ElToken{}
 	err := ReaderDb.GetContext(ctx, token, "SELECT id, contract, token_type, name, symbol, decimals, flags, metadata_uri, name_synced FROM el_tokens WHERE contract = $1", contract)
 	if err != nil {
@@ -67,7 +71,8 @@ func GetElTokensFiltered(ctx context.Context, offset uint64, limit uint32, filte
 		FROM el_tokens
 	`)
 
-	filterOp := "WHERE"
+	fmt.Fprint(&sql, " WHERE contract != "+ethTransferEmitterSQL())
+	filterOp := "AND"
 	if filter != nil {
 		if len(filter.Contract) > 0 {
 			args = append(args, filter.Contract)

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/services"
+	"github.com/ethpandaops/dora/utils"
 	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
@@ -28,13 +28,13 @@ func parseValidatorParamsToIndices(origParam string, limit int) (indices []phase
 		return nil, fmt.Errorf("only a maximum of %d query parameters are allowed", limit)
 	}
 	for _, param := range params {
-		if strings.Contains(param, "0x") || len(param) == 96 {
-			pubkey, err := hex.DecodeString(strings.Replace(param, "0x", "", -1))
+		if strings.HasPrefix(param, "0x") || strings.HasPrefix(param, "0X") || len(param) == 96 || len(param) == 64 {
+			state := services.GlobalBeaconService.GetChainState()
+			pubkey, err := utils.ParseValidatorPublicKey(param, state.IsPqEnabled(state.CurrentEpoch()))
 			if err != nil {
-				return nil, fmt.Errorf("invalid validator-parameter")
+				return nil, fmt.Errorf("invalid validator-parameter: %w", err)
 			}
-
-			indice, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(phase0.BLSPubKey(pubkey))
+			indice, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(pubkey)
 			if !found {
 				return nil, fmt.Errorf("validator pubkey %s not found", param)
 			}
@@ -63,13 +63,13 @@ func parseValidatorParamsToPubkeys(ctx context.Context, origParam string, limit 
 	indicePubkeyPos := map[int]phase0.ValidatorIndex{}
 
 	for _, param := range params {
-		if strings.Contains(param, "0x") || len(param) == 96 {
-			pubkey, err := hex.DecodeString(strings.Replace(param, "0x", "", -1))
+		if strings.HasPrefix(param, "0x") || strings.HasPrefix(param, "0X") || len(param) == 96 || len(param) == 64 {
+			state := services.GlobalBeaconService.GetChainState()
+			pubkey, err := utils.ParseValidatorPublicKey(param, state.IsPqEnabled(state.CurrentEpoch()))
 			if err != nil {
-				return nil, fmt.Errorf("invalid validator-parameter")
+				return nil, fmt.Errorf("invalid validator-parameter: %w", err)
 			}
-
-			pubkeys = append(pubkeys, pubkey)
+			pubkeys = append(pubkeys, pubkey[:])
 		} else {
 			index, err := strconv.ParseUint(param, 10, 64)
 			if err != nil {

@@ -79,6 +79,7 @@ func APIValidatorsV1(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	chainState := services.GlobalBeaconService.GetChainState()
 	currentEpoch := chainState.CurrentEpoch()
+	pqEnabled := chainState.IsPqEnabled(currentEpoch)
 	finalizedEpoch, _ := services.GlobalBeaconService.GetFinalizedEpoch()
 
 	// Parse limit parameter
@@ -211,7 +212,7 @@ func APIValidatorsV1(w http.ResponseWriter, r *http.Request) {
 		validatorInfo := &APIValidatorInfo{
 			Index:             uint64(validator.Index),
 			Name:              services.GlobalBeaconService.GetValidatorName(uint64(validator.Index)),
-			PublicKey:         fmt.Sprintf("0x%x", validator.Validator.PublicKey[:]),
+			PublicKey:         fmt.Sprintf("0x%x", utils.ValidatorPublicKeyBytes(validator.Validator.PublicKey, pqEnabled)),
 			Balance:           uint64(validator.Balance),
 			EffectiveBalance:  uint64(validator.Validator.EffectiveBalance),
 			WithdrawalCreds:   fmt.Sprintf("0x%x", validator.Validator.WithdrawalCredentials),

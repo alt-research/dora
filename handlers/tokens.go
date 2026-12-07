@@ -63,7 +63,7 @@ func Tokens(w http.ResponseWriter, r *http.Request) {
 
 func getTokensPageData(pageIdx uint64, pageSize uint64, search string) (*models.TokensPageData, error) {
 	pageData := &models.TokensPageData{}
-	pageCacheKey := fmt.Sprintf("tokens:%v:%v:%v", pageIdx, pageSize, search)
+	pageCacheKey := fmt.Sprintf("tokens:v2:%v:%v:%v", pageIdx, pageSize, search)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildTokensPageData(pageCall.CallCtx, pageIdx, pageSize, search)
 		pageCall.CacheTimeout = cacheTimeout

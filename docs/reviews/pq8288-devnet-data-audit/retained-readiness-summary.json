@@ -1,0 +1,26 @@
+{
+  "scope": "First-observed readiness in crash/WAL recovery under concurrent audit I/O. Not an isolated startup benchmark; original readiness deadlines unchanged.",
+  "nodes": [
+    {
+      "rpc_port": 50001,
+      "container_started": 1796642998,
+      "first_observed_rpc_ready": 1796645693,
+      "elapsed_seconds": 2695,
+      "original_300_second_gate_passed": false
+    },
+    {
+      "rpc_port": 50011,
+      "container_started": 1796643271,
+      "first_observed_rpc_ready": 1796645693,
+      "elapsed_seconds": 2422,
+      "original_300_second_gate_passed": false
+    },
+    {
+      "rpc_port": 50021,
+      "container_started": 1796643502,
+      "first_observed_rpc_ready": 1796645138,
+      "elapsed_seconds": 1636,
+      "original_300_second_gate_passed": false
+    }
+  ]
+}

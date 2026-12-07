@@ -1,0 +1,13 @@
+{
+  "encoding": "Big-endian widths from current FileDB source",
+  "records": 331160,
+  "final_committed_keys": 310873,
+  "small_values": 310873,
+  "large_values": 0,
+  "mpt_history_nodes": 193642,
+  "parsed_bytes": 88005857,
+  "file_bytes": 88005857,
+  "pending_uncommitted_keys": 0,
+  "final_value_bytes": 70132303,
+  "mpt_history_value_bytes": 54884326
+}

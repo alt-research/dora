@@ -1,0 +1,16 @@
+[
+  {
+    "vc": 1,
+    "previous_reservations": 72335,
+    "current_reservations": 72335,
+    "unchanged_genesis_bindings": 64,
+    "all_prior_reservations_preserved": true
+  },
+  {
+    "vc": 2,
+    "previous_reservations": 72706,
+    "current_reservations": 72706,
+    "unchanged_genesis_bindings": 64,
+    "all_prior_reservations_preserved": true
+  }
+]

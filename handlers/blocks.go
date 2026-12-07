@@ -65,7 +65,7 @@ func Blocks(w http.ResponseWriter, r *http.Request) {
 
 func getBlocksPageData(firstSlot uint64, pageSize uint64, displayColumns uint64) (*models.BlocksPageData, error) {
 	pageData := &models.BlocksPageData{}
-	pageCacheKey := fmt.Sprintf("blocks:%v:%v:%v", firstSlot, pageSize, displayColumns)
+	pageCacheKey := fmt.Sprintf("blocks:v2:%v:%v:%v", firstSlot, pageSize, displayColumns)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildBlocksPageData(pageCall.CallCtx, firstSlot, pageSize, displayColumns)
 		pageCall.CacheTimeout = cacheTimeout
@@ -207,7 +207,7 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 	pageData.NextPageLink = fmt.Sprintf("/blocks?s=%v&c=%v%v", pageData.NextPageSlot, pageData.PageSize, displayColumnsParam)
 	pageData.LastPageLink = fmt.Sprintf("/blocks?s=%v&c=%v%v", pageData.LastPageSlot, pageData.PageSize, displayColumnsParam)
 
-	finalizedEpoch, _ := services.GlobalBeaconService.GetFinalizedEpoch()
+	finalizedEpoch, finalizedRoot := services.GlobalBeaconService.GetFinalizedEpoch()
 	slotLimit := pageSize - 1
 	var lastSlot uint64
 	if firstSlot > uint64(slotLimit) {
@@ -227,6 +227,7 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 	dbBlocks := services.GlobalBeaconService.GetDbBlocksForSlots(ctx, firstSlot, uint32(pageSize), false, true)
 	dbIdx := 0
 	dbCnt := len(dbBlocks)
+	payloadStates := services.GlobalBeaconService.ExecutionPayloadStates(ctx, dbBlocks)
 	blockCount := uint64(0)
 	allFinalized := true
 	allSynchronized := true
@@ -254,7 +255,7 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 
 	for slotIdx := int64(firstSlot); slotIdx >= int64(lastSlot); slotIdx-- {
 		slot := uint64(slotIdx)
-		finalized := finalizedEpoch > 0 && finalizedEpoch >= chainState.EpochOfSlot(phase0.Slot(slot))
+		finalized := finalizedEpoch > 0 && finalizedEpoch > chainState.EpochOfSlot(phase0.Slot(slot))
 		if !finalized {
 			allFinalized = false
 		}
@@ -265,6 +266,12 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 
 			epoch := chainState.EpochOfSlot(phase0.Slot(slot))
 			payloadStatus := dbSlot.PayloadStatus
+			if payloadStates[dbSlot.BlockUid] == "canonical" {
+				payloadStatus = dbtypes.PayloadStatusCanonical
+			}
+			if payloadStates[dbSlot.BlockUid] == "orphaned" {
+				payloadStatus = dbtypes.PayloadStatusOrphaned
+			}
 			if !chainState.IsEip7732Enabled(phase0.Epoch(epoch)) {
 				payloadStatus = dbtypes.PayloadStatusCanonical
 			}
@@ -273,9 +280,10 @@ func buildBlocksPageData(ctx context.Context, firstSlot uint64, pageSize uint64,
 				Slot:                  slot,
 				Epoch:                 uint64(epoch),
 				Ts:                    chainState.SlotToTime(phase0.Slot(slot)),
-				Finalized:             finalized,
+				Finalized:             dbSlot.Status != dbtypes.Orphaned && services.FinalizedByCheckpoint(slot, dbSlot.Root, uint64(chainState.EpochStartSlot(finalizedEpoch)), finalizedRoot),
 				Status:                uint8(dbSlot.Status),
 				PayloadStatus:         uint8(payloadStatus),
+				PayloadCanonical:      payloadStates[dbSlot.BlockUid],
 				Safe:                  fcrEnabled && dbSlot.Status == dbtypes.Canonical && slot <= uint64(safeSlot),
 				Scheduled:             slot >= uint64(currentSlot) && dbSlot.Status == dbtypes.Missing,
 				Synchronized:          dbSlot.SyncParticipation != -1,
