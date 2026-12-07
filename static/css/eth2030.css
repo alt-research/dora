@@ -325,3 +325,7 @@ footer a { color: var(--eth-muted); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+/* The formatter emits separator spans so grouping stays consistent at any scale. */
+.thousands-separator::before { content: ","; }
+.pq-hero .pq-service-note { font-size: .72rem; line-height: 1.6; color: var(--eth-dim); }

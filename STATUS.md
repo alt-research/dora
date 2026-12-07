@@ -190,3 +190,11 @@ process counters above the inventory. Reader theme preferences are preserved;
 auto resolves both system palettes and denied storage does not break paint.
 Seven shipped-script behavior regressions pass. Isolated preview uses a copy
 of a previously verified closed explorer backup, never a live signer/database.
+
+The real preview shows the unchanged57 canonical aggregate blocks,2 inline
+blocks and144 PQ transactions using the site's exact neutral-violet palette.
+Global typography, borders and controls are refined; actual proof-byte grouping
+is readable and service telemetry is visible in the first viewport. Theme
+selection now returns keyboard focus to the actual interactive toggle. The
+seven behavior tests are added to hosted checks; full Go race/vet/staticcheck
+and unchanged API generation pass.

@@ -8,6 +8,8 @@ const script = fs.readFileSync(path.join(__dirname, '../static/js/color-modes.js
 
 function browser({ stored = null, dark = false, denied = false } = {}) {
   const root = {}, dom = {}, system = {};
+  let focused = false;
+  const interactive = { setAttribute() {}, focus() { focused = true; } };
   const media = { matches: dark, addEventListener: (name, fn) => { system[name] = fn; } };
   const buttons = Object.fromEntries(['light', 'dark', 'auto'].map(theme => [theme, {
     dataset: { bsThemeValue: theme }, attrs: {}, handlers: {},
@@ -20,7 +22,7 @@ function browser({ stored = null, dark = false, denied = false } = {}) {
   const document = {
     documentElement: { setAttribute: (name, value) => { root[name] = value; } },
     querySelector(selector) {
-      if (selector === '#bd-theme') return { setAttribute() {}, focus() {} };
+      if (selector === '#bd-theme') return { closest: () => interactive };
       if (selector === '#bd-theme-text') return { textContent: 'Theme' };
       if (selector === '.theme-icon-active use') return { setAttribute() {} };
       const match = selector.match(/data-bs-theme-value="(.*?)"/);
@@ -38,7 +40,7 @@ function browser({ stored = null, dark = false, denied = false } = {}) {
   });
   dom.DOMContentLoaded();
   return {
-    theme: () => root['data-bs-theme'], stored: () => stored, buttons,
+    theme: () => root['data-bs-theme'], stored: () => stored, focused: () => focused, buttons,
     change(dark) { media.matches = dark; system.change(); },
     choose(theme) { buttons[theme].handlers.click(); },
   };
@@ -71,6 +73,7 @@ test('clicking a theme persists the choice and updates accessible state', () => 
   page.choose('dark');
   assert.equal(page.theme(), 'dark');
   assert.equal(page.stored(), 'dark');
+  assert.equal(page.focused(), true);
   assert.equal(page.buttons.dark.attrs['aria-pressed'], 'true');
   assert.equal(page.buttons.light.attrs['aria-pressed'], 'false');
   page.choose('auto');

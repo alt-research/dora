@@ -38,7 +38,8 @@
   setTheme(getPreferredTheme())
 
   const showActiveTheme = (theme, focus = false) => {
-    const themeSwitcher = document.querySelector('#bd-theme')
+    const themeControl = document.querySelector('#bd-theme')
+    const themeSwitcher = themeControl?.closest?.('button, a') || themeControl
 
     if (!themeSwitcher) {
       return
