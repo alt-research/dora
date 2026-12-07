@@ -39,6 +39,9 @@ jobs:
     - name: Prepare test environment
       run: mkdir -p ui-package/dist && touch ui-package/dist/dummy
 
+    - name: Verify explorer theme behavior
+      run: node --test tools/theme_behavior.test.cjs
+
     - name: Verify dependencies
       run: go mod verify
 

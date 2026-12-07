@@ -7,8 +7,17 @@
 (() => {
   'use strict'
 
-  const getStoredTheme = () => localStorage.getItem('theme')
-  const setStoredTheme = theme => localStorage.setItem('theme', theme)
+  const getStoredTheme = () => {
+    try {
+      const theme = localStorage.getItem('theme')
+      return ['light', 'dark', 'auto'].includes(theme) ? theme : null
+    } catch {
+      return null
+    }
+  }
+  const setStoredTheme = theme => {
+    try { localStorage.setItem('theme', theme) } catch { /* Storage is optional. */ }
+  }
 
   const getPreferredTheme = () => {
     const storedTheme = getStoredTheme()
@@ -20,17 +29,17 @@
   }
 
   const setTheme = theme => {
-    if (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-      document.documentElement.setAttribute('data-bs-theme', 'dark')
-    } else {
-      document.documentElement.setAttribute('data-bs-theme', theme)
-    }
+    const resolved = theme === 'auto'
+      ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+      : theme
+    document.documentElement.setAttribute('data-bs-theme', resolved)
   }
 
   setTheme(getPreferredTheme())
 
   const showActiveTheme = (theme, focus = false) => {
-    const themeSwitcher = document.querySelector('#bd-theme')
+    const themeControl = document.querySelector('#bd-theme')
+    const themeSwitcher = themeControl?.closest?.('button, a') || themeControl
 
     if (!themeSwitcher) {
       return

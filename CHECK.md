@@ -49,3 +49,11 @@ Base: merged eth2030/5cb90fbe (includes genesis epoch0 fix). Previous EL/devnet/
 
 - [x] Pass uncached full normal/race Go suites, vet, native build, exact CI staticcheck@latest and unchanged API-doc generation; build real production UI and source Docker image.
 - [x] Deploy the fixed image on the independent128-validator PQ network after preserving complete explorer SQLite/Pebble data; final transaction inventory is audited separately by the campaign.
+
+## 2026-12-07: ETH2030 explorer visual design
+
+- [x] Match the current eth2030.com neutral-violet palette with a consistent global design system.
+- [x] Refine navigation, typography, cards, badges, tables and PQC evidence layout while preserving all data and behavior.
+- [x] Inspect homepage, PQC, block/transaction/validator pages in dark/light desktop and mobile, including search/menu/focus interactions.
+- [x] Verify real builds, unchanged PQC evidence and live-chain health; back up explorer data before deployment.
+- [x] Commit visual changes and validation and publish the review branch; enforce applicable CI before the English PR.

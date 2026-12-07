@@ -1,0 +1,98 @@
+[
+  {
+    "mode": "dark",
+    "text": "fg",
+    "surface": "bg",
+    "ratio": 18.6
+  },
+  {
+    "mode": "dark",
+    "text": "fg",
+    "surface": "panel",
+    "ratio": 17.19
+  },
+  {
+    "mode": "dark",
+    "text": "muted",
+    "surface": "bg",
+    "ratio": 9.3
+  },
+  {
+    "mode": "dark",
+    "text": "muted",
+    "surface": "panel",
+    "ratio": 8.59
+  },
+  {
+    "mode": "dark",
+    "text": "dim",
+    "surface": "bg",
+    "ratio": 6.09
+  },
+  {
+    "mode": "dark",
+    "text": "dim",
+    "surface": "panel",
+    "ratio": 5.63
+  },
+  {
+    "mode": "dark",
+    "text": "accent",
+    "surface": "bg",
+    "ratio": 8.82
+  },
+  {
+    "mode": "dark",
+    "text": "accent",
+    "surface": "panel",
+    "ratio": 8.15
+  },
+  {
+    "mode": "light",
+    "text": "fg",
+    "surface": "bg",
+    "ratio": 17.79
+  },
+  {
+    "mode": "light",
+    "text": "fg",
+    "surface": "panel",
+    "ratio": 16.38
+  },
+  {
+    "mode": "light",
+    "text": "muted",
+    "surface": "bg",
+    "ratio": 8.51
+  },
+  {
+    "mode": "light",
+    "text": "muted",
+    "surface": "panel",
+    "ratio": 7.83
+  },
+  {
+    "mode": "light",
+    "text": "dim",
+    "surface": "bg",
+    "ratio": 5.86
+  },
+  {
+    "mode": "light",
+    "text": "dim",
+    "surface": "panel",
+    "ratio": 5.39
+  },
+  {
+    "mode": "light",
+    "text": "accent",
+    "surface": "bg",
+    "ratio": 5.51
+  },
+  {
+    "mode": "light",
+    "text": "accent",
+    "surface": "panel",
+    "ratio": 5.07
+  }
+]

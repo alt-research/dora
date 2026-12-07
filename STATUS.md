@@ -176,3 +176,46 @@ through the existing retained/EL path. Public evidence and run receipts are in
 docs/evidence/pqc-display. Desktop, mobile and dark-theme browser inspection
 covers the inventory, block material, consensus and lifecycle views. Final
 source checks and English PR delivery remain the GitHub merge gate.
+
+Visual iteration starts from merged eth2030/694f7adf in an isolated worktree.
+The user requests an explorer closer to the ETH2030 website and suitable for
+presentation. Use the site's actual indigo/lavender/teal palette, refine global
+information density and the PQC view, and preserve existing cryptographic data,
+status meaning, proof downloads, histories and consensus/transaction behavior.
+
+The current eth2030.com neutral-violet palette is applied globally, including
+light/dark surfaces, restrained semantic badges, accessible controls and the
+header/search/wordmark. The PQC hero includes actual service readiness and
+process counters above the inventory. Reader theme preferences are preserved;
+auto resolves both system palettes and denied storage does not break paint.
+Seven shipped-script behavior regressions pass. Isolated preview uses a copy
+of a previously verified closed explorer backup, never a live signer/database.
+
+The real preview shows the unchanged57 canonical aggregate blocks,2 inline
+blocks and144 PQ transactions using the site's exact neutral-violet palette.
+Global typography, borders and controls are refined; actual proof-byte grouping
+is readable and service telemetry is visible in the first viewport. Theme
+selection now returns keyboard focus to the actual interactive toggle. The
+seven behavior tests are added to hosted checks; full Go race/vet/staticcheck
+and unchanged API generation pass.
+
+Desktop1440px and mobile390px inspection covers home, PQC, exact block evidence,
+slot, transaction and validator routes; all six have no document overflow.
+Search resolves slot363, mobile navigation opens/closes, and light/dark/system
+preferences plus keyboard focus work in the actual browser. Homepage first paint
+now uses the configured epoch length rather than a hardcoded32; a regression
+covers8/32/64 without changing protocol data or any existing expected root.
+Full normal/race suites, affected rendering race tests, vet, staticcheck, API
+generation and all7 theme behavior tests pass. Both retained networks remain
+execution-verified with common finalized roots before the image build.
+
+Native production source edc7826c (image5fbd38ef) is deployed on both preserved
+networks. Complete107-file and385-file closed SQLite/Pebble backups pass exact
+inventory and integrity checks; all10/9 other services retain container IDs and
+start times. Both unchanged public audits pass all288 transaction pages, original
+headers/claims/wire/proofs/roots and three EL peer mappings. Canonical aggregate
+counts remain57/67; independent inline count remains2. Thirty-five build/deploy
+health samples pass, and both chains advance with verified execution and common
+finalized roots. Production dark/light/mobile screenshots and scoped verification
+receipts are retained in docs/evidence/explorer-design. Hosted final-head checks
+and English PR/ordinary merge are the remaining delivery gate on GitHub.
