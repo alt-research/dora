@@ -285,3 +285,8 @@ remain GitHub delivery gates; do not claim full original8288 protocol completion
 Latest empty-block execution/header exports pass. Empty receipts without DXTX
 still return explicit400 instead of an empty array; this remaining export
 limitation is recorded separately from the retained nonempty workload.
+
+Additional288 receipt/870 frame comparison passes payer, sender and execution
+results. JSON names and top-level recipient differ: private EL reports null,
+while Dora retains its preexisting normalized sender representation. Record
+this contract difference explicitly; do not claim byte-for-byte receipt RPC parity.

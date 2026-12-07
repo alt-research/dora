@@ -223,3 +223,7 @@ EL 中已有 EIP-8504 dependency wrapper 的编码、txpool 内存/替换/过期
 ### 空块导出的剩余能力限制
 
 另抽查两网实时最新的无交易区块：header JSON、执行区块 JSON/RLP 均为 200，私有 header/wire 导出可处理空交易列表。但没有 DXTX 的空块，`receipts-json` 仍返回明确的 400 execution data not available，而非空数组；这是尚未改善的导出体验限制，不能把固定非空工作负载的 22/22 结果扩展为所有空块下载都通过。完整原始响应范围见 `latest-empty-block-download-scope.json`。本轮不填造收据或缺失索引。
+
+### Frame 收据 JSON 的现有表示差异
+
+补充比较全部 288 笔规范收据的 payer 及 870 个 frame 的 status/execution gas/state gas，均与 EL 相同，from 也相同。私有 EL RPC 命名为 `frameResults`，Dora 导出命名为 `frameReceipts` 并带重建的 frame 日志；不是逐字节 RPC 转发。另有 288 处 `to` 表示差异：当前私有 EL 把 Frame 交易的顶层 to 返回 null，Dora 读取已归一化的 sender 地址。Dora 源码已有“Frame 的 to 是 sender”的解释；这里明确记录两端不一致，不把它冒称为 RPC 完全相同，也不擅自更改本链语义或历史数据。后续需要决定并统一独立 profile 的 RPC/导出契约。见 `frame-receipt-field-comparison.json`。
