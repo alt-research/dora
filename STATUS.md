@@ -89,5 +89,8 @@ get_previous_epoch define a saturated zero boundary, not a previous epoch-1.
 Parent-based precalculation now leaves genesis-state statistics intact and
 continues normal positive-epoch handling. A deterministic regression reproduces
 the exact live error before the guard; unchanged fixture roots and all prior
-PQ/Heze/FOCIL implementations are preserved. Full checks and runtime upgrade
-remain in progress.
+PQ/Heze/FOCIL implementations are preserved. Full uncached normal/race suites, vet, native build, production UI build,
+staticcheck@latest and unchanged API-doc generation pass. The actual source
+image is deployed on the independent128-validator PQ network after a complete
+SQLite/Pebble backup. Hosted exact-head checks and final full transaction
+inventory remain required.

@@ -28,6 +28,9 @@
 
 ## Independent PQ genesis epoch-zero precalculation
 
-- [ ] Reproduce the live nonexistent zero-root parent lookup at epoch zero.
-- [ ] Preserve genesis-derived statistics and positive-epoch cached duties.
+- [x] Reproduce the live nonexistent zero-root parent lookup at epoch zero.
+- [x] Preserve genesis-derived statistics and positive-epoch cached duties.
 - [ ] Run unchanged unit/race/build checks and publish an English PR after CI.
+
+- [x] Pass uncached full normal/race Go suites, vet, native build, exact CI staticcheck@latest and unchanged API-doc generation; build real production UI and source Docker image.
+- [x] Deploy the fixed image on the independent128-validator PQ network after preserving complete explorer SQLite/Pebble data; final transaction inventory is audited separately by the campaign.
