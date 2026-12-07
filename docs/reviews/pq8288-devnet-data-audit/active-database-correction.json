@@ -1,0 +1,22 @@
+{
+  "time": 1796639446,
+  "backup": "/Users/fy/Projects/.eth2030-pq-full-20261206-b/backups/dora-data-audit-1796639430955656000",
+  "active_configured_file": "/data/explorer-v2.sqlite",
+  "databases": [
+    {
+      "file": "explorer-v2.sqlite",
+      "integrity": "ok",
+      "distinct_transactions": 144,
+      "transaction_rows": 144
+    },
+    {
+      "file": "explorer.sqlite",
+      "integrity": "ok",
+      "distinct_transactions": 137,
+      "transaction_rows": 147
+    }
+  ],
+  "live_same_guest_active_count": 144,
+  "live_same_guest_legacy_count": 137,
+  "previous_137_row_scope": "Unused retained explorer.sqlite, not the running explorer-v2.sqlite database. Complete backup inventory included both."
+}

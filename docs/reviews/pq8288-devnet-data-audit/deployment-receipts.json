@@ -1,0 +1,41 @@
+{
+  "receipts": [
+    {
+      "time": 1796639338,
+      "root": "/Users/fy/Projects/.eth2030-pq-service-20261207-a",
+      "backup": "/Users/fy/Projects/.eth2030-pq-service-20261207-a/backups/dora-data-audit-1796639332979948000",
+      "source": "d4ee230212d4008e8808c0aa0846a6adefec031f",
+      "image": {
+        "id": "sha256:89c7df58ede6fde5455cbe4e7ac0633cb79813afd17cd8a522ec4d311d576322",
+        "architecture": "arm64",
+        "source": "d4ee230212d4008e8808c0aa0846a6adefec031f"
+      },
+      "backup_files": 129,
+      "backup_bytes": 690513226,
+      "sqlite_integrity": "ok",
+      "distinct_historical_transactions": 144,
+      "other_services_unchanged": true,
+      "other_service_count": 10
+    },
+    {
+      "time": 1796639446,
+      "root": "/Users/fy/Projects/.eth2030-pq-full-20261206-b",
+      "backup": "/Users/fy/Projects/.eth2030-pq-full-20261206-b/backups/dora-data-audit-1796639430955656000",
+      "source": "d4ee230212d4008e8808c0aa0846a6adefec031f",
+      "image": {
+        "id": "sha256:89c7df58ede6fde5455cbe4e7ac0633cb79813afd17cd8a522ec4d311d576322",
+        "architecture": "arm64",
+        "source": "d4ee230212d4008e8808c0aa0846a6adefec031f"
+      },
+      "backup_files": 386,
+      "backup_bytes": 3117023787,
+      "sqlite_integrity": "ok",
+      "distinct_historical_transactions": 137,
+      "frozen_workload_transactions": 144,
+      "preexisting_sql_missing_workload_transactions": 7,
+      "other_services_unchanged": true,
+      "other_service_count": 9
+    }
+  ],
+  "database_scope_correction": "For the retained network, distinct_historical_transactions=137 in the original receipt measured the unused explorer.sqlite. The configured active explorer-v2.sqlite has144 rows and passes independent integrity verification. See active-database-correction.json. Both files are backed up unchanged."
+}

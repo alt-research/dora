@@ -1,0 +1,141 @@
+[
+  {
+    "slot": 1,
+    "validator_preregistrations": [],
+    "builder_preregistrations": [],
+    "builders": 0
+  },
+  {
+    "slot": 3,
+    "validator_preregistrations": [
+      {
+        "pubkey": "0x4f1a1777f70deb6ed9c9f8824dab4314f91f20eedff3aaf8ebc6e0ee57665099",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "vrf_root": "0xf8fac69998a6333dc2d5fdd6082faaef110e9cc3f279e2eba88cb98fdf956f82",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builder_preregistrations": [
+      {
+        "pubkey": "0xe1e189520ac0de18ca40f67768d731adb5e1a7973f992cc5ae163adfca418e23",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builders": 0
+  },
+  {
+    "slot": 4,
+    "validator_preregistrations": [
+      {
+        "pubkey": "0x4f1a1777f70deb6ed9c9f8824dab4314f91f20eedff3aaf8ebc6e0ee57665099",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "vrf_root": "0xf8fac69998a6333dc2d5fdd6082faaef110e9cc3f279e2eba88cb98fdf956f82",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builder_preregistrations": [
+      {
+        "pubkey": "0xe1e189520ac0de18ca40f67768d731adb5e1a7973f992cc5ae163adfca418e23",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builders": 0
+  },
+  {
+    "slot": 5,
+    "validator_preregistrations": [
+      {
+        "pubkey": "0x4f1a1777f70deb6ed9c9f8824dab4314f91f20eedff3aaf8ebc6e0ee57665099",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "vrf_root": "0xf8fac69998a6333dc2d5fdd6082faaef110e9cc3f279e2eba88cb98fdf956f82",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builder_preregistrations": [
+      {
+        "pubkey": "0xe1e189520ac0de18ca40f67768d731adb5e1a7973f992cc5ae163adfca418e23",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builders": 0
+  },
+  {
+    "slot": 6,
+    "validator_preregistrations": [
+      {
+        "pubkey": "0x4f1a1777f70deb6ed9c9f8824dab4314f91f20eedff3aaf8ebc6e0ee57665099",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "vrf_root": "0xf8fac69998a6333dc2d5fdd6082faaef110e9cc3f279e2eba88cb98fdf956f82",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builder_preregistrations": [
+      {
+        "pubkey": "0xe1e189520ac0de18ca40f67768d731adb5e1a7973f992cc5ae163adfca418e23",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builders": 0
+  },
+  {
+    "slot": 8,
+    "validator_preregistrations": [
+      {
+        "pubkey": "0x4f1a1777f70deb6ed9c9f8824dab4314f91f20eedff3aaf8ebc6e0ee57665099",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "vrf_root": "0xf8fac69998a6333dc2d5fdd6082faaef110e9cc3f279e2eba88cb98fdf956f82",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builder_preregistrations": [
+      {
+        "pubkey": "0xe1e189520ac0de18ca40f67768d731adb5e1a7973f992cc5ae163adfca418e23",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builders": 0
+  },
+  {
+    "slot": 16,
+    "validator_preregistrations": [
+      {
+        "pubkey": "0x4f1a1777f70deb6ed9c9f8824dab4314f91f20eedff3aaf8ebc6e0ee57665099",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "vrf_root": "0xf8fac69998a6333dc2d5fdd6082faaef110e9cc3f279e2eba88cb98fdf956f82",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builder_preregistrations": [
+      {
+        "pubkey": "0xe1e189520ac0de18ca40f67768d731adb5e1a7973f992cc5ae163adfca418e23",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builders": 0
+  },
+  {
+    "slot": 24,
+    "validator_preregistrations": [
+      {
+        "pubkey": "0x4f1a1777f70deb6ed9c9f8824dab4314f91f20eedff3aaf8ebc6e0ee57665099",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "vrf_root": "0xf8fac69998a6333dc2d5fdd6082faaef110e9cc3f279e2eba88cb98fdf956f82",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builder_preregistrations": [
+      {
+        "pubkey": "0xe1e189520ac0de18ca40f67768d731adb5e1a7973f992cc5ae163adfca418e23",
+        "withdrawal_credentials": "0x01000000000000000000000000000000000000000000000000000000000000ee",
+        "expiry_epoch": "8"
+      }
+    ],
+    "builders": 0
+  }
+]

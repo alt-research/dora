@@ -21,3 +21,6 @@ dora.pid
 
 # Local browser acceptance artifacts
 /output/playwright/
+
+# Python read-only audit bytecode
+/tools/__pycache__/
