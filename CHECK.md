@@ -52,8 +52,8 @@ Base: merged eth2030/5cb90fbe (includes genesis epoch0 fix). Previous EL/devnet/
 
 ## 2026-12-07: ETH2030 explorer visual design
 
-- [ ] Match the site's deep-indigo, lavender and teal identity with a consistent global design system.
-- [ ] Refine navigation, typography, cards, badges, tables and PQC evidence layout while preserving all data and behavior.
-- [ ] Inspect homepage, PQC, block/transaction/validator pages in dark/light desktop and mobile, including search/menu/focus interactions.
+- [x] Match the current eth2030.com neutral-violet palette with a consistent global design system.
+- [x] Refine navigation, typography, cards, badges, tables and PQC evidence layout while preserving all data and behavior.
+- [x] Inspect homepage, PQC, block/transaction/validator pages in dark/light desktop and mobile, including search/menu/focus interactions.
 - [ ] Verify real builds, unchanged PQC evidence and live-chain health; back up explorer data before deployment.
 - [ ] Commit visual changes and validation, pass applicable CI and publish an English PR.

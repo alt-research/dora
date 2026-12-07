@@ -1,5 +1,9 @@
 {{ define "page" }}
   <div class="container mt-2" id="frontpage_container">
+    <section class="eth-page-heading" aria-labelledby="network-title">
+      <div><div class="pq-eyebrow">Execution &amp; consensus</div><h1 id="network-title">Network overview</h1></div>
+      <span class="eth-network-label">{{ .NetworkName }}</span>
+    </section>
     {{ template "networkOverview" . }}
     {{ if .PQEnabled }}<a href="/pqc" class="d-flex flex-wrap justify-content-between align-items-center gap-2 border border-primary rounded p-3 mt-3 text-decoration-none"><span><i class="fas fa-shield-halved me-2"></i><strong>PQC / EIP-8288</strong><span class="text-body ms-2">Transaction signature aggregation · XMSS consensus · Public proof evidence</span></span><span>Explore PQC <i class="fas fa-arrow-right ms-1"></i></span></a>{{ end }}
     

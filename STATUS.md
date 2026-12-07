@@ -198,3 +198,13 @@ is readable and service telemetry is visible in the first viewport. Theme
 selection now returns keyboard focus to the actual interactive toggle. The
 seven behavior tests are added to hosted checks; full Go race/vet/staticcheck
 and unchanged API generation pass.
+
+Desktop1440px and mobile390px inspection covers home, PQC, exact block evidence,
+slot, transaction and validator routes; all six have no document overflow.
+Search resolves slot363, mobile navigation opens/closes, and light/dark/system
+preferences plus keyboard focus work in the actual browser. Homepage first paint
+now uses the configured epoch length rather than a hardcoded32; a regression
+covers8/32/64 without changing protocol data or any existing expected root.
+Full normal/race suites, affected rendering race tests, vet, staticcheck, API
+generation and all7 theme behavior tests pass. Both retained networks remain
+execution-verified with common finalized roots before the image build.

@@ -1,11 +1,11 @@
 {{ define "networkOverview" }}
   <div style="position:relative" class="card mt-3 index-stats">
     <div style="position:absolute; border-bottom-left-radius: 0; border-bottom-right-radius: 0; font-size:.70rem; height:.8rem;" class="progress w-100" data-placement="bottom" title="This epoch is {{ formatFloat .CurrentEpochProgress 0 }}% complete" data-bind="attr: {title: 'This epoch is ' + $root.formatFloat(cur_epoch_prog(), 0) + '% complete'}">
-      <div style="width:{{ formatFloat .CurrentEpochProgress 0 }}%; padding: 0.3rem;" class="progress-bar bg-secondary" role="progressbar" :aria-valuenow="scheduledCount" aria-valuemin="0" aria-valuemax="32" data-bind="attr: {style: 'padding: 0.3rem;'}, style: {width: $root.formatFloat(cur_epoch_prog(), 0)+'%'}">
+      <div style="width:{{ formatFloat .CurrentEpochProgress 0 }}%; padding: 0.3rem;" class="progress-bar bg-secondary" role="progressbar" aria-valuenow="{{ formatFloat .CurrentEpochProgress 0 }}" aria-valuemin="0" aria-valuemax="100" data-bind="attr: {style: 'padding: 0.3rem;', 'aria-valuenow': $root.formatFloat(cur_epoch_prog(), 0)}, style: {width: $root.formatFloat(cur_epoch_prog(), 0)+'%'}">
         {{- /**/ -}}
         <span data-bind="text: cur_scheduled() > 0 ? cur_scheduled() + ' / ' + slots_per_epoch() + ' slots left in epoch ' + cur_epoch() : 'epoch ' + cur_epoch() + ' complete'">
           {{ if gt .CurrentScheduledCount 0 -}}
-            {{ .CurrentScheduledCount }} / 32 slots left in epoch {{ .CurrentEpoch }}
+            {{ .CurrentScheduledCount }} / {{ .SlotsPerEpoch }} slots left in epoch {{ .CurrentEpoch }}
           {{- else -}}
             epoch {{ .CurrentEpoch }} complete
           {{- end }}
