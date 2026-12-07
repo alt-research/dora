@@ -1,0 +1,26 @@
+{
+  "time": 1796643501,
+  "cause": "FileDB latched write failure after host ENOSPC; runtime explicitly required reopen",
+  "backup": "/Users/fy/Projects/.eth2030-pq-full-20261206-b/backups/el-disk-reopen-1796642241635234000",
+  "backup_method": "Stopped ELs, APFS clone with complete file and guard-link inventory equality; bounded16-thread byte hashing",
+  "inventory": [
+    {
+      "el": 1,
+      "files": 508317,
+      "inventory_sha256": "0b03e2b486ddecc925b7aef4612b2bc2c35ac23534748880095619aeb8f418cf"
+    },
+    {
+      "el": 2,
+      "files": 515574,
+      "inventory_sha256": "a6630799bf20070a6c8f159d325a7954c494b69ff00797975b3326bc6469926c"
+    },
+    {
+      "el": 3,
+      "files": 459991,
+      "inventory_sha256": "43aa847edb8314371c28c9f3655226775d3731a0525057de3c6c8197a6700956"
+    }
+  ],
+  "same_containers_and_bind_mounts": true,
+  "no_CL_VC_restart": true,
+  "no_genesis_key_history_or_root_changes": true
+}

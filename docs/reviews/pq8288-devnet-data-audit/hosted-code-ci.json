@@ -1,0 +1,7 @@
+{
+  "run": "https://github.com/jiayaoqijia/dora/actions/runs/47809101839",
+  "head": "c667098eeec9acf04ad874f2cb74634a02f51a14",
+  "conclusion": "success",
+  "jobs": 2,
+  "scope": "Complete hosted code, dependencies, API docs, vet, format, latest staticcheck, race tests, production UI and build on this exact code commit. Final documentation head and PR checks are separate gates."
+}

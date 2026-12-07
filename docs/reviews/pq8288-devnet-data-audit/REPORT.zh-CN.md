@@ -133,6 +133,18 @@ D03 的旧索引中仍保留 5 处 payload flags 与当前 EL 映射不同的历
 
 初始两网各 523 请求；扩大到按实际 XMSS key 查询、有效参数、全部真实 keyset 分页后，最终分别 817 和 811 请求。修复后没有 transport、invalid JSON、模板错误或 500；剩余非 200 均有明确的缺参数、关闭功能或不存在数据含义。浏览器 20 个页面类别和 slot/validator/transaction tabs 未发现 JS error 或失败懒加载。
 
+## 保留实现与真实节点接入的边界
+
+EL 中已有 EIP-8504 dependency wrapper 的编码、txpool 内存/替换/过期记账，以及 `pkg/txpool/stark`、`pkg/p2p/gossip` 中的通用聚合/传播组件；这些实现全部保留。“未完成”指选定私有 8288 native 路径尚未把准确 claims 的 wrapper、保留证明覆盖、peer 与实际 builder 接通，不是声称仓库完全没有 wrapper 或 STARK 代码。当前运行路径的直接证据是 [AggregateTransactions](https://github.com/alt-research/eth2030/blob/98ec972c65c54f8245afbd92ad01f800279d61cc/pkg/core/pq8288/builder.go#L64) 仍对选中的完整签名执行 `Prove(ctx, nil, signatures, nil)`。
+
+## 保留目录启动与备份成本
+
+前轮在 native volume 上验收的 18.473s observer / 15.248s cold resume 结论保留其原有存储范围。当前新主网络使用 native EL volumes；另一套保留网络的 EL 仍挂载主机目录。故障后重新打开这些目录时，进程已启动但 RPC 长时间尚未就绪，不能把进程 running 写成启动完成。
+
+第一个保留 EL 本次完整库存包含 508,316 个文件，第二个为 515,573；源码 [FileDB.loadIndex](https://github.com/alt-research/eth2030/blob/98ec972c65c54f8245afbd92ad01f800279d61cc/pkg/core/rawdb/filedb_layout.go#L174) 仍要枚举整个目录。本次还通过 guest `/proc` 观察到 EL 持有 `wal-v2` 与 `mpt-history-node` 文件，说明等待包含真实 WAL 恢复；三个待恢复 WAL 分别约 84/87/31 MiB。通过 VirtioFS 的完整启动、WAL 恢复、clone 与逐文件校验成本都必须分别计时，不能把备份时长混作启动时长，也不能把 native-volume 成绩套用到旧主机挂载。并行审计/备份会产生资源竞争，这些观测不是隔离的启动基准。
+
+后续应先把这套旧存储按有完整数据/guard-link/签名历史校验的流程迁移到 native volume，或实现可验证、具备 WAL/crash 原子性约束的持久 metadata index；任何优化必须保留损坏、删除、部分写入、legacy alias 与根值检查，不可跳过恢复校验。本轮只做原库恢复，不用未经验证的临时索引替换数据库。
+
 ## 性能目标尚未达成
 
 | 规范 aggregate 数据 | 主网 | 保留网络 |
@@ -146,8 +158,8 @@ D03 的旧索引中仍保留 5 处 payload flags 与当前 EL 映射不同的历
 
 ## 后续开发顺序
 
-1. 完成本轮 Dora 修复的最终 CI 与普通 PR 合并，保留所有 source-bound 密码学和数据证据。
-2. 补齐私有版本 mempool wrapper codec/admission、真实 tx/hash 引用解析、准确 claims、本地验签与覆盖证明持有；没有覆盖不得剥离。
+1. 完成本轮 Dora 修复的最终 CI 与普通 PR 合并；先核对宿主/VM 容量与备份策略并运行实时 EL/CL 健康门槛，保留所有 source-bound 密码学和数据证据。
+2. 将仍使用主机挂载的旧保留 EL 存储单独迁移/优化并记录 RPC readiness 时长；其原始库和 guard-link 必须完整备份。随后补齐私有版本 mempool wrapper codec/admission、真实 tx/hash 引用解析、准确 claims、本地验签与覆盖证明持有；没有覆盖不得剥离。
 3. 接入 peer 状态、实际传播、每秒调度、expiry/reorg 裁剪、merge/prune 与 builder 对保留聚合的消费，再验证 FOCIL 组合。
 4. 用另一轮明确保留新工作负载/nonce 预算的独立网络验收新聚合，不复用或重建现有签名历史；当前历史验证不冒充新的链上 proving campaign。
 5. 加入 eligible-validator exit、真实 builder 入金/退出等生命周期案例；分别报告预登记、激活、过期、退出，而非仅检查请求字节。
