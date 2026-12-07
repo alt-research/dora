@@ -3,6 +3,7 @@ package models
 import (
 	"time"
 
+	"github.com/ethpandaops/dora/pqc"
 	"github.com/ethpandaops/dora/utils"
 )
 
@@ -41,11 +42,14 @@ type TransactionPageDataBlock struct {
 
 // TransactionPageData is a struct to hold info for the transaction page
 type TransactionPageData struct {
-	TxHash      []byte `json:"tx_hash" ssz-size:"32"`
-	TxNotFound  bool   `json:"tx_not_found"`
-	TxMultiple  bool   `json:"tx_multiple"`  // If there are multiple versions (due to reorg)
-	TxOrphaned  bool   `json:"tx_orphaned"`  // If the tx is from an orphaned block
-	TxFinalized bool   `json:"tx_finalized"` // If the tx is in a finalized block
+	PQ                 *pqc.Transaction `json:"pq,omitempty" ssz-type:"optional"`
+	PQBlockStatus      string           `json:"pq_block_status"`
+	PQCommitmentStatus string           `json:"pq_commitment_status"`
+	TxHash             []byte           `json:"tx_hash" ssz-size:"32"`
+	TxNotFound         bool             `json:"tx_not_found"`
+	TxMultiple         bool             `json:"tx_multiple"`  // If there are multiple versions (due to reorg)
+	TxOrphaned         bool             `json:"tx_orphaned"`  // If the tx is from an orphaned block
+	TxFinalized        bool             `json:"tx_finalized"` // If the tx is in a finalized block
 
 	// View mode
 	ViewMode   TransactionViewMode `json:"view_mode"`   // full/partial/none

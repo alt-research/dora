@@ -43,6 +43,7 @@ type Declaration struct {
 }
 
 type Transaction struct {
+	Index        uint64         `json:"index"`
 	Hash         string         `json:"hash"`
 	WireBytes    uint64         `json:"wire_bytes"`
 	FrameCount   uint64         `json:"frame_count"`
@@ -88,7 +89,7 @@ func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
 	missing := map[pair]bool{}
 	allDeclarations := []*Declaration{}
 	totalWire := uint64(0)
-	for _, raw := range wires {
+	for index, raw := range wires {
 		totalWire += uint64(len(raw))
 		if totalWire > maxWireBytes {
 			a.Error = "Transaction wire exceeds the supported block display budget"
@@ -101,6 +102,7 @@ func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
 		if tx == nil {
 			continue
 		}
+		tx.Index = uint64(index)
 		if len(tx.Declarations) > 0 {
 			a.PQTransactionCount++
 		}

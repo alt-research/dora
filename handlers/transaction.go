@@ -205,6 +205,7 @@ func buildTransactionPageData(ctx context.Context, txHash []byte, tabView string
 // finalizeTransactionPage does the work that depends on the whole page being built,
 // whichever source it came from.
 func finalizeTransactionPage(ctx context.Context, pageData *models.TransactionPageData) {
+	attachTransactionPQ(ctx, pageData)
 	// Naming what each frame calls costs a signature lookup, so it is done for the tab
 	// that shows the calls rather than on every view of the transaction.
 	if pageData.TabView == "frames" && len(pageData.Frames) > 0 {

@@ -1,0 +1,52 @@
+package services
+
+import (
+	"testing"
+
+	"github.com/ethpandaops/dora/pqc"
+	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
+	pqs "github.com/ethpandaops/go-eth2-client/spec/pq"
+)
+
+func TestPQBlockSeparatesParentRequestsCurrentPayloadAndConsensus(t *testing.T) {
+	parent := &all.ExecutionRequests{ValidatorPreregistrations: []*pqs.ValidatorPreregistrationRequest{{PublicKey: pqs.XMSSPubKey{1}, VRFRoot: phase0.Root{3}}}}
+	current := &all.ExecutionRequests{BuilderPreregistrations: []*pqs.BuilderPreregistrationRequest{{PublicKey: pqs.XMSSPubKey{2}}}, VoluntaryExits: []*pqs.VoluntaryExitRequest{{PublicKey: pqs.XMSSPubKey{4}}}}
+	b := &CombinedBlockResponse{Root: phase0.Root{5}, Orphaned: true, Block: &all.SignedBeaconBlock{Version: spec.DataVersionPQ, Message: &all.BeaconBlock{Slot: 123, ProposerIndex: 7, Body: &all.BeaconBlockBody{ParentExecutionRequests: parent, AttestationProof: []byte{8, 9}}}}}
+	unavailable := PQBlockFromResponse(b, pqc.PrivateProfile)
+	if unavailable.PayloadAvailable || unavailable.Aggregation != nil || unavailable.Consensus == nil || unavailable.Consensus.AttestationProofBytes != 2 || unavailable.ParentRequestCount != 1 || !unavailable.Orphaned {
+		t.Fatalf("late envelope: %+v", unavailable)
+	}
+	b.Payload = &all.SignedExecutionPayloadEnvelope{Message: &all.ExecutionPayloadEnvelope{Payload: &all.ExecutionPayload{Version: spec.DataVersionPQ, BlockNumber: 10, BlockHash: phase0.Hash32{6}}, ExecutionRequests: current}}
+	available := PQBlockFromResponse(b, pqc.PrivateProfile)
+	if !available.PayloadAvailable || available.Slot != 123 || available.ExecutionNumber != 10 || available.Aggregation.Status != "no_dependencies" {
+		t.Fatalf("late envelope not repaired: %+v", available)
+	}
+	if available.RequestCount != 2 || available.ParentRequestCount != 1 || len(available.Requests) != 2 || available.ParentRequests[0].Key == available.Requests[0].Key {
+		t.Fatalf("request provenance lost: %+v", available)
+	}
+	if available.Consensus.SignatureBytes != 2404 || available.Consensus.LeafIndex != 0 || available.Commitments != nil {
+		t.Fatalf("invented signature verification: %+v", available.Consensus)
+	}
+	unknown := PQBlockFromResponse(b, "new-profile")
+	if unknown.Aggregation.Status != "unsupported" {
+		t.Fatal("unknown profile guessed")
+	}
+}
+
+func TestPQUnavailableResponsesAndBoundedPublicRequestRows(t *testing.T) {
+	for _, b := range []*CombinedBlockResponse{nil, {}, {Block: &all.SignedBeaconBlock{}}} {
+		if out := PQBlockFromResponse(b, pqc.PrivateProfile); out.Error == "" || out.PayloadAvailable {
+			t.Fatalf("missing data: %+v", out)
+		}
+	}
+	requests := &all.ExecutionRequests{}
+	for i := 0; i < 140; i++ {
+		requests.VoluntaryExits = append(requests.VoluntaryExits, &pqs.VoluntaryExitRequest{PublicKey: pqs.XMSSPubKey{byte(i)}})
+	}
+	rows, count := publicPQRequests(requests)
+	if len(rows) != 128 || count != 140 {
+		t.Fatalf("unbounded requests: %d/%d", len(rows), count)
+	}
+}

@@ -6,6 +6,7 @@ import (
 
 // IndexPageData is a struct to hold info for the main web page
 type IndexPageData struct {
+	PQEnabled               bool      `json:"pq_enabled"`
 	NetworkName             string    `json:"netname"`
 	DepositContract         string    `json:"depaddr"`
 	ShowSyncingMessage      bool      `json:"show_sync"`

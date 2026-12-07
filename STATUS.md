@@ -112,3 +112,22 @@ proof and a complete-inline block. It independently reconstructs the unchanged
 25-field private header, exact claims and shared full/stripped transaction IDs.
 Missing proof, malformed/unsupported wire, corruption and bounded presentation
 rows are explicit; this model never claims to replace EL cryptographic validation.
+
+The independent explorer views are implemented: homepage/navigation entry, a
+bounded canonical payload inventory, detailed block evidence and transaction
+inclusion links. Real profile-specific claims, exact retained wire/proof
+downloads and independent25-field header/transaction-root bindings remain
+separate from CL XMSS/VRF/attestation evidence and EIP-8025 verification.
+Current and parent PQ lifecycle requests are labeled separately. Optional
+authenticated readiness GET telemetry checks the configured SDK/worker identity
+and distinguishes process counters from chain history; no secret enters public
+models. Targeted race, malformed/missing/corrupt evidence, template escaping,
+request provenance, bounded parallel reads and read-only HTTP telemetry tests
+pass. Production UI builds; final full checks and real retained-network browser
+acceptance are in progress. No SQL/schema or consensus changes are introduced.
+
+The full uncached Go race suite, vet, exact CI staticcheck@latest and unchanged
+API generation pass. Readiness telemetry is implemented and guarded by bounded
+server-only credentials, exact identity checks and redirect refusal. All source
+changes remain read-only with respect to chain/SQL/history data. Native image
+and actual browser acceptance are the next gate.

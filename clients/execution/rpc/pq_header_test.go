@@ -1,0 +1,60 @@
+package rpc
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/sirupsen/logrus"
+)
+
+func TestPQHeaderRPCUsesExactHashAndPreservesPrivateFields(t *testing.T) {
+	hash := common.HexToHash("0x123")
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage   `json:"id"`
+			Method string            `json:"method"`
+			Params []json.RawMessage `json:"params"`
+		}
+		if e := json.NewDecoder(r.Body).Decode(&req); e != nil {
+			t.Error(e)
+			return
+		}
+		if req.Method != "eth_getBlockByHash" || len(req.Params) != 2 || string(req.Params[0]) != `"`+hash.Hex()+`"` || string(req.Params[1]) != "false" {
+			t.Errorf("unsafe header lookup: %+v", req)
+		}
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		result := json.RawMessage(`{"dependencyProofHash":"0xabc","blockDepsHash":"0xdef"}`)
+		if calls > 1 {
+			result = json.RawMessage(`null`)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	defer server.Close()
+	client, e := NewExecutionClient("test", server.URL, nil, nil, logrus.New())
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = client.Initialize(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	raw, e := client.GetPQHeaderJSON(context.Background(), hash)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var fields map[string]string
+	if e = json.Unmarshal(raw, &fields); e != nil || fields["blockDepsHash"] != "0xdef" || fields["dependencyProofHash"] != "0xabc" {
+		t.Fatalf("private fields lost: %s / %v", raw, e)
+	}
+	if _, e = client.GetPQHeaderJSON(context.Background(), hash); e == nil {
+		t.Fatal("null header accepted")
+	}
+	if _, e = (&ExecutionClient{}).GetPQHeaderJSON(context.Background(), hash); e == nil {
+		t.Fatal("uninitialized client accepted")
+	}
+}

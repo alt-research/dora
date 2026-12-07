@@ -1,0 +1,132 @@
+package services
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethpandaops/dora/pqc"
+	"github.com/ethpandaops/go-eth2-client/spec"
+	"github.com/ethpandaops/go-eth2-client/spec/all"
+	"github.com/ethpandaops/go-eth2-client/spec/phase0"
+)
+
+// AnalyzePQBlock reads retained public payload material. A missing payload or
+// unsupported profile is represented explicitly and can be retried later.
+func (bs *ChainService) AnalyzePQBlock(ctx context.Context, root phase0.Root) *pqc.Block {
+	profile := ""
+	if specs := bs.GetChainState().GetSpecs(); specs != nil {
+		profile = specs.ConsensusProfile
+	}
+	b, err := bs.GetSlotDetailsByBlockroot(ctx, root)
+	if err != nil || b == nil {
+		return &pqc.Block{Root: fmt.Sprintf("0x%x", root[:]), Profile: profile, Error: "Retained beacon block is unavailable"}
+	}
+	out := PQBlockFromResponse(b, profile)
+	finalized, _ := bs.GetFinalizedEpoch()
+	out.Finalized = !out.Orphaned && bs.GetChainState().EpochOfSlot(phase0.Slot(out.Slot)) < finalized
+	if out.Aggregation == nil || !out.Aggregation.Supported || !out.PayloadAvailable {
+		return out
+	}
+	out.Commitments = &pqc.Commitments{Status: "unavailable", Error: "No configured execution client supplied the complete header"}
+	wires := payloadWires(b.Payload.Message.Payload)
+	var bid common.Hash
+	if body := b.Block.Message.Body; body != nil && body.SignedExecutionPayloadBid != nil && body.SignedExecutionPayloadBid.Message != nil {
+		bid = common.Hash(body.SignedExecutionPayloadBid.Message.BlockHash)
+	}
+	clients := bs.GetExecutionClients()
+	for i, client := range clients {
+		if i >= 2 || ctx.Err() != nil {
+			break
+		}
+		callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		raw, e := client.GetRPCClient().GetPQHeaderJSON(callCtx, common.HexToHash(out.ExecutionHash))
+		cancel()
+		if e != nil {
+			continue
+		}
+		out.Commitments = pqc.BindHeader(raw, common.HexToHash(out.ExecutionHash), bid, wires, out.Aggregation)
+		out.Commitments.Source = client.GetName()
+		break
+	}
+	return out
+}
+
+func payloadWires(payload *all.ExecutionPayload) [][]byte {
+	wires := make([][]byte, len(payload.Transactions))
+	for i, raw := range payload.Transactions {
+		wires[i] = raw
+	}
+	return wires
+}
+
+// PQBlockFromResponse keeps CL signatures and EL dependency proofs separate and
+// labels parent requests separately from requests emitted by this payload.
+func PQBlockFromResponse(b *CombinedBlockResponse, profile string) *pqc.Block {
+	out := &pqc.Block{Profile: profile, Requests: []*pqc.Request{}, ParentRequests: []*pqc.Request{}}
+	if b == nil {
+		out.Error = "Beacon block is unavailable"
+		return out
+	}
+	out.Root = fmt.Sprintf("0x%x", b.Root[:])
+	out.Orphaned = b.Orphaned
+	if b.Header != nil && b.Header.Message != nil {
+		out.Slot = uint64(b.Header.Message.Slot)
+	}
+	if b.Block == nil || b.Block.Message == nil || b.Block.Message.Body == nil {
+		out.Error = "Beacon block body is unavailable"
+		return out
+	}
+	out.Slot = uint64(b.Block.Message.Slot)
+	body := b.Block.Message.Body
+	if b.Block.Version == spec.DataVersionPQ {
+		sig := b.Block.XMSSSignature
+		out.Consensus = &pqc.Consensus{Proposer: uint64(b.Block.Message.ProposerIndex), SignatureBytes: uint64(len(sig)), SignatureHash: crypto.Keccak256Hash(sig[:]).Hex(), LeafIndex: uint64(sig.LeafIndex()), VRFLeaf: fmt.Sprintf("0x%x", body.VRFReveal[0][:]), VRFProofBytes: uint64(len(body.VRFReveal) * 32), AttestationProofBytes: uint64(len(body.AttestationProof)), AttestationProofHash: crypto.Keccak256Hash(body.AttestationProof).Hex(), Attestations: uint64(len(body.Attestations))}
+		out.ParentRequests, out.ParentRequestCount = publicPQRequests(body.ParentExecutionRequests)
+	}
+	if b.Payload == nil || b.Payload.Message == nil || b.Payload.Message.Payload == nil {
+		out.Error = "Execution payload envelope is unavailable; retry after it arrives"
+		return out
+	}
+	payload := b.Payload.Message.Payload
+	out.PayloadAvailable = true
+	out.ExecutionHash = common.Hash(payload.BlockHash).Hex()
+	out.ExecutionNumber = payload.BlockNumber
+	out.Aggregation = pqc.Analyze(profile, payloadWires(payload), payload.DependencyProof)
+	out.Requests, out.RequestCount = publicPQRequests(b.Payload.Message.ExecutionRequests)
+	out.RequestsLimited = out.RequestCount > uint64(len(out.Requests)) || out.ParentRequestCount > uint64(len(out.ParentRequests))
+	return out
+}
+
+func publicPQRequests(r *all.ExecutionRequests) ([]*pqc.Request, uint64) {
+	rows := []*pqc.Request{}
+	if r == nil {
+		return rows, 0
+	}
+	count := uint64(len(r.ValidatorPreregistrations) + len(r.BuilderPreregistrations) + len(r.VoluntaryExits) + len(r.ValidatorPQRegistrations) + len(r.BuilderPQRegistrations))
+	add := func(v *pqc.Request) {
+		if len(rows) < 128 {
+			rows = append(rows, v)
+		}
+	}
+	for _, v := range r.ValidatorPreregistrations {
+		if v != nil {
+			add(&pqc.Request{Type: "7 · Validator preregistration", Key: fmt.Sprintf("0x%x", v.PublicKey[:]), WithdrawalCredentials: fmt.Sprintf("0x%x", v.WithdrawalCredentials), VRFRoot: fmt.Sprintf("0x%x", v.VRFRoot[:])})
+		}
+	}
+	for _, v := range r.BuilderPreregistrations {
+		if v != nil {
+			add(&pqc.Request{Type: "8 · Builder preregistration", Key: fmt.Sprintf("0x%x", v.PublicKey[:]), WithdrawalCredentials: fmt.Sprintf("0x%x", v.WithdrawalCredentials)})
+		}
+	}
+	for _, v := range r.VoluntaryExits {
+		if v != nil {
+			add(&pqc.Request{Type: "9 · Voluntary exit request", Key: fmt.Sprintf("0x%x", v.PublicKey[:])})
+		}
+	}
+	// Older registration schemas remain counted but are not misdecoded as current
+	// preregistrations. They are retained in the original source JSON/downloads.
+	return rows, count
+}

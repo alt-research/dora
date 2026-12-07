@@ -122,6 +122,7 @@ func buildIndexPageData(ctx context.Context) (*models.IndexPageData, time.Durati
 
 	pageData := &models.IndexPageData{
 		NetworkName:           specs.ConfigName,
+		PQEnabled:             specs.ConsensusProfile == "pq8288-87000095-sighash-v1",
 		DepositContract:       common.Address(specs.DepositContractAddress).String(),
 		ShowSyncingMessage:    !isSynced,
 		SlotsPerEpoch:         specs.SlotsPerEpoch,
