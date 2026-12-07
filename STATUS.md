@@ -176,3 +176,9 @@ through the existing retained/EL path. Public evidence and run receipts are in
 docs/evidence/pqc-display. Desktop, mobile and dark-theme browser inspection
 covers the inventory, block material, consensus and lifecycle views. Final
 source checks and English PR delivery remain the GitHub merge gate.
+
+Visual iteration starts from merged eth2030/694f7adf in an isolated worktree.
+The user requests an explorer closer to the ETH2030 website and suitable for
+presentation. Use the site's actual indigo/lavender/teal palette, refine global
+information density and the PQC view, and preserve existing cryptographic data,
+status meaning, proof downloads, histories and consensus/transaction behavior.
