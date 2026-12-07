@@ -28,7 +28,7 @@ func SubmitBuilderExit(w http.ResponseWriter, r *http.Request) {
 	var pageTemplate = templates.GetTemplate(templateFiles...)
 
 	if !utils.Config.Frontend.ShowSubmitElRequests {
-		handlePageError(w, r, errors.New("submit el requests is not enabled"))
+		http.Error(w, "This action is disabled for this explorer.", http.StatusNotFound)
 		return
 	}
 

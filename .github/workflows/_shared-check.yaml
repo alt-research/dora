@@ -42,6 +42,9 @@ jobs:
     - name: Verify explorer theme behavior
       run: node --test tools/theme_behavior.test.cjs
 
+    - name: Verify read-only explorer audit
+      run: python3 -m unittest discover -s tools -p test_pqc_explorer_surface_audit.py
+
     - name: Verify dependencies
       run: go mod verify
 

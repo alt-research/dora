@@ -3,7 +3,6 @@ package handlers
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -51,20 +50,14 @@ func Validator(w http.ResponseWriter, r *http.Request) {
 	var validator *v1.Validator
 
 	vars := mux.Vars(r)
-	idxOrPubKey := strings.Replace(vars["idxOrPubKey"], "0x", "", -1)
-	validatorPubKey, err := hex.DecodeString(idxOrPubKey)
-	if err != nil || len(validatorPubKey) != 48 {
-		// search by index^
-		validatorIndex, err := strconv.ParseUint(vars["idxOrPubKey"], 10, 64)
-		if err == nil {
-			validator = services.GlobalBeaconService.GetValidatorByIndex(phase0.ValidatorIndex(validatorIndex), false)
+	chainState := services.GlobalBeaconService.GetChainState()
+	key, keyErr := utils.ParseValidatorPublicKey(vars["idxOrPubKey"], chainState.IsPqEnabled(chainState.CurrentEpoch()))
+	if keyErr == nil {
+		if index, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(key); found {
+			validator = services.GlobalBeaconService.GetValidatorByIndex(index, false)
 		}
-	} else {
-		// search by pubkey
-		validatorIndex, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(phase0.BLSPubKey(validatorPubKey))
-		if found {
-			validator = services.GlobalBeaconService.GetValidatorByIndex(validatorIndex, false)
-		}
+	} else if index, err := strconv.ParseUint(vars["idxOrPubKey"], 10, 64); err == nil {
+		validator = services.GlobalBeaconService.GetValidatorByIndex(phase0.ValidatorIndex(index), false)
 	}
 
 	if validator == nil {

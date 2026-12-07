@@ -225,3 +225,13 @@ independent check against the original8288 goals and every Dora page/data path,
 not a restatement of previous screenshot acceptance. Existing original refs
 remain untouched. Start with read-only live EL/CL/public pages, identify enabled
 and unsupported features separately, and test real defects before changes.
+
+Baseline read-only audits cover523 registered/parameterized GET requests per
+network, including all128 validator details/APIs and144 transaction pages. Both
+networks reproduce mixed JSON/HTML validator exports, padded XMSS API keys and
+real32-byte key lookup panic. Disabled actions return500; epoch0 contradicts
+its finalized checkpoint with an index-based justification verdict. Fixes retain
+all existing client pins, index keys, proofs, histories and expected roots;
+targeted race tests and key/disabled/template regressions pass. Native retained
+aggregate positive/corrupt/changed-claim verification and browser tab/data audits
+are in progress; do not promote these pending results to complete qualification.

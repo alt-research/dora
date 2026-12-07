@@ -33,7 +33,7 @@ func SubmitDeposit(w http.ResponseWriter, r *http.Request) {
 	var pageTemplate = templates.GetTemplate(submitDepositTemplateFiles...)
 
 	if !utils.Config.Frontend.ShowSubmitDeposit {
-		handlePageError(w, r, errors.New("submit deposit is not enabled"))
+		http.Error(w, "This action is disabled for this explorer.", http.StatusNotFound)
 		return
 	}
 

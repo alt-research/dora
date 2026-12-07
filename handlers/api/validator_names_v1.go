@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ethpandaops/dora/services"
+	"github.com/ethpandaops/dora/utils"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/sirupsen/logrus"
 )
@@ -139,6 +139,8 @@ func APIValidatorNamesV1(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	state := services.GlobalBeaconService.GetChainState()
+	pqEnabled := state.IsPqEnabled(state.CurrentEpoch())
 	var validatorNames []*APIValidatorNameInfo
 
 	// Process indices
@@ -151,7 +153,7 @@ func APIValidatorNamesV1(w http.ResponseWriter, r *http.Request) {
 
 		if validator != nil {
 			validatorInfo.Name = services.GlobalBeaconService.GetValidatorName(index)
-			validatorInfo.PublicKey = fmt.Sprintf("0x%x", validator.Validator.PublicKey[:])
+			validatorInfo.PublicKey = fmt.Sprintf("0x%x", utils.ValidatorPublicKeyBytes(validator.Validator.PublicKey, pqEnabled))
 		}
 
 		validatorNames = append(validatorNames, validatorInfo)
@@ -162,24 +164,16 @@ func APIValidatorNamesV1(w http.ResponseWriter, r *http.Request) {
 		// Remove 0x prefix if present
 		pubkeyStr = strings.TrimPrefix(pubkeyStr, "0x")
 
-		// Decode hex string
-		pubkeyBytes, err := hex.DecodeString(pubkeyStr)
-		if err != nil || len(pubkeyBytes) != 48 {
-			validatorNames = append(validatorNames, &APIValidatorNameInfo{
-				PublicKey: "0x" + pubkeyStr,
-				Found:     false,
-			})
+		pubkey, err := utils.ParseValidatorPublicKey(pubkeyStr, pqEnabled)
+		if err != nil {
+			validatorNames = append(validatorNames, &APIValidatorNameInfo{PublicKey: "0x" + pubkeyStr, Found: false})
 			continue
 		}
-
-		// Convert to BLS public key
-		var pubkey phase0.BLSPubKey
-		copy(pubkey[:], pubkeyBytes)
 
 		// Look up validator by public key
 		validatorIndex, found := services.GlobalBeaconService.GetValidatorIndexByPubkey(pubkey)
 		validatorInfo := &APIValidatorNameInfo{
-			PublicKey: fmt.Sprintf("0x%x", pubkeyBytes),
+			PublicKey: fmt.Sprintf("0x%x", utils.ValidatorPublicKeyBytes(pubkey, pqEnabled)),
 			Found:     found,
 		}
 
