@@ -1,0 +1,10 @@
+import json,pathlib,urllib.request,hashlib,time,concurrent.futures
+rows=[r for r in json.load(open('/tmp/dora-pq8288-list-payload-availability.json')) if not r['beacon_orphaned']]
+def check(r):
+ cl,dora=(49152,49080) if r['network']=='new' else (50152,50080);root=r['root'];q=urllib.request.Request(f'http://127.0.0.1:{cl}/eth/v2/beacon/blocks/'+root,headers={'Accept':'application/octet-stream'})
+ with urllib.request.urlopen(q,timeout=20) as response:wire=response.read();assert 'application/octet-stream' in response.headers['Content-Type']
+ exported=urllib.request.urlopen(f'http://127.0.0.1:{dora}/slot/'+root+'?download=block-ssz',timeout=20).read();assert exported==wire
+ return {'network':r['network'],'root':root,'wire_bytes':len(wire),'dora_lighthouse_ssz':'identical','sha256':hashlib.sha256(wire).hexdigest()}
+with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:records=list(pool.map(check,rows))
+assert len(records)==136
+r={'time':int(time.time()),'blocks':len(records),'scope':'Byte-for-byte comparison with the actual forked Lighthouse REST SSZ endpoint for69 primary plus67 retained beacon-canonical blocks.15 beacon-orphan bodies unavailable from current CL remain independently root/native-signature checked, not represented as CL SSZ parity.','records':records,'errors':[]};pathlib.Path('/tmp/dora-pq8288-cl-ssz-parity.json').write_text(json.dumps(r,indent=2)+'\n');print(json.dumps({k:v for k,v in r.items() if k!='records'}))

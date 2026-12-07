@@ -60,9 +60,9 @@ Base: merged eth2030/5cb90fbe (includes genesis epoch0 fix). Previous EL/devnet/
 
 ## 2026-12-07: Full independent PQC/8288 data audit
 
-- [ ] Reconstruct the original authorized private-genesis acceptance requirements and distinguish them from public EIP conformance.
-- [ ] Inventory every enabled explorer route and meaningful data/empty/error branch.
-- [ ] Cross-check all retained transaction, block, proof, validator, lifecycle, client and dashboard data against independent EL/CL reads on both networks.
-- [ ] Inspect real browser tabs, pagination, filters, downloads and dynamic summaries; record uncovered paths honestly.
-- [ ] Reproduce any defects, fix within scope with regressions, and preserve histories, roots and existing implementations.
-- [ ] Produce a detailed Chinese findings/requirements report with exact source pins and evidence, then build/test/commit all own changes.
+- [x] Reconstruct the original authorized private-genesis acceptance requirements and distinguish them from public EIP conformance.
+- [x] Inventory every enabled explorer route and meaningful data/empty/error branch.
+- [x] Cross-check all retained transaction, block, proof, validator, lifecycle, client and dashboard data against independent EL/CL reads on both networks.
+- [x] Inspect real browser tabs, pagination, filters, downloads and dynamic summaries; record uncovered paths honestly.
+- [x] Reproduce any defects, fix within scope with regressions, and preserve histories, roots and existing implementations.
+- [x] Produce a detailed Chinese findings/requirements report with exact source pins and evidence, then build/test/commit all own changes.

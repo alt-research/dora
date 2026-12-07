@@ -1,0 +1,290 @@
+[
+  {
+    "port": 49080,
+    "path": "/",
+    "status": 200,
+    "title": "ETH2030",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/pqc",
+    "status": 200,
+    "title": "ETH2030 \u00b7 PQC / EIP-8288",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/epochs",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Epochs",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/epoch/0",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Epoch 0",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/slots",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Slots",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/blocks",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Blocks",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/chain-forks",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Chain Forks",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/validators",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Validators",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/validator/0",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Validator",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/transactions",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Transactions",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/tokens",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Tokens",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/transfers",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Token Transfers",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/builders",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Builders",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/builders/deposits",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Builder Deposits",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/builders/exits",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Builder Exits",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/clients/consensus",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Consensus clients",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/clients/execution",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Execution clients",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 49080,
+    "path": "/blobs",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Blobs",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/",
+    "status": 200,
+    "title": "ETH2030",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/pqc",
+    "status": 200,
+    "title": "ETH2030 \u00b7 PQC / EIP-8288",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/epochs",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Epochs",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/epoch/0",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Epoch 0",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/slots",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Slots",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/blocks",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Blocks",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/chain-forks",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Chain Forks",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/validators",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Validators",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/validator/0",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Validator",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/transactions",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Transactions",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/tokens",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Tokens",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/transfers",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Token Transfers",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/builders",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Builders",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/builders/deposits",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Builder Deposits",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/builders/exits",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Builder Exits",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/clients/consensus",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Consensus clients",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/clients/execution",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Execution clients",
+    "errors": [],
+    "failed": []
+  },
+  {
+    "port": 50080,
+    "path": "/blobs",
+    "status": 200,
+    "title": "ETH2030 \u00b7 Blobs",
+    "errors": [],
+    "failed": []
+  }
+]

@@ -270,3 +270,14 @@ headers omit two private commitments. Profile-gated exports now bind the full
 dependency proof. Native block RLP retains four fields and keeps proof outside
 the body. Frozen aggregate/inline fixture roots are unchanged; target race tests
 pass. A new image and complete live export acceptance remain required.
+
+Final private-devnet data audit fixes 13 explorer defects, preserving original
+roots, private genesis, implementations, client pins and all historical rows.
+The report records actual native 149 aggregate validations/298 rejection controls,
+151 proposer signatures, 4 inline signatures and full 151 payload material parity.
+Both networks complete final page/transaction/key/balance and live EL/CL
+progression acceptance after the documented capacity incident and original-data
+recovery. Old host-bind startup recovery remains a failed performance gate;
+complete native 8288 mempool/FOCIL and eligible lifecycle acceptance remain open.
+Full code hosted CI passes at 33c2e3c9. Final exact-head/PR CI and ordinary merge
+remain GitHub delivery gates; do not claim full original8288 protocol completion.

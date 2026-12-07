@@ -1,0 +1,619 @@
+{
+  "accepted": true,
+  "execution_advanced": true,
+  "finality_advanced": true,
+  "samples": [
+    {
+      "time": 1796648201,
+      "execution": [
+        {
+          "url": "http://127.0.0.1:49001",
+          "number": 4828,
+          "hash": "0x30f80569476c5a746006c6ec0b6033d15ca982ece763c93dc0306f0080075c2c",
+          "timestamp": 1796648196
+        },
+        {
+          "url": "http://127.0.0.1:49011",
+          "number": 4827,
+          "hash": "0xea1563f128342ccce6cad33ece28e741cfd51a3e5cd98e40bb38c7c88874f50a",
+          "timestamp": 1796648190
+        },
+        {
+          "url": "http://127.0.0.1:49021",
+          "number": 4827,
+          "hash": "0xea1563f128342ccce6cad33ece28e741cfd51a3e5cd98e40bb38c7c88874f50a",
+          "timestamp": 1796648190
+        }
+      ],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:49152",
+          "head_slot": 5101,
+          "finalized": {
+            "epoch": "635",
+            "root": "0x168d62e0ebfa4e5b35e4427118e2920a8c5228a6c897876bc921df5f085904e7"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49252",
+          "head_slot": 5101,
+          "finalized": {
+            "epoch": "635",
+            "root": "0x168d62e0ebfa4e5b35e4427118e2920a8c5228a6c897876bc921df5f085904e7"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49352",
+          "head_slot": 5101,
+          "finalized": {
+            "epoch": "635",
+            "root": "0x168d62e0ebfa4e5b35e4427118e2920a8c5228a6c897876bc921df5f085904e7"
+          }
+        }
+      ],
+      "errors": [],
+      "healthy": true
+    },
+    {
+      "time": 1796648211,
+      "execution": [
+        {
+          "url": "http://127.0.0.1:49001",
+          "number": 4830,
+          "hash": "0x640ef3453cba42044bf909ef3f6e661348cc13450a0efc66c6ca8573f8f3dc2a",
+          "timestamp": 1796648208
+        },
+        {
+          "url": "http://127.0.0.1:49011",
+          "number": 4829,
+          "hash": "0x71493a464a1f2e5e400f7c609f1b15a54f86868885efbfd0e92d690a80815730",
+          "timestamp": 1796648202
+        },
+        {
+          "url": "http://127.0.0.1:49021",
+          "number": 4829,
+          "hash": "0x71493a464a1f2e5e400f7c609f1b15a54f86868885efbfd0e92d690a80815730",
+          "timestamp": 1796648202
+        }
+      ],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:49152",
+          "head_slot": 5103,
+          "finalized": {
+            "epoch": "635",
+            "root": "0x168d62e0ebfa4e5b35e4427118e2920a8c5228a6c897876bc921df5f085904e7"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49252",
+          "head_slot": 5103,
+          "finalized": {
+            "epoch": "635",
+            "root": "0x168d62e0ebfa4e5b35e4427118e2920a8c5228a6c897876bc921df5f085904e7"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49352",
+          "head_slot": 5103,
+          "finalized": {
+            "epoch": "635",
+            "root": "0x168d62e0ebfa4e5b35e4427118e2920a8c5228a6c897876bc921df5f085904e7"
+          }
+        }
+      ],
+      "errors": [],
+      "healthy": true
+    },
+    {
+      "time": 1796648221,
+      "execution": [
+        {
+          "url": "http://127.0.0.1:49001",
+          "number": 4831,
+          "hash": "0x470b9f21e4da0a9e5829c3e198a751922bf9dd1e670da7c53ee8164381c329be",
+          "timestamp": 1796648214
+        },
+        {
+          "url": "http://127.0.0.1:49011",
+          "number": 4832,
+          "hash": "0x326bc911bba0d22368bd9a7d4e5e29a8ec4a6ccd5f691b887e98c684a78567b4",
+          "timestamp": 1796648220
+        },
+        {
+          "url": "http://127.0.0.1:49021",
+          "number": 4831,
+          "hash": "0x470b9f21e4da0a9e5829c3e198a751922bf9dd1e670da7c53ee8164381c329be",
+          "timestamp": 1796648214
+        }
+      ],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:49152",
+          "head_slot": 5105,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49252",
+          "head_slot": 5105,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49352",
+          "head_slot": 5105,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        }
+      ],
+      "errors": [],
+      "healthy": true
+    },
+    {
+      "time": 1796648231,
+      "execution": [
+        {
+          "url": "http://127.0.0.1:49001",
+          "number": 4832,
+          "hash": "0x326bc911bba0d22368bd9a7d4e5e29a8ec4a6ccd5f691b887e98c684a78567b4",
+          "timestamp": 1796648220
+        },
+        {
+          "url": "http://127.0.0.1:49011",
+          "number": 4833,
+          "hash": "0x9d3d81394b3b95dc25959eefe8c9e2d1eff317ce8fda8f12e1821583f1e381e8",
+          "timestamp": 1796648226
+        },
+        {
+          "url": "http://127.0.0.1:49021",
+          "number": 4832,
+          "hash": "0x326bc911bba0d22368bd9a7d4e5e29a8ec4a6ccd5f691b887e98c684a78567b4",
+          "timestamp": 1796648220
+        }
+      ],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:49152",
+          "head_slot": 5106,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49252",
+          "head_slot": 5106,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49352",
+          "head_slot": 5106,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        }
+      ],
+      "errors": [],
+      "healthy": true
+    },
+    {
+      "time": 1796648241,
+      "execution": [
+        {
+          "url": "http://127.0.0.1:49001",
+          "number": 4835,
+          "hash": "0xba75845162fc6bd3071200a281e41935394295113c9bf211b983a186a35109e0",
+          "timestamp": 1796648238
+        },
+        {
+          "url": "http://127.0.0.1:49011",
+          "number": 4834,
+          "hash": "0xa0ae17c271f2d62d348055f4a353a69819f501bab4c382eae8e29211417b9374",
+          "timestamp": 1796648232
+        },
+        {
+          "url": "http://127.0.0.1:49021",
+          "number": 4834,
+          "hash": "0xa0ae17c271f2d62d348055f4a353a69819f501bab4c382eae8e29211417b9374",
+          "timestamp": 1796648232
+        }
+      ],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:49152",
+          "head_slot": 5108,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49252",
+          "head_slot": 5108,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49352",
+          "head_slot": 5108,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        }
+      ],
+      "errors": [],
+      "healthy": true
+    },
+    {
+      "time": 1796648251,
+      "execution": [
+        {
+          "url": "http://127.0.0.1:49001",
+          "number": 4836,
+          "hash": "0xa4a4cc22218151df6fe18909c1e12229831c9304048614de01c6fc7f4ee27300",
+          "timestamp": 1796648244
+        },
+        {
+          "url": "http://127.0.0.1:49011",
+          "number": 4837,
+          "hash": "0x4e8a9e673abace07e838fe8594e27c226e3be016fc79706d74fbc6a022fdb57b",
+          "timestamp": 1796648250
+        },
+        {
+          "url": "http://127.0.0.1:49021",
+          "number": 4836,
+          "hash": "0xa4a4cc22218151df6fe18909c1e12229831c9304048614de01c6fc7f4ee27300",
+          "timestamp": 1796648244
+        }
+      ],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:49152",
+          "head_slot": 5110,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49252",
+          "head_slot": 5110,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49352",
+          "head_slot": 5110,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        }
+      ],
+      "errors": [],
+      "healthy": true
+    },
+    {
+      "time": 1796648261,
+      "execution": [
+        {
+          "url": "http://127.0.0.1:49001",
+          "number": 4838,
+          "hash": "0x91a41ea783f51981a7203fa99309f17a16181e5fc0ffc6f4f4b2133049cab59a",
+          "timestamp": 1796648256
+        },
+        {
+          "url": "http://127.0.0.1:49011",
+          "number": 4837,
+          "hash": "0x4e8a9e673abace07e838fe8594e27c226e3be016fc79706d74fbc6a022fdb57b",
+          "timestamp": 1796648250
+        },
+        {
+          "url": "http://127.0.0.1:49021",
+          "number": 4837,
+          "hash": "0x4e8a9e673abace07e838fe8594e27c226e3be016fc79706d74fbc6a022fdb57b",
+          "timestamp": 1796648250
+        }
+      ],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:49152",
+          "head_slot": 5111,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49252",
+          "head_slot": 5111,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49352",
+          "head_slot": 5111,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        }
+      ],
+      "errors": [],
+      "healthy": true
+    },
+    {
+      "time": 1796648271,
+      "execution": [
+        {
+          "url": "http://127.0.0.1:49001",
+          "number": 4840,
+          "hash": "0x01ed150bd7c4e7e2a00d9c4705e373e550a0e0e92974fcadfd0b35b606ff5ba1",
+          "timestamp": 1796648268
+        },
+        {
+          "url": "http://127.0.0.1:49011",
+          "number": 4839,
+          "hash": "0xd6dd9635dd5422fbf4505e4fa0a905ae3ee64c6f3ca2c0aab516b09e335b819f",
+          "timestamp": 1796648262
+        },
+        {
+          "url": "http://127.0.0.1:49021",
+          "number": 4839,
+          "hash": "0xd6dd9635dd5422fbf4505e4fa0a905ae3ee64c6f3ca2c0aab516b09e335b819f",
+          "timestamp": 1796648262
+        }
+      ],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:49152",
+          "head_slot": 5113,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49252",
+          "head_slot": 5113,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49352",
+          "head_slot": 5113,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        }
+      ],
+      "errors": [],
+      "healthy": true
+    },
+    {
+      "time": 1796648281,
+      "execution": [
+        {
+          "url": "http://127.0.0.1:49001",
+          "number": 4841,
+          "hash": "0xf4da9ef07908ebf1acf522b8934b7d5fcea21be1c18de63da120e7a5ac34ed25",
+          "timestamp": 1796648274
+        },
+        {
+          "url": "http://127.0.0.1:49011",
+          "number": 4842,
+          "hash": "0x179a32cf7abaa895292d5d42f9bf0fb89279cd05d23deacdb84f468dbc7da863",
+          "timestamp": 1796648280
+        },
+        {
+          "url": "http://127.0.0.1:49021",
+          "number": 4841,
+          "hash": "0xf4da9ef07908ebf1acf522b8934b7d5fcea21be1c18de63da120e7a5ac34ed25",
+          "timestamp": 1796648274
+        }
+      ],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:49152",
+          "head_slot": 5115,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49252",
+          "head_slot": 5115,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49352",
+          "head_slot": 5115,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        }
+      ],
+      "errors": [],
+      "healthy": true
+    },
+    {
+      "time": 1796648291,
+      "execution": [
+        {
+          "url": "http://127.0.0.1:49001",
+          "number": 4842,
+          "hash": "0x179a32cf7abaa895292d5d42f9bf0fb89279cd05d23deacdb84f468dbc7da863",
+          "timestamp": 1796648280
+        },
+        {
+          "url": "http://127.0.0.1:49011",
+          "number": 4843,
+          "hash": "0x00907328a2acba6b187e966d69188d883fca98174ffc65540fcb52d1124d3fdd",
+          "timestamp": 1796648286
+        },
+        {
+          "url": "http://127.0.0.1:49021",
+          "number": 4842,
+          "hash": "0x179a32cf7abaa895292d5d42f9bf0fb89279cd05d23deacdb84f468dbc7da863",
+          "timestamp": 1796648280
+        }
+      ],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:49152",
+          "head_slot": 5116,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49252",
+          "head_slot": 5116,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49352",
+          "head_slot": 5116,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        }
+      ],
+      "errors": [],
+      "healthy": true
+    },
+    {
+      "time": 1796648301,
+      "execution": [
+        {
+          "url": "http://127.0.0.1:49001",
+          "number": 4845,
+          "hash": "0xfc3cf4bc6270ea05d7c8c0c1bb7eb4f82f8838a6543d74d351d1f5c4705ba29e",
+          "timestamp": 1796648298
+        },
+        {
+          "url": "http://127.0.0.1:49011",
+          "number": 4844,
+          "hash": "0xb29da277a4fab9690a547ffca4e3baabf7ad379a30a7ed076302824e6edf3822",
+          "timestamp": 1796648292
+        },
+        {
+          "url": "http://127.0.0.1:49021",
+          "number": 4844,
+          "hash": "0xb29da277a4fab9690a547ffca4e3baabf7ad379a30a7ed076302824e6edf3822",
+          "timestamp": 1796648292
+        }
+      ],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:49152",
+          "head_slot": 5118,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49252",
+          "head_slot": 5118,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49352",
+          "head_slot": 5118,
+          "finalized": {
+            "epoch": "636",
+            "root": "0xaa23970bd7dcd8ddffbdc23d12edb83af6f8028d6ea0f3da12212fa2132a8578"
+          }
+        }
+      ],
+      "errors": [],
+      "healthy": true
+    },
+    {
+      "time": 1796648311,
+      "execution": [
+        {
+          "url": "http://127.0.0.1:49001",
+          "number": 4846,
+          "hash": "0xdfeb3c92bef866c5d7cd7b64f94d6be80d8df6f14aee0545e730d47afd5f7a4a",
+          "timestamp": 1796648304
+        },
+        {
+          "url": "http://127.0.0.1:49011",
+          "number": 4847,
+          "hash": "0x4bb0f28435da8547d8e5b9bbfe0c734447092ec1590d4047bfb8da8fbd4d706d",
+          "timestamp": 1796648310
+        },
+        {
+          "url": "http://127.0.0.1:49021",
+          "number": 4846,
+          "hash": "0xdfeb3c92bef866c5d7cd7b64f94d6be80d8df6f14aee0545e730d47afd5f7a4a",
+          "timestamp": 1796648304
+        }
+      ],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:49152",
+          "head_slot": 5120,
+          "finalized": {
+            "epoch": "637",
+            "root": "0x99a84114e5476384d12e3ea2a692c4d41cb0c49bf10de792b177f7024130f488"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49252",
+          "head_slot": 5120,
+          "finalized": {
+            "epoch": "637",
+            "root": "0x99a84114e5476384d12e3ea2a692c4d41cb0c49bf10de792b177f7024130f488"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:49352",
+          "head_slot": 5120,
+          "finalized": {
+            "epoch": "637",
+            "root": "0x99a84114e5476384d12e3ea2a692c4d41cb0c49bf10de792b177f7024130f488"
+          }
+        }
+      ],
+      "errors": [],
+      "healthy": true
+    }
+  ]
+}

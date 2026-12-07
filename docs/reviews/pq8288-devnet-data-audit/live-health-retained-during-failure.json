@@ -1,0 +1,553 @@
+{
+  "accepted": false,
+  "execution_advanced": false,
+  "finality_advanced": false,
+  "samples": [
+    {
+      "time": 1796642158,
+      "execution": [],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:50152",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2075",
+            "root": "0xd54f13293c3a04157191723df5d088aaa4abeb479df46a86e06144c3dab875d0"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50252",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50352",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        }
+      ],
+      "errors": [
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50001",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50011",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50021",
+          "error": "EL latest header is stale or in the future"
+        }
+      ],
+      "healthy": false
+    },
+    {
+      "time": 1796642168,
+      "execution": [],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:50152",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2075",
+            "root": "0xd54f13293c3a04157191723df5d088aaa4abeb479df46a86e06144c3dab875d0"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50252",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50352",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        }
+      ],
+      "errors": [
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50001",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50011",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50021",
+          "error": "EL latest header is stale or in the future"
+        }
+      ],
+      "healthy": false
+    },
+    {
+      "time": 1796642178,
+      "execution": [],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:50152",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2075",
+            "root": "0xd54f13293c3a04157191723df5d088aaa4abeb479df46a86e06144c3dab875d0"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50252",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50352",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        }
+      ],
+      "errors": [
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50001",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50011",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50021",
+          "error": "EL latest header is stale or in the future"
+        }
+      ],
+      "healthy": false
+    },
+    {
+      "time": 1796642188,
+      "execution": [],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:50152",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2075",
+            "root": "0xd54f13293c3a04157191723df5d088aaa4abeb479df46a86e06144c3dab875d0"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50252",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50352",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        }
+      ],
+      "errors": [
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50001",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50011",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50021",
+          "error": "EL latest header is stale or in the future"
+        }
+      ],
+      "healthy": false
+    },
+    {
+      "time": 1796642198,
+      "execution": [],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:50152",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2075",
+            "root": "0xd54f13293c3a04157191723df5d088aaa4abeb479df46a86e06144c3dab875d0"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50252",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50352",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        }
+      ],
+      "errors": [
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50001",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50011",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50021",
+          "error": "EL latest header is stale or in the future"
+        }
+      ],
+      "healthy": false
+    },
+    {
+      "time": 1796642208,
+      "execution": [],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:50152",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2075",
+            "root": "0xd54f13293c3a04157191723df5d088aaa4abeb479df46a86e06144c3dab875d0"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50252",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50352",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        }
+      ],
+      "errors": [
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50001",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50011",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50021",
+          "error": "EL latest header is stale or in the future"
+        }
+      ],
+      "healthy": false
+    },
+    {
+      "time": 1796642218,
+      "execution": [],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:50152",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2075",
+            "root": "0xd54f13293c3a04157191723df5d088aaa4abeb479df46a86e06144c3dab875d0"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50252",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50352",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        }
+      ],
+      "errors": [
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50001",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50011",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50021",
+          "error": "EL latest header is stale or in the future"
+        }
+      ],
+      "healthy": false
+    },
+    {
+      "time": 1796642228,
+      "execution": [],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:50152",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2075",
+            "root": "0xd54f13293c3a04157191723df5d088aaa4abeb479df46a86e06144c3dab875d0"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50252",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50352",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        }
+      ],
+      "errors": [
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50001",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50011",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50021",
+          "error": "EL latest header is stale or in the future"
+        }
+      ],
+      "healthy": false
+    },
+    {
+      "time": 1796642238,
+      "execution": [],
+      "consensus": [
+        {
+          "url": "http://127.0.0.1:50152",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2075",
+            "root": "0xd54f13293c3a04157191723df5d088aaa4abeb479df46a86e06144c3dab875d0"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50252",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        },
+        {
+          "url": "http://127.0.0.1:50352",
+          "head_slot": 16623,
+          "finalized": {
+            "epoch": "2076",
+            "root": "0x8a34a5df537e7a01999154db8407eb19dd2a3e167f0120c4c0a3d702acaa579a"
+          }
+        }
+      ],
+      "errors": [
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50001",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50011",
+          "error": "EL latest header is stale or in the future"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50021",
+          "error": "EL latest header is stale or in the future"
+        }
+      ],
+      "healthy": false
+    },
+    {
+      "time": 1796642248,
+      "execution": [],
+      "consensus": [],
+      "errors": [
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50001",
+          "error": "<urlopen error [Errno 61] Connection refused>"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50011",
+          "error": "<urlopen error [Errno 61] Connection refused>"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50021",
+          "error": "<urlopen error [Errno 61] Connection refused>"
+        },
+        {
+          "kind": "consensus",
+          "url": "http://127.0.0.1:50152",
+          "error": "CL is syncing, optimistic or execution-offline"
+        },
+        {
+          "kind": "consensus",
+          "url": "http://127.0.0.1:50252",
+          "error": "CL is syncing, optimistic or execution-offline"
+        },
+        {
+          "kind": "consensus",
+          "url": "http://127.0.0.1:50352",
+          "error": "CL is syncing, optimistic or execution-offline"
+        }
+      ],
+      "healthy": false
+    },
+    {
+      "time": 1796642258,
+      "execution": [],
+      "consensus": [],
+      "errors": [
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50001",
+          "error": "<urlopen error [Errno 61] Connection refused>"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50011",
+          "error": "<urlopen error [Errno 61] Connection refused>"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50021",
+          "error": "<urlopen error [Errno 61] Connection refused>"
+        },
+        {
+          "kind": "consensus",
+          "url": "http://127.0.0.1:50152",
+          "error": "CL is syncing, optimistic or execution-offline"
+        },
+        {
+          "kind": "consensus",
+          "url": "http://127.0.0.1:50252",
+          "error": "CL is syncing, optimistic or execution-offline"
+        },
+        {
+          "kind": "consensus",
+          "url": "http://127.0.0.1:50352",
+          "error": "CL is syncing, optimistic or execution-offline"
+        }
+      ],
+      "healthy": false
+    },
+    {
+      "time": 1796642268,
+      "execution": [],
+      "consensus": [],
+      "errors": [
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50001",
+          "error": "<urlopen error [Errno 61] Connection refused>"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50011",
+          "error": "<urlopen error [Errno 61] Connection refused>"
+        },
+        {
+          "kind": "execution",
+          "url": "http://127.0.0.1:50021",
+          "error": "<urlopen error [Errno 61] Connection refused>"
+        },
+        {
+          "kind": "consensus",
+          "url": "http://127.0.0.1:50152",
+          "error": "CL is syncing, optimistic or execution-offline"
+        },
+        {
+          "kind": "consensus",
+          "url": "http://127.0.0.1:50252",
+          "error": "CL is syncing, optimistic or execution-offline"
+        },
+        {
+          "kind": "consensus",
+          "url": "http://127.0.0.1:50352",
+          "error": "CL is syncing, optimistic or execution-offline"
+        }
+      ],
+      "healthy": false
+    }
+  ]
+}

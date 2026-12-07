@@ -1,6 +1,6 @@
 # 独立 8288/PQC devnet 与 Dora 全页面数据审计
 
-阶段记录：首轮 d4ee2302、第二轮 67b34414 的原始证据均保留。最终运行实现为 8c45e1d5，另修复启动时缺失 VRF root 的长缓存；最终数据验收与磁盘故障恢复分开记录。
+阶段记录：首轮 d4ee2302、第二轮 67b34414 的原始证据均保留。最终运行实现为 33c2e3c9，包含 VRF 就绪重试与私有区块/收据下载修复；两网最终数据验收及原库恢复已完成；启动性能门槛单独保留失败结论。
 
 日期：2026-12-07。主网络 Dora：`http://127.0.0.1:49080`；保留网络：`http://127.0.0.1:50080`。
 
@@ -25,12 +25,17 @@
 
 | 组件 | 固定来源 |
 | --- | --- |
-| EL 与独立 prover | Go source `98ec972c65c54f8245afbd92ad01f800279d61cc`，image `a968f9839af3c0d7cd774ac8921049bd9fba2f89b0d0873d90ea10fe54dbd541` |
-| Lighthouse CL/VC | `d60a798a5754e45a44d680dc5b81576f36bf6a2b`，原有密钥与历史 |
-| SDK | 0.19.2 / `17cb5cc6bb9af2321cfff3a50ccbeaf612e0113b` |
-| 实际 native worker SHA-256 | `c4c53db2c5ab10acfc3e67fc38125c04b3e95b60ba1e9471a2c24cfaf0f7032a` |
-| 本轮 Dora 运行实现 | `8c45e1d5d843cf69919d4bff54465a0aeb2230f9` |
-| 本轮 Dora image | `c8ea8c3fef282c39b653353847feb1f641d2f8809a3d3e160850351b7e421a4c` |
+| 主网络 EL 与独立 prover、native 审计 worker | Go source `98ec972c65c54f8245afbd92ad01f800279d61cc`，image `a968f9839af3c0d7cd774ac8921049bd9fba2f89b0d0873d90ea10fe54dbd541` |
+| 主网络 Lighthouse CL/VC | `d60a798a5754e45a44d680dc5b81576f36bf6a2b`，原有密钥与历史 |
+| 保留网络 EL | source `7417a1efccff734c74198e0cdcb824c778facf4f`，image `e99814926dd9db5c201bb6da8da5813d95fccea067c5907eb61a8c9f2b2db24d` |
+| 保留网络 CL/VC | source `d89649ccaae3d43da5ce78c555a2e9bdeaea7aef`，image `ccb9cb1913f84ec5cc2baf9fddf4d75882b4b995408f1a1dbe12683fce14b4cd` |
+| 保留 EL 配置要求的 worker SHA-256 | `fafdcd1ba26d345a94d5d4daf73d6d9e7ed9f8cb782c7a2ef0accb71036f230a` |
+| 主网络及 native 审计 SDK | 0.19.2 / `17cb5cc6bb9af2321cfff3a50ccbeaf612e0113b` |
+| 主网络及审计 native worker SHA-256 | `c4c53db2c5ab10acfc3e67fc38125c04b3e95b60ba1e9471a2c24cfaf0f7032a` |
+| 本轮 Dora 运行实现 | `33c2e3c915cdfbadfd6b4b6da9ccb2cdc3b520aa` |
+| 本轮 Dora image | `609407565b96c3e8cae332e4021d53d3d17bbc13fd61747248d5c6b14f4a2c24` |
+
+保留网络的来源来自实际容器/image inspect，并非按最新主线或主网络镜像推断；native 审计使用新 worker 验证这些历史材料，不能将其版本冒称为保留节点运行版本。源码 diff 显示保留 EL 尚未部署较新 WAL page-reader/并行恢复及独立 prover 接入。分支合并不等于两套网络都已滚动升级。
 
 后续报告与工具提交只增加证据、说明和审计工具，不改变 Dora 运行代码；运行实现不改动 EL/CL、genesis、任何预期根值或签名历史。
 
@@ -96,9 +101,12 @@
 | D06 | 把 finalized checkpoint 所在 epoch 的后续区块也标记为 finalized；slot/block JSON 的 finalized/scheduled 标签互换 | 使用 checkpoint slot/root 与 ancestry 边界，保留 beacon orphan 判断；修复 JSON 标签并补回归 |
 | D07 | epoch 0 同时显示 Finalized 和“该 epoch 不能 justified” | 不用显示索引投票量作共识判决，保留实际 checkpoint finality 并说明索引可不完整 |
 | D08 | 配置关闭的 5 类提交页面返回内部错误 500 | 显式返回 action disabled / 404；没有擅自启用或提交登记、存款、退出 |
-| D09 | header JSON/SSZ 下载仍使用 96 字节 BLS 签名，截断真实 XMSS 签名 | PQ 分支保留完整 2,404 字节签名；151 份下载与已验签 API 材料逐字节相同，SSZ 总长 2,516；legacy wire 不变 |
+| D09 | header JSON/SSZ 下载仍使用 96 字节 BLS 签名，截断真实 XMSS 签名 | PQ 分支保留完整 2,404 字节签名；151 份下载与已验签 API 材料逐字节相同，SSZ 总长 2,516；另对 151 份完整 block 导出作独立 SSZ 解码/消息 root 重算，JSON/SSZ 签名相同；136 份 beacon-canonical block 的 SSZ 还与实际 Lighthouse REST 输出逐字节相同，15 份 CL 已不可用的孤块不冒称拥有此对照；legacy wire 不变 |
 | D10 | validators 列表前端缓存使用固定 48 字节 vector，命中后把真实 32 字节公钥补零 | 仅前端缓存模型使用可变长 key，并升级缓存命名；真实非零缓存往返 RED→GREEN，冷/热 JSON 与 HTML 均按 32 字节核对 |
 | D11 | 启动时部分 validator 详情缺少尚未加载的 VRF root，并把此不完整模型缓存十分钟 | 未就绪的 VRF/余额显式标为 unavailable，并在 5 秒后重新读取；完整 PQ/BLS 模型仍保持原缓存期限；保留初次失败报告并重新检查全部 128 个 VRF root |
+
+| D12 | 收据 JSON 下载使用公开 Frame 解码器，拒绝私有六字段交易；两网真实按钮均返回 400 | 只在明确选择的私有 profile 下使用既有规范化 signature-hash ID，在原 DXTX 中查找完整收据；公开解码不变；篡改 wire 的回归拒绝 |
+| D13 | 执行区块 JSON/RLP 下载用 stock 23 字段 header，与真实 25 字段私有 block hash 不同；页面精确大小不可用 | 将完整 header、payload/bid、opaque 交易 trie、proof/claims、withdrawals root 和实际交易 ID 绑定后导出；RLP 保留四字段原生格式，证明独立存储；不绕过哈希校验 |
 
 D04 的实际例子：block 314 中 `gasUsed=512881`、`effectiveGasPrice=3 wei`，正确费用是 **1,538,643 wei**。旧列表采用报价 1403 wei，算成 719,572,043 wei。修复后列表按既有格式近似显示正确费用，详情页保留完整精度。
 
@@ -141,9 +149,9 @@ EL 中已有 EIP-8504 dependency wrapper 的编码、txpool 内存/替换/过期
 
 前轮在 native volume 上验收的 18.473s observer / 15.248s cold resume 结论保留其原有存储范围。当前新主网络使用 native EL volumes；另一套保留网络的 EL 仍挂载主机目录。故障后重新打开这些目录时，进程已启动但 RPC 长时间尚未就绪，不能把进程 running 写成启动完成。
 
-第一个保留 EL 本次完整库存包含 508,316 个文件，第二个为 515,573；源码 [FileDB.loadIndex](https://github.com/alt-research/eth2030/blob/98ec972c65c54f8245afbd92ad01f800279d61cc/pkg/core/rawdb/filedb_layout.go#L174) 仍要枚举整个目录。本次还通过 guest `/proc` 观察到 EL 持有 `wal-v2` 与 `mpt-history-node` 文件，说明等待包含真实 WAL 恢复；三个待恢复 WAL 分别约 84/87/31 MiB。通过 VirtioFS 的完整启动、WAL 恢复、clone 与逐文件校验成本都必须分别计时，不能把备份时长混作启动时长，也不能把 native-volume 成绩套用到旧主机挂载。并行审计/备份会产生资源竞争，这些观测不是隔离的启动基准。
+保留网络实际运行 `7417a1ef`，尚未包含主网络 `98ec972c` 的 WAL 缓冲与并行恢复优化。下面链接展示主线仍存在的目录枚举成本，不把较新源码误写成旧容器的逐行实现。第一个保留 EL 本次完整库存包含 508,316 个文件，第二个为 515,573；源码 [FileDB.loadIndex](https://github.com/alt-research/eth2030/blob/98ec972c65c54f8245afbd92ad01f800279d61cc/pkg/core/rawdb/filedb_layout.go#L174) 仍要枚举整个目录。本次还通过 guest `/proc` 观察到 EL 持有 `wal-v2` 与 `mpt-history-node` 文件，说明等待包含真实 WAL 恢复；三个待恢复 WAL 分别约 84/87/31 MiB。通过 VirtioFS 的完整启动、WAL 恢复、clone 与逐文件校验成本都必须分别计时，不能把备份时长混作启动时长，也不能把 native-volume 成绩套用到旧主机挂载。并行审计/备份会产生资源竞争，这些观测不是隔离的启动基准。
 
-后续应先把这套旧存储按有完整数据/guard-link/签名历史校验的流程迁移到 native volume，或实现可验证、具备 WAL/crash 原子性约束的持久 metadata index；任何优化必须保留损坏、删除、部分写入、legacy alias 与根值检查，不可跳过恢复校验。本轮只做原库恢复，不用未经验证的临时索引替换数据库。
+后续应先在克隆数据上验证 EL/CL 及 worker checksum 的升级兼容性，再把这套旧存储按有完整数据/guard-link/签名历史校验的流程迁移到 native volume，或实现可验证、具备 WAL/crash 原子性约束的持久 metadata index；任何优化必须保留损坏、删除、部分写入、legacy alias 与根值检查，不可跳过恢复校验。本轮恢复不使用临时索引替换数据库。另外完成一项隔离、无网络的原生卷诊断：同一旧 EL image `e9981492`，同一份冷备 508,316 个文件及 guard-link，逐文件 SHA-256 导入新诊断卷（导入耗时 **661.43 秒**，单列），RPC **66.19 秒**就绪，180 秒门槛通过；head 与 144 笔收据的 blockHash/gasUsed/effectiveGasPrice 均与保留网络一致，干净退出后仅删除本轮标记的诊断容器/卷。原备份和运行目录不动。这不是生产迁移，也不是吞吐基准，不能抵消旧 host-bind 180/300 秒恢复门槛失败。见 `native-volume-canary.json`。
 
 ## 性能目标尚未达成
 
@@ -169,7 +177,7 @@ EL 中已有 EIP-8504 dependency wrapper 的编码、txpool 内存/替换/过期
 
 完整本地 Go normal/race、受影响 DB/indexer/handler/service 回归、vet、CI 版本 staticcheck、原有 API-doc generation、真实生产 UI/native Docker build 通过。新增纯 Python 审计工具测试与原有主题行为测试都加入/保留 CI；没有跳过测试或修改预期根值。
 
-仅 Dora 被替换。首轮及后续完整备份均保留，完整 SQLite/Pebble 库存 SHA-256 一致；active SQLite integrity 通过。最终备份数量与大小见最终 deployment receipt；没有只备份旧 SQLite 而漏掉 active v2。Dora 替换窗口内，其余 10/9 个服务身份未变；后续磁盘故障另有明确恢复记录，不能声称整个审计期间它们都未重启。早期各 30 次 CL API health sample 只能证明当时接口返回值；最终健康门槛另加三个 EL 实时 header、时间戳、区块推进和 checkpoint 推进。
+仅 Dora 被替换。首轮及后续完整备份均保留，最终两网 Dora 备份的文件数与字节见 `deployment-final.json`，完整 SQLite/Pebble 库存 SHA-256 一致；active SQLite integrity 通过。最终备份数量与大小见最终 deployment receipt；没有只备份旧 SQLite 而漏掉 active v2。Dora 替换窗口内，其余 10/9 个服务身份未变；后续磁盘故障另有明确恢复记录，不能声称整个审计期间它们都未重启。早期各 30 次 CL API health sample 只能证明当时接口返回值；最终健康门槛另加三个 EL 实时 header、时间戳、区块推进和 checkpoint 推进。
 
 复现入口：`tools/pqc_explorer_surface_audit.py`、`tools/pqc_display_audit.py`、`tools/pqc_native_retained_audit.py`。后两项分别是公共材料绑定检查与实际 SDK 检查，不互相冒称。附带的 `.txt` driver 与 public witnesses 可复现本轮 inline、XMSS 与跨页面检查；不含私钥、JWT 或聚合服务 token。
 
@@ -183,7 +191,7 @@ EL 中已有 EIP-8504 dependency wrapper 的编码、txpool 内存/替换/过期
 
 ## 审计期间磁盘故障与健康检查盲区
 
-宿主文件系统耗尽导致主网络 CL1 `blobs_db` 写入 ENOSPC 后退出。后续保留网络 Dora 的完整复制备份再次耗尽空间，该备份安排有误；仅移除该未完成副本，改用 SHA-256 库存校验的 APFS clone，并清理超过 6 小时未使用的自动生成 Go build cache，释放约 12 GiB。所有既有已核验备份均保留。
+宿主文件系统耗尽导致主网络 CL1 `blobs_db` 写入 ENOSPC 后退出。后续保留网络 Dora 的完整复制备份再次耗尽空间，该备份安排有误；仅移除该未完成副本，改用 SHA-256 库存校验的 APFS clone，并清理超过 6 小时未使用的自动生成 Go build cache，首轮释放约 12 GiB，后续再清理同类旧缓存约 12 GiB，合计约 24 GiB；不删除运行镜像、数据库或已核验备份。所有既有已核验备份均保留。
 
 主网络 VM 的 Docker 数据盘 ext4 journal 因 I/O error 中止并转为只读。此时 CL API 的 `is_syncing=false/is_optimistic=false/el_offline=false` 仍可来自已有接受的 head，不能证明 EL 还可工作。先停 VC、其余服务和 VM，保存 40 GiB Docker 数据盘与 20 GiB root disk 的完整冷克隆并逐盘核对 SHA-256；再离线卸载该设备所有 bind mount，执行 `e2fsck -p`，结果见 `disk-fsck.txt`。不在已挂载设备上检查或强行清库。
 
@@ -191,4 +199,23 @@ EL 中已有 EIP-8504 dependency wrapper 的编码、txpool 内存/替换/过期
 
 保留网络 VM 仍为可写，但 FileDB 正确锁住先前写失败后的操作，Engine API 明确报 `reopen required after write failure`。这也导致 beacon 空块继续出现而 EL head 不推进。停稳三个 EL 后完整克隆各自的 FileDB 与 guard-link、校验库存，再原地重开 EL；该网络的 CL/VC 不重启、签名历史不变。其最终恢复和实时验收另存，不把旧成功回执套用为当前健康。
 
-新增 `tools/pqc_devnet_health_audit.py` 直接验证各 EL 最新 header、时效、错误响应，并在多次采样中要求 execution height 与 finalized epoch 均推进；CL cached-success/EL error 与 stale-head 两项回归均通过。连续健康验收仍须在恢复完成后通过，不能用单次进程 running 代替。
+新增 `tools/pqc_devnet_health_audit.py` 直接验证各 EL 最新 header、时效、错误响应，并在多次采样中要求 execution height 与 finalized epoch 均推进；CL cached-success/EL error 与 stale-head 两项回归均通过。恢复后主网络连续 18 次真实 EL/CL 检查通过，execution height 与 finalized epoch 均推进；保留网络最终连续检查也通过，详见 `live-health-retained-final.json`。原先失败样本仍单独保留，不能用单次进程 running 代替。
+
+## 最终复核结果
+
+- Dora 运行镜像固定为 `609407565b96c3e8cae332e4021d53d3d17bbc13fd61747248d5c6b14f4a2c24` / source `33c2e3c9`，后续提交只增加报告与审计工具，不修改运行代码。
+- 两网最终 817 / 811 个 GET 请求均无传输、模板、JSON 或 HTTP 500 错误；预期 400/404 与关闭功能单独解释。256 个验证者公钥/VRF、288 笔交易详情与收据手续费、6 个钱包余额核对通过。
+- 全分页涉及的 151 个保留 payload 在恢复后重新独立核对 header、trie、完整/剥离交易、claims 与请求；其中 149 份聚合证明逐字节匹配先前 genuine SDK 验证回执，没有重新签名或提交交易。151 份 header 下载保留完整 XMSS 签名。
+- 主网络故障后恢复了原容器、原卷、原签名历史；保留网络三个 EL 共 1,483,882 个文件/链接完整 clone 并逐文件 SHA-256 校验后原地恢复。没有删 WAL、清库、回退 genesis 或修改预期根值。
+- 保留目录实际首次观测 RPC readiness 与原 300 秒门槛的比较见 `retained-readiness-summary.json`。功能恢复通过不等于旧挂载启动性能通过；下一步优化仍须保留完整 WAL/根值检查。
+
+最终交付提交的 hosted CI、PR 与合并状态以 GitHub 对应 exact head 为准。仓库中的 `hosted-code-ci.json` 是此前完整代码检查通过的精确来源，不冒称最终文档提交或 PR 的检查。
+
+### 私有下载最终验收补充
+
+- D12/D13 修复前两网 22 个下载请求有 6 个 400，失败回执保留；最终 22/22 通过。全部 151 份私有执行区块按四字段 RLP/25 字段 header 独立解码，hash、原始交易 wire、withdrawals 与 payload 一致；288 笔规范收据的 gas/价格/status/bloom/日志及包含身份均与 EL 对照。
+- EL 日志有可选扩展 `blockTimestamp`，Dora 原 DXTX 导出未包含这个字段；审计逐项比较所有持久化日志字段，并单独核对 EL 的 timestamp 等于 header。初版直接比较扩展 JSON 的失败回执保留，不声称两种 JSON 字节相同。
+- 私有 block JSON 明确带 consensusProfile、rawTransactions、dependencyProof 与已核对的 transactions ID；证明不属于 native block RLP body。私有完整 header 不可用时返回明确错误，不冒造 stock header 匹配。
+- 新镜像启动后首轮主网络 validator 页面明确显示 registry loading；短缓存到期、注册表加载后再次全部读取，128 个 VRF/key 正常。该首轮观察与最终 warm 结果分开保留，不把启动期间未就绪伪装成已加载。
+
+新镜像最终真实浏览器复验涵盖两网各 18 个主要页面类别，36/36 返回正常、无 pageerror 或失败资源请求；执行区块页及 11 类下载按钮另外检查。见 `browser-pages-exports-final.json` 与 `private-download-browser-final.json`。

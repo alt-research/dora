@@ -1,0 +1,195 @@
+{
+  "time": 1796648253,
+  "requests": 22,
+  "rows": [
+    {
+      "port": 49080,
+      "path": "/slot/363?download=block-ssz",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "bytes": 194948,
+      "sha256": "d8748e7a273505f84abd52ff8eedf5913a275f9202a550be262d81f09da41115"
+    },
+    {
+      "port": 49080,
+      "path": "/slot/363?download=block-json",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 390810,
+      "sha256": "c55a9ee13b64a5cdc2b34490de166909d289727b009ba54f7f31189dd6a2cbfe",
+      "valid_json": true
+    },
+    {
+      "port": 49080,
+      "path": "/slot/363?download=header-ssz",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "bytes": 2516,
+      "sha256": "5317b3bbf5f5fc47e5a56b88eab13ce1b5fc54dc0a905b31e6d9a510d0b1941e"
+    },
+    {
+      "port": 49080,
+      "path": "/slot/363?download=header-json",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 5119,
+      "sha256": "b2de394131940432fb54d4ec0f68507fdfb683ce77d3d3942b930b83dd3a1855",
+      "valid_json": true
+    },
+    {
+      "port": 49080,
+      "path": "/slot/363?download=receipts-json",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 3053,
+      "sha256": "2d0952799cbef05d19edf38928c39ca1acde81a81f47c238fe34531cdf74625f",
+      "valid_json": true
+    },
+    {
+      "port": 49080,
+      "path": "/slot/363?download=block-body-json",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 313028,
+      "sha256": "5f33ad736ba297d22973dabe38382520afbcc440ebef7ec2a1e73a14cfb658d2",
+      "valid_json": true
+    },
+    {
+      "port": 49080,
+      "path": "/slot/363?download=block-body-rlp",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "bytes": 1216,
+      "sha256": "3274430a22a21f53564804d3e5a9017049cbc3e135b06161ed68e7d633faf0df"
+    },
+    {
+      "port": 49080,
+      "path": "/slot/363?download=payload-ssz",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "bytes": 158973,
+      "sha256": "87b5f9b2a71b5cbc62decabca4e81478fbe8362c8954f0f6b0ce2333903b1f3d"
+    },
+    {
+      "port": 49080,
+      "path": "/slot/363?download=payload-json",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 318518,
+      "sha256": "30128c336b0d042be14b5e5c959ebbda62cce70f9b5c989a9d0844ce2edd5ecc",
+      "valid_json": true
+    },
+    {
+      "port": 49080,
+      "path": "/slot/363?download=bal-rlp",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "bytes": 547,
+      "sha256": "ad87b41b70ca251c3b0a58ffd82d40d0fe7b220406f1067d9a752ab5be0a4ea5"
+    },
+    {
+      "port": 49080,
+      "path": "/slot/363?download=bal-json",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 2957,
+      "sha256": "5617d8fad339a1452ddc138faf6e0aaa022ab99b0a8520859dc17f2d5dd1aa30",
+      "valid_json": true
+    },
+    {
+      "port": 50080,
+      "path": "/slot/301?download=block-ssz",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "bytes": 193560,
+      "sha256": "e9bfbc2c6c99b34a65739b7d039003c79cee4e8b5a9fa5bec754f858d7bb25ba"
+    },
+    {
+      "port": 50080,
+      "path": "/slot/301?download=block-json",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 387935,
+      "sha256": "876362fa881f14df5e98368df1b77803ef0351dc05e98a99a3b8c7944100f8ae",
+      "valid_json": true
+    },
+    {
+      "port": 50080,
+      "path": "/slot/301?download=header-ssz",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "bytes": 2516,
+      "sha256": "8567a98361517516aed0d4be6677ff7064e05322a748b714b5aa6f2f3b8b097a"
+    },
+    {
+      "port": 50080,
+      "path": "/slot/301?download=header-json",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 5119,
+      "sha256": "9c90c7323c77272d9254502f917d4a686e81943ba1f2b7e2330262fd77e44e1e",
+      "valid_json": true
+    },
+    {
+      "port": 50080,
+      "path": "/slot/301?download=receipts-json",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 3051,
+      "sha256": "7cc70081400d11d76d521755ad639acece5ee8e1bce3fc77b7a9df9c5b9c3b8d",
+      "valid_json": true
+    },
+    {
+      "port": 50080,
+      "path": "/slot/301?download=block-body-json",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 313348,
+      "sha256": "24012d902b603d64e9de2c88646350bf7e79ffd94dee7adf28011f208f4933c0",
+      "valid_json": true
+    },
+    {
+      "port": 50080,
+      "path": "/slot/301?download=block-body-rlp",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "bytes": 1215,
+      "sha256": "92668aa3908dd8aef10190e1a72005f1721e44af95f6e643b0791710614c0678"
+    },
+    {
+      "port": 50080,
+      "path": "/slot/301?download=payload-ssz",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "bytes": 159132,
+      "sha256": "a35807c9d4c5d8e54864f07ac79d9860181487e48b9e67fa6b1406a7b01cdbd6"
+    },
+    {
+      "port": 50080,
+      "path": "/slot/301?download=payload-json",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 318833,
+      "sha256": "2d73bece3bca6484ffa9921def1a5bd10be5e7edc14e5d17bc0b8a34602068b3",
+      "valid_json": true
+    },
+    {
+      "port": 50080,
+      "path": "/slot/301?download=bal-rlp",
+      "status": 200,
+      "content_type": "application/octet-stream",
+      "bytes": 546,
+      "sha256": "401da06343f70ffffb68b4e9a2c6b023da4c090fb9508fb24c5a2de2260ccb01"
+    },
+    {
+      "port": 50080,
+      "path": "/slot/301?download=bal-json",
+      "status": 200,
+      "content_type": "application/json",
+      "bytes": 2955,
+      "sha256": "6d584e58f58f39d029b554abc34028dd7f40d25b145c682d8389ea6204f337cb",
+      "valid_json": true
+    }
+  ],
+  "errors": []
+}
