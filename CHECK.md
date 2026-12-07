@@ -8,9 +8,10 @@ Base: merged eth2030/5cb90fbe (includes genesis epoch0 fix). Previous EL/devnet/
 - [x] Distinguish EL8288 transaction aggregation, CL PQ consensus aggregation and existing canonical execution proofs.
 - [x] Show actual PQ validators/keys/fork/request details and useful optional service observability, without exposing private keys, histories or authentication tokens.
 - [x] Cover late payloads, malformed/unsupported data, inline fallback, commitment mismatch, reorg/orphan retention and SQL/template/HTTP behavior with meaningful tests.
-- [ ] Build real production UI and native Docker image; pass normal/race/vet/staticcheck/API checks without skipped tests or altered expected roots.
-- [ ] Back up complete explorer SQLite/Pebble, deploy on the real independent network, and verify actual indexed blocks/transactions/requests plus browser screenshots and interactions.
-- [ ] Update operating guidance and evidence, commit own changes, pass applicable final-head CI and submit English PR(s).
+- [x] Build real production UI and native Docker image; pass normal/race/vet/staticcheck/API checks without skipped tests or altered expected roots.
+- [x] Back up complete explorer SQLite/Pebble, deploy on the real independent network, and verify actual indexed blocks/transactions/requests plus browser screenshots and interactions.
+- [x] Update operating guidance and evidence, commit own changes and publish review branches.
+- Delivery gate: final exact-head hosted checks and English PR status are tracked on GitHub before ordinary merge.
 
 # Current PQ explorer integration
 

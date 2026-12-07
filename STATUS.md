@@ -158,3 +158,21 @@ container is restarted with its existing data/config; no genesis or signer
 history is reinitialized. Future Docker builds now bound Go concurrency to2 and
 set a768MiB soft heap budget, rather than inheriting the VM's build parallelism.
 The next source image build must demonstrate that all live nodes remain healthy.
+
+Final native sourceb3f71097 is deployed on both retained networks after complete
+verified explorer backups. Every one of288 real transaction pages links to its
+correct canonical PQ evidence. The new independent network has57 canonical
+aggregate blocks,2 inline blocks,144 transactions and10 separately retained
+losing payloads; the old network has67 canonical aggregates and144 accessible
+transaction pages. Independent Python checks bind original25-field headers,
+MPT wire roots, frozen transaction IDs, exact claims and proof/wire downloads
+across all3 EL peers. Existing expected roots and both submodule pins are intact.
+
+The bounded native Docker build passes with24 live health samples and no failed
+node sample. Post-build both networks have common finalized roots and all3 CLs
+execution-verified. Complete backup inventories and SQLite integrity pass; old
+relational137-row inventory remains preserved and all144 transactions resolve
+through the existing retained/EL path. Public evidence and run receipts are in
+docs/evidence/pqc-display. Desktop, mobile and dark-theme browser inspection
+covers the inventory, block material, consensus and lifecycle views. Final
+source checks and English PR delivery remain the GitHub merge gate.

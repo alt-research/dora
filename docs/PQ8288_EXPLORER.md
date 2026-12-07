@@ -82,6 +82,12 @@ env -u GOROOT go vet ./...
 env -u GOROOT make build
 ```
 
+Docker Go builds use2 workers and a768MiB soft heap budget. Prefer an isolated
+build daemon when rebuilding beside live nodes; the budget is not a cgroup hard
+limit. A prior unbounded compile caused one CL OOM and is recorded in the
+acceptance evidence. The subsequent bounded build kept every sampled node
+execution-verified.
+
 Build the source image with the source commit recorded:
 
 ```bash
