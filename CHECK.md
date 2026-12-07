@@ -25,3 +25,9 @@
 - [x] Run all module race tests, vet, staticcheck and actual multiwallet fixture regressions without changing existing expectations.
 - [ ] Rebuild the native image, prove the original slot row repairs in place, and independently reindex the entire chain while retaining the previous explorer data.
 - [ ] Pass applicable hosted checks and merge normally into eth2030.
+
+## Independent PQ genesis epoch-zero precalculation
+
+- [ ] Reproduce the live nonexistent zero-root parent lookup at epoch zero.
+- [ ] Preserve genesis-derived statistics and positive-epoch cached duties.
+- [ ] Run unchanged unit/race/build checks and publish an English PR after CI.

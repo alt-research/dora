@@ -79,3 +79,15 @@ the correct account nonce domain. The remaining private mode-3 label must say
 PROOF (dependency authentication/HASCLAIM), while the newer public ASSERT label
 stays unchanged outside the explicit private profile. A scoped rendering test
 and affected race/vet/staticcheck checks cover that distinction.
+
+## Independent private genesis epoch-zero precalculation
+
+A fresh128-validator native PQ/8288 network reproduces an epoch0 precomputation
+error looking up the nonexistent zero-root parent block. The genesis state had
+already populated the correct128-validator statistics. Phase0 GENESIS_EPOCH and
+get_previous_epoch define a saturated zero boundary, not a previous epoch-1.
+Parent-based precalculation now leaves genesis-state statistics intact and
+continues normal positive-epoch handling. A deterministic regression reproduces
+the exact live error before the guard; unchanged fixture roots and all prior
+PQ/Heze/FOCIL implementations are preserved. Full checks and runtime upgrade
+remain in progress.
