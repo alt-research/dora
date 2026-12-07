@@ -262,3 +262,11 @@ five-second readiness retry regression; incomplete balances/VRF now expire in
 five seconds, and absent PQ registry data is explicitly unavailable. Existing
 complete PQ/BLS snapshots retain their normal TTL. Final image acceptance must
 be repeated for this change; the67b34414 first-final receipt remains preserved.
+
+Private download matrix reproduced six failures across both networks: the public
+Frame decoder rejects the selected private six-field transactions, and stock
+headers omit two private commitments. Profile-gated exports now bind the full
+25-field header, exact opaque wire, shared transaction IDs, withdrawals and
+dependency proof. Native block RLP retains four fields and keeps proof outside
+the body. Frozen aggregate/inline fixture roots are unchanged; target race tests
+pass. A new image and complete live export acceptance remain required.

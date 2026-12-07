@@ -301,29 +301,58 @@ func decodeTransaction(raw []byte) (*Transaction, error) {
 
 func hexData(data []byte) string { return "0x" + hex.EncodeToString(data) }
 
-// PrivateHeaderHash extends the existing fork header with the two private8288
-// commitments. Callers compare it with the payload/bid's actual block hash.
-func PrivateHeaderHash(baseHeaderRLP []byte, a *Aggregation) (common.Hash, error) {
+// PrivateHeaderRLP extends the existing fork header with the two private8288
+// commitments. Callers compare its hash with the payload/bid identity.
+func PrivateHeaderRLP(baseHeaderRLP []byte, a *Aggregation) ([]byte, error) {
 	if a == nil || !a.Supported || a.Error != "" || a.DependenciesHash == "" || a.ProofHash == "" {
-		return common.Hash{}, fmt.Errorf("private aggregation statement unavailable")
+		return nil, fmt.Errorf("private aggregation statement unavailable")
 	}
 	var fields []rlp.RawValue
 	if err := rlp.DecodeBytes(baseHeaderRLP, &fields); err != nil {
-		return common.Hash{}, err
+		return nil, err
 	}
 	if len(fields) != 23 {
-		return common.Hash{}, fmt.Errorf("expected the private fork's 23 base header fields")
+		return nil, fmt.Errorf("expected the private fork's 23 base header fields")
 	}
 	for _, s := range []string{a.ProofHash, a.DependenciesHash} {
 		v, err := rlp.EncodeToBytes(common.HexToHash(s))
 		if err != nil {
-			return common.Hash{}, err
+			return nil, err
 		}
 		fields = append(fields, v)
 	}
 	encoded, err := rlp.EncodeToBytes(fields)
 	if err != nil {
+		return nil, err
+	}
+	return encoded, nil
+}
+
+// PrivateHeaderHash hashes the complete private header without changing its
+// existing base fields or expected consensus identity.
+func PrivateHeaderHash(baseHeaderRLP []byte, a *Aggregation) (common.Hash, error) {
+	encoded, err := PrivateHeaderRLP(baseHeaderRLP, a)
+	if err != nil {
 		return common.Hash{}, err
 	}
 	return crypto.Keccak256Hash(encoded), nil
+}
+
+// TransactionID reads the selected private profile's full/stripped shared ID.
+// Other EIP-2718 envelopes retain the hash of their exact opaque bytes.
+func TransactionID(profile string, wire []byte) (common.Hash, error) {
+	if profile != PrivateProfile {
+		return common.Hash{}, fmt.Errorf("unsupported private profile")
+	}
+	if len(wire) == 0 {
+		return common.Hash{}, fmt.Errorf("empty transaction")
+	}
+	if wire[0] != 6 {
+		return crypto.Keccak256Hash(wire), nil
+	}
+	tx, err := decodeTransaction(wire)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	return common.HexToHash(tx.Hash), nil
 }

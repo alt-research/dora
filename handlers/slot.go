@@ -33,6 +33,7 @@ import (
 	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/indexer/beacon"
 	"github.com/ethpandaops/dora/indexer/beacon/statetransition"
+	"github.com/ethpandaops/dora/pqc"
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/templates"
 	"github.com/ethpandaops/dora/types"
@@ -195,7 +196,7 @@ func SlotBlob(w http.ResponseWriter, r *http.Request) {
 
 func getSlotPageData(blockSlot int64, blockRoot []byte) (*models.SlotPageData, error) {
 	pageData := &models.SlotPageData{}
-	pageCacheKey := fmt.Sprintf("slot:v2:%v:%x", blockSlot, blockRoot)
+	pageCacheKey := fmt.Sprintf("slot:v3:%v:%x", blockSlot, blockRoot)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildSlotPageData(pageCall.CallCtx, blockSlot, blockRoot)
 		pageCall.CacheTimeout = cacheTimeout
@@ -1057,7 +1058,7 @@ func getSlotPageBlockData(ctx context.Context, blockData *services.CombinedBlock
 		}
 	}
 
-	pageData.Sizes = getSlotPageBlockSizes(blockData, specs.MaxPayloadSize)
+	pageData.Sizes = getSlotPageBlockSizes(ctx, blockData, specs.MaxPayloadSize)
 
 	if specs.DenebForkEpoch != nil && uint64(epoch) >= *specs.DenebForkEpoch {
 		// Post-Gloas the blob commitments come from the bid, but the blobs themselves only
@@ -1879,7 +1880,7 @@ func computeBALSummary(accesses []utils.BALAccountAccess) *models.SlotPageBALSum
 // getSlotPageBlockSizes measures the SSZ sizes of the beacon block and (Gloas+) the
 // payload envelope against the gossip MAX_PAYLOAD_SIZE, and the EIP-7934 RLP size of
 // the reconstructed EL block.
-func getSlotPageBlockSizes(blockData *services.CombinedBlockResponse, maxPayloadSize uint64) *models.SlotPageBlockSizes {
+func getSlotPageBlockSizes(ctx context.Context, blockData *services.CombinedBlockResponse, maxPayloadSize uint64) *models.SlotPageBlockSizes {
 	if maxPayloadSize == 0 {
 		maxPayloadSize = utils.MaxGossipPayloadSize // MAX_PAYLOAD_SIZE missing from the chain config
 	}
@@ -1903,6 +1904,18 @@ func getSlotPageBlockSizes(blockData *services.CombinedBlockResponse, maxPayload
 		}
 	}
 
+	if downloadProfile() == pqc.PrivateProfile {
+		body, err := resolvePrivateBlockDownload(ctx, blockData)
+		if err != nil {
+			sizes.BlockDownloadError = err.Error()
+			return sizes
+		}
+		sizes.BlockDownload = true
+		sizes.RlpBlockExact = true
+		sizes.RlpBlock = uint64(len(body.RLP))
+		sizes.RlpBlockPct = utils.CalculatePercentage(sizes.RlpBlock, utils.MaxRlpBlockSize)
+		return sizes
+	}
 	payload, execBlock, err := resolveExecutionBlock(blockData)
 	if err != nil || payload.BlockHash == (phase0.Hash32{}) {
 		return sizes // no (or a pre-merge empty) execution payload
