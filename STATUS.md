@@ -105,3 +105,10 @@ use real retained public data and distinguish signature-aggregation commitments,
 consensus PQ information and service-reported observability. Existing proof,
 Heze/FOCIL, native Frame transaction and history behavior must be preserved.
 Implementation, tests and real browser acceptance are in progress.
+
+The first read-only PQ analysis model is implemented and tested against public
+fixtures from the actual accepted private chain:159,920-byte three-claim block
+proof and a complete-inline block. It independently reconstructs the unchanged
+25-field private header, exact claims and shared full/stripped transaction IDs.
+Missing proof, malformed/unsupported wire, corruption and bounded presentation
+rows are explicit; this model never claims to replace EL cryptographic validation.
