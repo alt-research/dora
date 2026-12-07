@@ -94,3 +94,14 @@ staticcheck@latest and unchanged API-doc generation pass. The actual source
 image is deployed on the independent128-validator PQ network after a complete
 SQLite/Pebble backup. Hosted exact-head checks and final full transaction
 inventory remain required.
+
+## Detailed PQC/8288 display iteration
+
+The user requests an actual presentation-quality Dora iteration after the prior
+work is complete. EL PR194 is published after all19 exact-head pre-submission
+checks pass; CL34 and Dora4 are normally merged with identical qualified trees.
+A new independent worktree starts from mergedeth2030/5cb90fbe. The display will
+use real retained public data and distinguish signature-aggregation commitments,
+consensus PQ information and service-reported observability. Existing proof,
+Heze/FOCIL, native Frame transaction and history behavior must be preserved.
+Implementation, tests and real browser acceptance are in progress.
