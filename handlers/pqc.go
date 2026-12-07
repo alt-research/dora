@@ -112,12 +112,20 @@ func buildPQCPage(ctx context.Context, before uint64) *models.PQCPageData {
 	}
 	blocks, complete := collectPQBlocks(ctx, roots, services.GlobalBeaconService.AnalyzePQBlock)
 	data.Incomplete = data.Incomplete || !complete
+	seen := map[string]bool{}
 	for i, block := range blocks {
 		if block == nil {
 			block = &pqc.Block{Root: fmt.Sprintf("0x%x", roots[i][:]), Profile: data.Profile, Error: "Explorer query timed out; refresh to retry"}
 		}
 		data.Blocks = append(data.Blocks, block)
-		addPQCounts(data, block)
+		if block.PayloadCanonical == "canonical" && seen[block.ExecutionHash] {
+			data.RepeatedPayloads++
+		} else {
+			addPQCounts(data, block)
+			if block.PayloadCanonical == "canonical" {
+				seen[block.ExecutionHash] = true
+			}
+		}
 	}
 	return data
 }
@@ -151,7 +159,11 @@ func collectPQBlocks(ctx context.Context, roots []phase0.Root, analyze func(cont
 }
 
 func addPQCounts(data *models.PQCPageData, b *pqc.Block) {
-	if b == nil || !b.PayloadAvailable || b.Aggregation == nil {
+	if b != nil && b.PayloadCanonical == "orphaned" {
+		data.OrphanedPayloads++
+		return
+	}
+	if b == nil || !b.PayloadAvailable || b.Aggregation == nil || b.PayloadCanonical != "canonical" {
 		data.UnavailableBlocks++
 		return
 	}
@@ -220,6 +232,10 @@ func SlotPQDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Payload unavailable", http.StatusNotFound)
 		return
 	}
+	if b.Payload.Message.BeaconBlockRoot != root {
+		http.Error(w, "Envelope beacon-root binding mismatch", http.StatusConflict)
+		return
+	}
 	payload := b.Payload.Message.Payload
 	var raw []byte
 	name := "dependency-proof"
@@ -256,6 +272,7 @@ func attachTransactionPQ(ctx context.Context, page *models.TransactionPageData) 
 	if b.Aggregation == nil {
 		return
 	}
+	page.PQPayloadCanonical = b.PayloadCanonical
 	page.PQBlockStatus = b.Aggregation.Status
 	if b.Commitments != nil {
 		page.PQCommitmentStatus = b.Commitments.Status

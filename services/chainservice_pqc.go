@@ -7,6 +7,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethpandaops/dora/dbtypes"
 	"github.com/ethpandaops/dora/pqc"
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/go-eth2-client/spec/all"
@@ -25,6 +26,11 @@ func (bs *ChainService) AnalyzePQBlock(ctx context.Context, root phase0.Root) *p
 		return &pqc.Block{Root: fmt.Sprintf("0x%x", root[:]), Profile: profile, Error: "Retained beacon block is unavailable"}
 	}
 	out := PQBlockFromResponse(b, profile)
+	out.PayloadCanonical = "unavailable"
+	rows := bs.GetDbBlocksByFilter(ctx, &dbtypes.BlockFilter{BlockRoot: root[:], WithOrphaned: 1}, 0, 1, 0)
+	if len(rows) > 0 && rows[0].Block != nil {
+		out.IndexedPayloadStatus = payloadStatusName(rows[0].Block.PayloadStatus)
+	}
 	finalized, _ := bs.GetFinalizedEpoch()
 	out.Finalized = !out.Orphaned && bs.GetChainState().EpochOfSlot(phase0.Slot(out.Slot)) < finalized
 	if out.Aggregation == nil || !out.Aggregation.Supported || !out.PayloadAvailable {
@@ -43,6 +49,12 @@ func (bs *ChainService) AnalyzePQBlock(ctx context.Context, root phase0.Root) *p
 		}
 		callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		raw, e := client.GetRPCClient().GetPQHeaderJSON(callCtx, common.HexToHash(out.ExecutionHash))
+		if e == nil {
+			canonical, canonicalErr := client.GetRPCClient().GetPQCanonicalHash(callCtx, out.ExecutionNumber)
+			if canonicalErr == nil {
+				out.PayloadCanonical = canonicalPayloadStatus(canonical, common.HexToHash(out.ExecutionHash))
+			}
+		}
 		cancel()
 		if e != nil {
 			continue
@@ -90,6 +102,11 @@ func PQBlockFromResponse(b *CombinedBlockResponse, profile string) *pqc.Block {
 		out.Error = "Execution payload envelope is unavailable; retry after it arrives"
 		return out
 	}
+	out.EnvelopeRoot = fmt.Sprintf("0x%x", b.Payload.Message.BeaconBlockRoot[:])
+	if b.Payload.Message.BeaconBlockRoot != b.Root {
+		out.Error = "Execution envelope does not bind to the requested beacon root"
+		return out
+	}
 	payload := b.Payload.Message.Payload
 	out.PayloadAvailable = true
 	out.ExecutionHash = common.Hash(payload.BlockHash).Hex()
@@ -129,4 +146,24 @@ func publicPQRequests(r *all.ExecutionRequests) ([]*pqc.Request, uint64) {
 	// Older registration schemas remain counted but are not misdecoded as current
 	// preregistrations. They are retained in the original source JSON/downloads.
 	return rows, count
+}
+
+func canonicalPayloadStatus(canonical, payload common.Hash) string {
+	if canonical == (common.Hash{}) || payload == (common.Hash{}) {
+		return "unavailable"
+	}
+	if canonical == payload {
+		return "canonical"
+	}
+	return "orphaned"
+}
+func payloadStatusName(status dbtypes.PayloadStatus) string {
+	switch status {
+	case dbtypes.PayloadStatusCanonical:
+		return "canonical"
+	case dbtypes.PayloadStatusOrphaned:
+		return "orphaned"
+	default:
+		return "missing"
+	}
 }

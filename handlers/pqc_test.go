@@ -32,7 +32,7 @@ func TestPQCursorRejectsMalformedOrUnboundedInput(t *testing.T) {
 
 func TestPQPageCountsUnavailableSeparatelyFromInlineAndAggregation(t *testing.T) {
 	d := &models.PQCPageData{}
-	for _, b := range []*pqc.Block{nil, {}, {PayloadAvailable: true, Aggregation: &pqc.Aggregation{Status: "proof_unavailable"}}, {PayloadAvailable: true, Aggregation: &pqc.Aggregation{Status: "inline", PQTransactionCount: 3}}, {PayloadAvailable: true, Aggregation: &pqc.Aggregation{Status: "aggregate", PQTransactionCount: 3, ClaimCount: 3, ProofBytes: 159920}}} {
+	for _, b := range []*pqc.Block{nil, {}, {PayloadAvailable: true, PayloadCanonical: "canonical", Aggregation: &pqc.Aggregation{Status: "proof_unavailable"}}, {PayloadAvailable: true, PayloadCanonical: "canonical", Aggregation: &pqc.Aggregation{Status: "inline", PQTransactionCount: 3}}, {PayloadAvailable: true, PayloadCanonical: "canonical", Aggregation: &pqc.Aggregation{Status: "aggregate", PQTransactionCount: 3, ClaimCount: 3, ProofBytes: 159920}}} {
 		addPQCounts(d, b)
 	}
 	if d.UnavailableBlocks != 3 || d.AggregateBlocks != 1 || d.InlineBlocks != 1 || d.ProofBytes != 159920 || d.PQTransactions != 6 || d.Claims != 3 {
@@ -44,7 +44,7 @@ func TestPQTemplatesExposeProvenanceWithoutClaimingCryptographicVerification(t *
 	old := utils.Config
 	utils.Config = &types.Config{}
 	defer func() { utils.Config = old }()
-	b := &pqc.Block{Slot: 123, Root: "0x123", Profile: pqc.PrivateProfile, Finalized: true, PayloadAvailable: true, Aggregation: &pqc.Aggregation{Status: "aggregate", ProofBytes: 159920, DeclaredSignatureBytes: 23220, ClaimCount: 3, Transactions: []*pqc.Transaction{{Hash: "0x123", Index: 4, Declarations: []*pqc.Declaration{{Scheme: "SPHINCS+", Key: "<script>bad()</script>", Witness: "aggregate", UsesSignatureHash: true, SignatureBytes: 7740}}}}}, Commitments: &pqc.Commitments{Status: "match", Source: "test EL"}, Consensus: &pqc.Consensus{SignatureBytes: 2404, LeafIndex: 99, AttestationProofBytes: 32000}, Requests: []*pqc.Request{{Type: "7 · Validator preregistration", Key: "0xabc"}}}
+	b := &pqc.Block{Slot: 123, Root: "0x123", Profile: pqc.PrivateProfile, Finalized: true, PayloadAvailable: true, PayloadCanonical: "canonical", Aggregation: &pqc.Aggregation{Status: "aggregate", ProofBytes: 159920, DeclaredSignatureBytes: 23220, ClaimCount: 3, Transactions: []*pqc.Transaction{{Hash: "0x123", Index: 4, Declarations: []*pqc.Declaration{{Scheme: "SPHINCS+", Key: "<script>bad()</script>", Witness: "aggregate", UsesSignatureHash: true, SignatureBytes: 7740}}}}}, Commitments: &pqc.Commitments{Status: "match", Source: "test EL"}, Consensus: &pqc.Consensus{SignatureBytes: 2404, LeafIndex: 99, AttestationProofBytes: 32000}, Requests: []*pqc.Request{{Type: "7 · Validator preregistration", Key: "0xabc"}}}
 	for _, tc := range []struct {
 		file string
 		data any

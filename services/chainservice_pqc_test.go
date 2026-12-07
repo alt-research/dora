@@ -1,6 +1,7 @@
 package services
 
 import (
+	"github.com/ethereum/go-ethereum/common"
 	"testing"
 
 	"github.com/ethpandaops/dora/pqc"
@@ -18,7 +19,7 @@ func TestPQBlockSeparatesParentRequestsCurrentPayloadAndConsensus(t *testing.T) 
 	if unavailable.PayloadAvailable || unavailable.Aggregation != nil || unavailable.Consensus == nil || unavailable.Consensus.AttestationProofBytes != 2 || unavailable.ParentRequestCount != 1 || !unavailable.Orphaned {
 		t.Fatalf("late envelope: %+v", unavailable)
 	}
-	b.Payload = &all.SignedExecutionPayloadEnvelope{Message: &all.ExecutionPayloadEnvelope{Payload: &all.ExecutionPayload{Version: spec.DataVersionPQ, BlockNumber: 10, BlockHash: phase0.Hash32{6}}, ExecutionRequests: current}}
+	b.Payload = &all.SignedExecutionPayloadEnvelope{Message: &all.ExecutionPayloadEnvelope{BeaconBlockRoot: b.Root, Payload: &all.ExecutionPayload{Version: spec.DataVersionPQ, BlockNumber: 10, BlockHash: phase0.Hash32{6}}, ExecutionRequests: current}}
 	available := PQBlockFromResponse(b, pqc.PrivateProfile)
 	if !available.PayloadAvailable || available.Slot != 123 || available.ExecutionNumber != 10 || available.Aggregation.Status != "no_dependencies" {
 		t.Fatalf("late envelope not repaired: %+v", available)
@@ -48,5 +49,18 @@ func TestPQUnavailableResponsesAndBoundedPublicRequestRows(t *testing.T) {
 	rows, count := publicPQRequests(requests)
 	if len(rows) != 128 || count != 140 {
 		t.Fatalf("unbounded requests: %d/%d", len(rows), count)
+	}
+}
+
+func TestPQCanonicalPayloadStateDoesNotConfuseBeaconFinalityWithELInclusion(t *testing.T) {
+	canonical := common.HexToHash("0x01")
+	losing := common.HexToHash("0x02")
+	if canonicalPayloadStatus(canonical, losing) != "orphaned" || canonicalPayloadStatus(canonical, canonical) != "canonical" || canonicalPayloadStatus(common.Hash{}, canonical) != "unavailable" {
+		t.Fatal("canonical execution mapping lost")
+	}
+	b := &CombinedBlockResponse{Root: phase0.Root{1}, Block: &all.SignedBeaconBlock{Message: &all.BeaconBlock{Body: &all.BeaconBlockBody{}}}, Payload: &all.SignedExecutionPayloadEnvelope{Message: &all.ExecutionPayloadEnvelope{BeaconBlockRoot: phase0.Root{2}, Payload: &all.ExecutionPayload{}}}}
+	out := PQBlockFromResponse(b, pqc.PrivateProfile)
+	if out.PayloadAvailable || out.Aggregation != nil || out.Error == "" {
+		t.Fatal("wrong-root envelope presented as evidence")
 	}
 }

@@ -43,6 +43,7 @@ type TransactionPageDataBlock struct {
 // TransactionPageData is a struct to hold info for the transaction page
 type TransactionPageData struct {
 	PQ                 *pqc.Transaction `json:"pq,omitempty" ssz-type:"optional"`
+	PQPayloadCanonical string           `json:"pq_payload_canonical"`
 	PQBlockStatus      string           `json:"pq_block_status"`
 	PQCommitmentStatus string           `json:"pq_commitment_status"`
 	TxHash             []byte           `json:"tx_hash" ssz-size:"32"`

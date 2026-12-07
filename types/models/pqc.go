@@ -8,6 +8,8 @@ type PQBlockResponse struct {
 	Block *pqc.Block `json:"block" ssz-type:"optional"`
 }
 type PQCPageData struct {
+	OrphanedPayloads  uint64             `json:"orphaned_payloads"`
+	RepeatedPayloads  uint64             `json:"repeated_payloads"`
 	Service           *pqc.ServiceStatus `json:"service,omitempty" ssz-type:"optional"`
 	Profile           string             `json:"profile"`
 	SDKRevision       string             `json:"sdk_revision"`

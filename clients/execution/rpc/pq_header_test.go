@@ -58,3 +58,46 @@ func TestPQHeaderRPCUsesExactHashAndPreservesPrivateFields(t *testing.T) {
 		t.Fatal("uninitialized client accepted")
 	}
 }
+
+func TestPQCanonicalMappingUsesNumberAndRejectsUnknownOrWrongNumber(t *testing.T) {
+	hash := common.HexToHash("0x123")
+	mode := "good"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     json.RawMessage   `json:"id"`
+			Method string            `json:"method"`
+			Params []json.RawMessage `json:"params"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		if req.Method != "eth_getBlockByNumber" || len(req.Params) != 2 || string(req.Params[0]) != `"0x13a"` || string(req.Params[1]) != "false" {
+			t.Errorf("unsafe canonical lookup: %+v", req)
+		}
+		var result any = map[string]any{"hash": hash.Hex(), "number": "0x13a"}
+		if mode == "unknown" {
+			result = nil
+		}
+		if mode == "wrong-number" {
+			result = map[string]any{"hash": hash.Hex(), "number": "0x13b"}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	defer server.Close()
+	client, e := NewExecutionClient("test", server.URL, nil, nil, logrus.New())
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = client.Initialize(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	got, e := client.GetPQCanonicalHash(context.Background(), 314)
+	if e != nil || got != hash {
+		t.Fatalf("canonical hash: %s %v", got, e)
+	}
+	for _, bad := range []string{"unknown", "wrong-number"} {
+		mode = bad
+		if _, e = client.GetPQCanonicalHash(context.Background(), 314); e == nil {
+			t.Fatalf("%s mapping accepted", bad)
+		}
+	}
+}

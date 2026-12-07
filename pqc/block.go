@@ -3,23 +3,26 @@ package pqc
 // Block contains public explorer data only. Authentication tokens, private keys
 // and signer recovery/slashing histories are never read by this view.
 type Block struct {
-	Slot               uint64       `json:"slot"`
-	Root               string       `json:"root"`
-	ExecutionHash      string       `json:"execution_hash"`
-	ExecutionNumber    uint64       `json:"execution_number"`
-	Profile            string       `json:"profile"`
-	Orphaned           bool         `json:"orphaned"`
-	Finalized          bool         `json:"finalized"`
-	PayloadAvailable   bool         `json:"payload_available"`
-	Error              string       `json:"error,omitempty"`
-	Aggregation        *Aggregation `json:"aggregation,omitempty" ssz-type:"optional"`
-	Commitments        *Commitments `json:"commitments,omitempty" ssz-type:"optional"`
-	Consensus          *Consensus   `json:"consensus,omitempty" ssz-type:"optional"`
-	Requests           []*Request   `json:"requests"`
-	ParentRequests     []*Request   `json:"parent_requests"`
-	RequestCount       uint64       `json:"request_count"`
-	ParentRequestCount uint64       `json:"parent_request_count"`
-	RequestsLimited    bool         `json:"requests_limited"`
+	PayloadCanonical     string       `json:"payload_canonical"`
+	IndexedPayloadStatus string       `json:"indexed_payload_status"`
+	EnvelopeRoot         string       `json:"envelope_root"`
+	Slot                 uint64       `json:"slot"`
+	Root                 string       `json:"root"`
+	ExecutionHash        string       `json:"execution_hash"`
+	ExecutionNumber      uint64       `json:"execution_number"`
+	Profile              string       `json:"profile"`
+	Orphaned             bool         `json:"orphaned"`
+	Finalized            bool         `json:"finalized"`
+	PayloadAvailable     bool         `json:"payload_available"`
+	Error                string       `json:"error,omitempty"`
+	Aggregation          *Aggregation `json:"aggregation,omitempty" ssz-type:"optional"`
+	Commitments          *Commitments `json:"commitments,omitempty" ssz-type:"optional"`
+	Consensus            *Consensus   `json:"consensus,omitempty" ssz-type:"optional"`
+	Requests             []*Request   `json:"requests"`
+	ParentRequests       []*Request   `json:"parent_requests"`
+	RequestCount         uint64       `json:"request_count"`
+	ParentRequestCount   uint64       `json:"parent_request_count"`
+	RequestsLimited      bool         `json:"requests_limited"`
 }
 
 type Consensus struct {

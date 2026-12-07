@@ -131,3 +131,13 @@ API generation pass. Readiness telemetry is implemented and guarded by bounded
 server-only credentials, exact identity checks and redirect refusal. All source
 changes remain read-only with respect to chain/SQL/history data. Native image
 and actual browser acceptance are the next gate.
+
+Real retained-network acceptance found69 nonempty revealed payload rows behind
+canonical beacon blocks, while only59 distinct payloads belong to the canonical
+EL chain. Beacon finality and stored payload metadata are insufficient to infer
+EL inclusion; some preserved metadata also disagrees with current number/hash
+mapping. The new view now checks the configured EL's canonical number→hash
+mapping independently, counts distinct canonical EL payloads and keeps losing
+revealed payload evidence visible separately. Envelope beacon-root binding is
+checked before claims or downloads are associated with a slot. All historical
+SQL/Pebble data remain untouched; no root expectations change.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 )
 
 // GetPQHeaderJSON retains private header fields that go-ethereum does not know.
@@ -21,4 +22,23 @@ func (ec *ExecutionClient) GetPQHeaderJSON(ctx context.Context, hash common.Hash
 		return nil, fmt.Errorf("execution header unavailable")
 	}
 	return raw, nil
+}
+
+// GetPQCanonicalHash checks the canonical EL number mapping independently of
+// retained beacon payload history, which can contain revealed losing payloads.
+func (ec *ExecutionClient) GetPQCanonicalHash(ctx context.Context, number uint64) (common.Hash, error) {
+	if ec.rpcClient == nil {
+		return common.Hash{}, fmt.Errorf("execution RPC is not initialized")
+	}
+	var result *struct {
+		Hash   common.Hash    `json:"hash"`
+		Number hexutil.Uint64 `json:"number"`
+	}
+	if err := ec.rpcClient.CallContext(ctx, &result, "eth_getBlockByNumber", hexutil.EncodeUint64(number), false); err != nil {
+		return common.Hash{}, err
+	}
+	if result == nil || uint64(result.Number) != number || result.Hash == (common.Hash{}) {
+		return common.Hash{}, fmt.Errorf("canonical execution mapping unavailable")
+	}
+	return result.Hash, nil
 }

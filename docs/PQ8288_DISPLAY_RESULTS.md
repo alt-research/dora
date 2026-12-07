@@ -24,7 +24,14 @@ material is copied into Dora.
 
 ## Real retained-network and browser acceptance
 
-Pending the qualified native source image deployment and public evidence audit.
+The first native deployment preserved all144 distinct historical transactions
+and77 complete explorer files (394,470,429bytes), verified the backup byte for
+byte and passed SQLite integrity. All10 other services retained identical
+container IDs and start timestamps. Real UI inspection detected69 revealed
+payloads behind canonical beacon blocks, including losing EL payloads; this
+exposed why beacon canonicality and retained payload flags must not be used as
+the canonical EL aggregate counter. The follow-up explicitly checks current
+EL number/hash mapping and root binding. Final image/browser audit follows.
 The explorer data folder is backed up in full after stopping only Dora normally.
 EL, CL and validator services continue unchanged. This section will record exact
 image/source identity, transaction/proof inventory, backup integrity and browser

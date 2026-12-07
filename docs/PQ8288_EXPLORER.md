@@ -9,7 +9,11 @@ No connection to an external devnet is required.
 
 - `/pqc`: cursor-paginated canonical nonempty payload inventory, actual proof
   byte counts, distinct block claims, inline witness blocks and data availability.
-  Counters describe the displayed page of at most100 payloads, not all history.
+  Counters describe distinct canonical EL payloads represented in the displayed
+  page of at most100 beacon rows, not all history. Losing revealed payloads
+  remain separately visible. Canonical EL membership is checked with a configured
+  node's number→hash mapping; beacon finality and old index metadata alone are
+  insufficient. Envelope beacon-root binding is checked before using its material.
 - `/slot/{indexed-slot-or-root}/pqc`: retained envelope evidence, canonical/orphan
   and finality state, transaction PROOF declarations, resolved signing messages,
   SPHINCS+ keys, exact retained wire downloads and aggregate proof downloads.
