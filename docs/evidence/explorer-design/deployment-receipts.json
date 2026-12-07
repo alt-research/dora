@@ -1,0 +1,38 @@
+[
+  {
+    "time": 1796635767,
+    "root": "/Users/fy/Projects/.eth2030-pq-service-20261207-a",
+    "backup": "/Users/fy/Projects/.eth2030-pq-service-20261207-a/backups/dora-design-1796635762435810000",
+    "source": "edc7826ccdb5868baee910639e27f4723bae2206",
+    "image": {
+      "id": "sha256:5fbd38ef40183962c922018b92314b90fe8e989a909a0287d2713bfe1118e122",
+      "architecture": "arm64",
+      "source": "edc7826ccdb5868baee910639e27f4723bae2206"
+    },
+    "backup_files": 107,
+    "backup_bytes": 577086271,
+    "sqlite_integrity": "ok",
+    "distinct_historical_transactions": 144,
+    "other_services_unchanged": true,
+    "other_service_count": 10
+  },
+  {
+    "time": 1796635803,
+    "root": "/Users/fy/Projects/.eth2030-pq-full-20261206-b",
+    "backup": "/Users/fy/Projects/.eth2030-pq-full-20261206-b/backups/dora-design-1796635784173769000",
+    "source": "edc7826ccdb5868baee910639e27f4723bae2206",
+    "image": {
+      "id": "sha256:5fbd38ef40183962c922018b92314b90fe8e989a909a0287d2713bfe1118e122",
+      "architecture": "arm64",
+      "source": "edc7826ccdb5868baee910639e27f4723bae2206"
+    },
+    "backup_files": 385,
+    "backup_bytes": 3004868870,
+    "sqlite_integrity": "ok",
+    "distinct_historical_transactions": 137,
+    "frozen_workload_transactions": 144,
+    "preexisting_sql_missing_workload_transactions": 7,
+    "other_services_unchanged": true,
+    "other_service_count": 9
+  }
+]

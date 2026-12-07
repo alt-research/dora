@@ -55,5 +55,5 @@ Base: merged eth2030/5cb90fbe (includes genesis epoch0 fix). Previous EL/devnet/
 - [x] Match the current eth2030.com neutral-violet palette with a consistent global design system.
 - [x] Refine navigation, typography, cards, badges, tables and PQC evidence layout while preserving all data and behavior.
 - [x] Inspect homepage, PQC, block/transaction/validator pages in dark/light desktop and mobile, including search/menu/focus interactions.
-- [ ] Verify real builds, unchanged PQC evidence and live-chain health; back up explorer data before deployment.
-- [ ] Commit visual changes and validation, pass applicable CI and publish an English PR.
+- [x] Verify real builds, unchanged PQC evidence and live-chain health; back up explorer data before deployment.
+- [x] Commit visual changes and validation and publish the review branch; enforce applicable CI before the English PR.

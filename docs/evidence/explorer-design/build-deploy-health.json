@@ -1,0 +1,51 @@
+{
+  "samples": 35,
+  "failed_samples": 0,
+  "all_execution_verified": true,
+  "first": {
+    "time": 1796635530,
+    "independent_pq8288": {
+      "minimum_finalized_epoch": 371,
+      "common_finalized_root": true,
+      "all_execution_verified": true,
+      "heads": [
+        2990,
+        2990,
+        2990
+      ]
+    },
+    "preserved_previous_network": {
+      "minimum_finalized_epoch": 1948,
+      "common_finalized_root": true,
+      "all_execution_verified": true,
+      "heads": [
+        15601,
+        15601,
+        15601
+      ]
+    }
+  },
+  "last": {
+    "time": 1796635876,
+    "independent_pq8288": {
+      "minimum_finalized_epoch": 378,
+      "common_finalized_root": true,
+      "all_execution_verified": true,
+      "heads": [
+        3047,
+        3047,
+        3047
+      ]
+    },
+    "preserved_previous_network": {
+      "minimum_finalized_epoch": 1954,
+      "common_finalized_root": true,
+      "all_execution_verified": true,
+      "heads": [
+        15658,
+        15658,
+        15658
+      ]
+    }
+  }
+}

@@ -208,3 +208,14 @@ covers8/32/64 without changing protocol data or any existing expected root.
 Full normal/race suites, affected rendering race tests, vet, staticcheck, API
 generation and all7 theme behavior tests pass. Both retained networks remain
 execution-verified with common finalized roots before the image build.
+
+Native production source edc7826c (image5fbd38ef) is deployed on both preserved
+networks. Complete107-file and385-file closed SQLite/Pebble backups pass exact
+inventory and integrity checks; all10/9 other services retain container IDs and
+start times. Both unchanged public audits pass all288 transaction pages, original
+headers/claims/wire/proofs/roots and three EL peer mappings. Canonical aggregate
+counts remain57/67; independent inline count remains2. Thirty-five build/deploy
+health samples pass, and both chains advance with verified execution and common
+finalized roots. Production dark/light/mobile screenshots and scoped verification
+receipts are retained in docs/evidence/explorer-design. Hosted final-head checks
+and English PR/ordinary merge are the remaining delivery gate on GitHub.
