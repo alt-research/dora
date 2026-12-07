@@ -1,0 +1,18 @@
+{
+  "time": 1796654195,
+  "dora": "http://127.0.0.1:51080",
+  "revealed_payload_rows": 60,
+  "distinct_canonical_payloads": 54,
+  "canonical_aggregate_blocks": 53,
+  "canonical_inline_blocks": 1,
+  "losing_payloads_retained": 6,
+  "distinct_canonical_transactions": 144,
+  "canonical_proof_bytes": 8359424,
+  "indexed_metadata_disagreements": 3,
+  "el_peers": 3,
+  "public_transaction_pages": 144,
+  "original_expected_roots_unchanged": true,
+  "claims_header_wire_and_downloads_checked": true,
+  "native_signature_reverification": false,
+  "native_signature_scope": "Existing accepted EL campaign; this audit checks identical public proof bytes and commitments, not a new SDK verifier."
+}

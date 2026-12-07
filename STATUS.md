@@ -296,3 +296,9 @@ an overview requested before indexing retains an all-zero beacon root while a
 fresh frames tab resolves the exact canonical PQ block. Cache TTL currently
 reaches 30 minutes even before finality/indexing; this follow-up will bound
 unresolved/unfinalized pages without changing roots or index history.
+
+Cache recovery is locally qualified: all144 transaction evidence links,54
+canonical payloads and the128-validator/144-fee cross-page audit pass after a
+clean, fully backed-up Dora-only upgrade. Full Go race/vet,7 theme and5 audit
+controls pass. Historical index hints remain distinct from actual EL mapping.
+Hosted delivery is tracked on the PR; no roots or prior implementations change.

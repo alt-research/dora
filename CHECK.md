@@ -70,7 +70,7 @@ Base: merged eth2030/5cb90fbe (includes genesis epoch0 fix). Previous EL/devnet/
 ## Fresh-genesis transaction page cache recovery (2026-12-07)
 
 - [x] Reproduce the actual overview missing its canonical PQ link while a fresh frames tab resolves it.
-- [ ] Bound incomplete/unfinalized transaction page caching and invalidate old long-lived entries.
-- [ ] Test pending-to-finalized transitions and preserve finalized cache behavior; run full/race/vet/build checks.
-- [ ] Build the exact source, cleanly upgrade only the new devnet Dora, reproduce cache recovery, and rerun complete public audits.
+- [x] Bound incomplete/unfinalized transaction page caching and invalidate old long-lived entries.
+- [x] Test pending-to-finalized transitions and preserve finalized cache behavior; run full/race/vet/build checks.
+- [x] Build the exact source, cleanly upgrade only the new devnet Dora, reproduce cache recovery, and rerun complete public audits.
 - [ ] Publish English PR after local acceptance and hosted checks pass; preserve all maintained PQ implementations.
