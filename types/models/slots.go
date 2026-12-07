@@ -60,10 +60,11 @@ type SlotsPageDataSlot struct {
 	Slot                    uint64                    `json:"slot"`
 	Epoch                   uint64                    `json:"epoch"`
 	Ts                      time.Time                 `json:"ts"`
-	Finalized               bool                      `json:"scheduled"`
-	Scheduled               bool                      `json:"finalized"`
+	Finalized               bool                      `json:"finalized"`
+	Scheduled               bool                      `json:"scheduled"`
 	Status                  uint8                     `json:"status"`
 	PayloadStatus           uint8                     `json:"payload_status"`
+	PayloadCanonical        string                    `json:"payload_canonical"`
 	Safe                    bool                      `json:"safe"`
 	Synchronized            bool                      `json:"synchronized"`
 	Proposer                uint64                    `json:"proposer"`

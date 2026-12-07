@@ -24,7 +24,9 @@ class Document(HTMLParser):
         self.links = []
         self.text = []
         self.rows = []
+        self.row_links = []
         self._row = None
+        self._row_links = None
         self._cell = None
         self._ignore = 0
 
@@ -34,8 +36,11 @@ class Document(HTMLParser):
             self._ignore += 1
         if tag == 'a' and attrs.get('href'):
             self.links.append(attrs['href'])
+            if self._row_links is not None:
+                self._row_links.append(attrs['href'])
         if tag == 'tr':
             self._row = []
+            self._row_links = []
         if tag in ('th', 'td') and self._row is not None:
             self._cell = []
 
@@ -47,7 +52,9 @@ class Document(HTMLParser):
             self._cell = None
         if tag == 'tr' and self._row is not None:
             self.rows.append(self._row)
+            self.row_links.append(self._row_links)
             self._row = None
+            self._row_links = None
 
     def handle_data(self, value):
         if self._ignore or not value.strip():
@@ -106,7 +113,7 @@ def read_response(base, path, output):
         elif 'html' in record['content_type']:
             doc = Document()
             doc.feed(body.decode('utf-8'))
-            record.update(text=' '.join(doc.text), links=doc.links, rows=doc.rows)
+            record.update(text=' '.join(doc.text), links=doc.links, rows=doc.rows, row_links=doc.row_links)
             record['template_error'] = any(s in record['text'] for s in (
                 'Internal server error', 'error calling ', 'template: ', '<no value>'))
     except Exception as error:
@@ -160,15 +167,54 @@ def main():
                     '/slot/363?download=payload-json'))
     targets.update('/validator/' + v['index'] for v in validators)
     targets.update('/api/v1/validator/' + v['index'] for v in validators)
+    targets.update('/validator/' + v['validator']['pubkey'] for v in validators)
+    targets.update('/api/v1/validator/' + v['validator']['pubkey'] for v in validators)
     targets.update('/tx/' + tx['id'] for tx in transactions)
+    key = validators[0]['validator']['pubkey']
+    targets.update(('/search?q=' + key, '/search/validator?q=' + key[2:10],
+                    '/api/v1/validator_names?indices=0,127',
+                    '/api/v1/validator_names?pubkeys=' + key,
+                    '/api/v1/validators/status?indices=0,127',
+                    '/api/v1/validators?limit=1000',
+                    '/api/v1/validators?pubkey=' + key,
+                    '/validators?f&f.pubkey=' + key,
+                    '/validators/withdrawal-dashboard?address=' + transactions[0]['sender'],
+                    '/token/0x' + 'ff' * 19 + 'fe'))
+    targets.update('/validator/0?v=' + tab for tab in ('blocks', 'attestations', 'deposits', 'withdrawals', 'withdrawalrequests', 'consolidationrequests'))
     rows = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         for i, row in enumerate(pool.map(lambda path: read_response(args.dora, path, args.output), sorted(targets))):
             rows.append(row)
             if i % 50 == 0:
                 print(json.dumps({'completed': i + 1, 'total': len(targets)}), flush=True)
+    # Follow the real keyset cursor links, rather than treating an arbitrary
+    # page number as a cursor. A small frozen workload must fit within this cap.
+    pagination = []
+    for family in ['/transactions'] + ['/address/' + sender for sender in sorted({tx['sender'] for tx in transactions})]:
+        current = next((row for row in rows if row['path'] == family), None)
+        if current is None:
+            current = read_response(args.dora, family, args.output)
+            rows.append(current)
+        visited = {family}
+        chain = [family]
+        for _ in range(32):
+            candidates = []
+            for href in current.get('links', []):
+                link = urllib.parse.urlsplit(href)
+                path = link.path or family
+                query = urllib.parse.parse_qs(link.query)
+                candidate = path + ('?' + link.query if link.query else '')
+                if path == family and 'p' in query and candidate not in visited:
+                    candidates.append(candidate)
+            if not candidates:
+                break
+            current = read_response(args.dora, candidates[-1], args.output)
+            visited.add(current['path'])
+            chain.append(current['path'])
+            rows.append(current)
+        pagination.append({'family': family, 'pages': chain, 'bound': 32})
     report = {'time': int(time.time()), 'dora': args.dora, 'registered_get_surfaces': inventory,
-              'requests': len(rows), 'rows': rows,
+              'requests': len(rows), 'pagination': pagination, 'rows': rows,
               'transport_errors': [x['path'] for x in rows if x.get('transport_error')],
               'invalid_json': [x['path'] for x in rows if x.get('json_valid') is False],
               'template_errors': [x['path'] for x in rows if x.get('template_error')],

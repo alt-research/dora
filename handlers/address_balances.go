@@ -50,7 +50,7 @@ func AddressBalances(w http.ResponseWriter, r *http.Request) {
 
 func getAddressBalancesPageData(addressBytes []byte) (*AddressBalancesResponse, error) {
 	pageData := &AddressBalancesResponse{}
-	pageCacheKey := fmt.Sprintf("addr_balances:%x", addressBytes)
+	pageCacheKey := fmt.Sprintf("addr_balances:v2:%x", addressBytes)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildBalancesResponse(pageCall.CallCtx, addressBytes)
 		pageCall.CacheTimeout = cacheTimeout

@@ -195,7 +195,7 @@ func SlotBlob(w http.ResponseWriter, r *http.Request) {
 
 func getSlotPageData(blockSlot int64, blockRoot []byte) (*models.SlotPageData, error) {
 	pageData := &models.SlotPageData{}
-	pageCacheKey := fmt.Sprintf("slot:%v:%x", blockSlot, blockRoot)
+	pageCacheKey := fmt.Sprintf("slot:v2:%v:%x", blockSlot, blockRoot)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildSlotPageData(pageCall.CallCtx, blockSlot, blockRoot)
 		pageCall.CacheTimeout = cacheTimeout
@@ -214,7 +214,7 @@ func getSlotPageData(blockSlot int64, blockRoot []byte) (*models.SlotPageData, e
 func buildSlotPageData(ctx context.Context, blockSlot int64, blockRoot []byte) (*models.SlotPageData, time.Duration) {
 	chainState := services.GlobalBeaconService.GetChainState()
 	currentSlot := chainState.CurrentSlot()
-	finalizedEpoch, _ := services.GlobalBeaconService.GetFinalizedEpoch()
+	finalizedEpoch, finalizedRoot := chainState.GetFinalizedCheckpoint()
 	var blockData *services.CombinedBlockResponse
 	var err error
 	if blockSlot > -1 {
@@ -248,6 +248,14 @@ func buildSlotPageData(ctx context.Context, blockSlot int64, blockRoot []byte) (
 
 	epoch := chainState.EpochOfSlot(slot)
 
+	var viewedRoot []byte
+	if blockData != nil {
+		viewedRoot = blockData.Root[:]
+	}
+	blockFinalized := services.FinalizedByCheckpoint(uint64(slot), viewedRoot, uint64(chainState.EpochStartSlot(finalizedEpoch)), finalizedRoot)
+	if blockData != nil && blockData.Orphaned {
+		blockFinalized = false
+	}
 	pageData := &models.SlotPageData{
 		Slot:             uint64(slot),
 		Epoch:            uint64(chainState.EpochOfSlot(slot)),
@@ -255,7 +263,7 @@ func buildSlotPageData(ctx context.Context, blockSlot int64, blockRoot []byte) (
 		NextSlot:         uint64(slot + 1),
 		PreviousSlot:     uint64(slot - 1),
 		Future:           slot >= currentSlot,
-		EpochFinalized:   finalizedEpoch >= chainState.EpochOfSlot(slot),
+		EpochFinalized:   blockFinalized,
 		Badges:           []*models.SlotPageBlockBadge{},
 		TracoorUrl:       utils.Config.Frontend.TracoorUrl,
 		XatuEnabled:      xatu.GlobalClient != nil,

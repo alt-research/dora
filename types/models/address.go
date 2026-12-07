@@ -91,19 +91,20 @@ type AddressPageDataTokenBalance struct {
 
 // AddressPageDataTransaction represents a transaction in the transactions tab
 type AddressPageDataTransaction struct {
-	TxHash         []byte    `json:"tx_hash"`
-	BlockNumber    uint64    `json:"block_number"`
-	BlockUid       uint64    `json:"block_uid"`
-	BlockRoot      []byte    `json:"block_root"`     // For linking to /slot/{root}
-	BlockOrphaned  bool      `json:"block_orphaned"` // True if block is orphaned
-	BlockTime      time.Time `json:"block_time"`
-	FromAddr       []byte    `json:"from_addr"`
-	FromID         uint64    `json:"from_id"`
-	FromIsContract bool      `json:"from_is_contract"`
-	ToAddr         []byte    `json:"to_addr"`
-	ToID           uint64    `json:"to_id"`
-	ToIsContract   bool      `json:"to_is_contract"`
-	HasTo          bool      `json:"has_to"` // false for contract creation
+	TxHash           []byte    `json:"tx_hash"`
+	BlockNumber      uint64    `json:"block_number"`
+	BlockUid         uint64    `json:"block_uid"`
+	BlockRoot        []byte    `json:"block_root"`     // For linking to /slot/{root}
+	BlockOrphaned    bool      `json:"block_orphaned"` // True if block is orphaned
+	PayloadCanonical string    `json:"payload_canonical"`
+	BlockTime        time.Time `json:"block_time"`
+	FromAddr         []byte    `json:"from_addr"`
+	FromID           uint64    `json:"from_id"`
+	FromIsContract   bool      `json:"from_is_contract"`
+	ToAddr           []byte    `json:"to_addr"`
+	ToID             uint64    `json:"to_id"`
+	ToIsContract     bool      `json:"to_is_contract"`
+	HasTo            bool      `json:"has_to"` // false for contract creation
 	// IsMultiTarget marks a transaction that addresses several recipients rather than
 	// one, so a missing recipient is not a contract creation.
 	IsMultiTarget bool    `json:"is_multi_target"`
@@ -120,47 +121,49 @@ type AddressPageDataTransaction struct {
 
 // AddressPageDataTokenTransfer represents a token transfer
 type AddressPageDataTokenTransfer struct {
-	TxHash         []byte    `json:"tx_hash"`
-	TxHashRowspan  uint64    `json:"tx_hash_rowspan"` // >0 means render with rowspan, 0 means skip cell
-	BlockNumber    uint64    `json:"block_number"`
-	BlockUid       uint64    `json:"block_uid"`
-	BlockRoot      []byte    `json:"block_root"`     // For linking to /slot/{root}
-	BlockOrphaned  bool      `json:"block_orphaned"` // True if block is orphaned
-	BlockTime      time.Time `json:"block_time"`
-	FromAddr       []byte    `json:"from_addr"`
-	FromID         uint64    `json:"from_id"`
-	FromIsContract bool      `json:"from_is_contract"`
-	ToAddr         []byte    `json:"to_addr"`
-	ToID           uint64    `json:"to_id"`
-	ToIsContract   bool      `json:"to_is_contract"`
-	IsOutgoing     bool      `json:"is_outgoing"`
-	TokenID        uint64    `json:"token_id"`
-	Contract       []byte    `json:"contract"`
-	TokenName      string    `json:"token_name"`
-	TokenSymbol    string    `json:"token_symbol"`
-	Decimals       uint8     `json:"decimals"`
-	TokenType      uint8     `json:"token_type"`  // 1=ERC20, 2=ERC721, 3=ERC1155
-	TokenIndex     []byte    `json:"token_index"` // NFT token ID
-	Amount         float64   `json:"amount"`      // For ERC20
-	AmountRaw      []byte    `json:"amount_raw"`  // Raw amount
-	MethodName     string    `json:"method_name"` // Function name if known
+	TxHash           []byte    `json:"tx_hash"`
+	TxHashRowspan    uint64    `json:"tx_hash_rowspan"` // >0 means render with rowspan, 0 means skip cell
+	BlockNumber      uint64    `json:"block_number"`
+	BlockUid         uint64    `json:"block_uid"`
+	BlockRoot        []byte    `json:"block_root"`     // For linking to /slot/{root}
+	BlockOrphaned    bool      `json:"block_orphaned"` // True if block is orphaned
+	PayloadCanonical string    `json:"payload_canonical"`
+	BlockTime        time.Time `json:"block_time"`
+	FromAddr         []byte    `json:"from_addr"`
+	FromID           uint64    `json:"from_id"`
+	FromIsContract   bool      `json:"from_is_contract"`
+	ToAddr           []byte    `json:"to_addr"`
+	ToID             uint64    `json:"to_id"`
+	ToIsContract     bool      `json:"to_is_contract"`
+	IsOutgoing       bool      `json:"is_outgoing"`
+	TokenID          uint64    `json:"token_id"`
+	Contract         []byte    `json:"contract"`
+	TokenName        string    `json:"token_name"`
+	TokenSymbol      string    `json:"token_symbol"`
+	Decimals         uint8     `json:"decimals"`
+	TokenType        uint8     `json:"token_type"`  // 1=ERC20, 2=ERC721, 3=ERC1155
+	TokenIndex       []byte    `json:"token_index"` // NFT token ID
+	Amount           float64   `json:"amount"`      // For ERC20
+	AmountRaw        []byte    `json:"amount_raw"`  // Raw amount
+	MethodName       string    `json:"method_name"` // Function name if known
 }
 
 // AddressPageDataInternalTransaction is a per-transaction aggregate of
 // internal calls touching the address. One row per tx (not per call).
 type AddressPageDataInternalTransaction struct {
-	TxHash        []byte                                       `json:"tx_hash" ssz-size:"32"`
-	BlockNumber   uint64                                       `json:"block_number"`
-	BlockUid      uint64                                       `json:"block_uid"`
-	BlockRoot     []byte                                       `json:"block_root" ssz-size:"32"`
-	BlockOrphaned bool                                         `json:"block_orphaned"`
-	BlockTime     time.Time                                    `json:"block_time"`
-	InCount       uint16                                       `json:"in_count"`   // calls where address was callee
-	OutCount      uint16                                       `json:"out_count"`  // calls where address was caller
-	CallTypes     []AddressPageDataInternalTransactionCallType `json:"call_types"` // pre-expanded incoming call types
-	ValueIn       float64                                      `json:"value_in"`
-	ValueOut      float64                                      `json:"value_out"`
-	GasUsed       uint64                                       `json:"gas_used"`
+	TxHash           []byte                                       `json:"tx_hash" ssz-size:"32"`
+	BlockNumber      uint64                                       `json:"block_number"`
+	BlockUid         uint64                                       `json:"block_uid"`
+	BlockRoot        []byte                                       `json:"block_root" ssz-size:"32"`
+	BlockOrphaned    bool                                         `json:"block_orphaned"`
+	PayloadCanonical string                                       `json:"payload_canonical"`
+	BlockTime        time.Time                                    `json:"block_time"`
+	InCount          uint16                                       `json:"in_count"`   // calls where address was callee
+	OutCount         uint16                                       `json:"out_count"`  // calls where address was caller
+	CallTypes        []AddressPageDataInternalTransactionCallType `json:"call_types"` // pre-expanded incoming call types
+	ValueIn          float64                                      `json:"value_in"`
+	ValueOut         float64                                      `json:"value_out"`
+	GasUsed          uint64                                       `json:"gas_used"`
 }
 
 // AddressPageDataInternalTransactionCallType is a single bit of CallTypeMask
@@ -172,25 +175,27 @@ type AddressPageDataInternalTransactionCallType struct {
 
 // AddressPageDataWithdrawal represents a beacon withdrawal on the address page.
 type AddressPageDataWithdrawal struct {
-	BlockUid       uint64    `json:"block_uid"`
-	BlockNumber    uint64    `json:"block_number"`
-	BlockRoot      []byte    `json:"block_root" ssz-size:"32"`
-	BlockOrphaned  bool      `json:"block_orphaned"`
-	BlockTime      time.Time `json:"block_time"`
-	Type           uint8     `json:"type"`   // 1=full, 2=sweep, 3=requested
-	Amount         uint64    `json:"amount"` // Gwei
-	ValidatorIndex uint64    `json:"validator_index"`
-	ValidatorName  string    `json:"validator_name"`
-	IsBuilder      bool      `json:"is_builder"`
+	BlockUid         uint64    `json:"block_uid"`
+	BlockNumber      uint64    `json:"block_number"`
+	BlockRoot        []byte    `json:"block_root" ssz-size:"32"`
+	BlockOrphaned    bool      `json:"block_orphaned"`
+	PayloadCanonical string    `json:"payload_canonical"`
+	BlockTime        time.Time `json:"block_time"`
+	Type             uint8     `json:"type"`   // 1=full, 2=sweep, 3=requested
+	Amount           uint64    `json:"amount"` // Gwei
+	ValidatorIndex   uint64    `json:"validator_index"`
+	ValidatorName    string    `json:"validator_name"`
+	IsBuilder        bool      `json:"is_builder"`
 }
 
 // AddressPageDataBlockFee represents a block fee reward on the address page.
 type AddressPageDataBlockFee struct {
-	BlockUid      uint64    `json:"block_uid"`
-	BlockNumber   uint64    `json:"block_number"`
-	BlockRoot     []byte    `json:"block_root" ssz-size:"32"`
-	BlockOrphaned bool      `json:"block_orphaned"`
-	BlockTime     time.Time `json:"block_time"`
-	Amount        float64   `json:"amount"`
-	AmountRaw     []byte    `json:"amount_raw" ssz-size:"32"`
+	BlockUid         uint64    `json:"block_uid"`
+	BlockNumber      uint64    `json:"block_number"`
+	BlockRoot        []byte    `json:"block_root" ssz-size:"32"`
+	BlockOrphaned    bool      `json:"block_orphaned"`
+	PayloadCanonical string    `json:"payload_canonical"`
+	BlockTime        time.Time `json:"block_time"`
+	Amount           float64   `json:"amount"`
+	AmountRaw        []byte    `json:"amount_raw" ssz-size:"32"`
 }

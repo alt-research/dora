@@ -130,7 +130,7 @@ func Address(w http.ResponseWriter, r *http.Request) {
 
 func getAddressPageData(addressBytes []byte, tabView string, pageIdx, pageSize uint64, urlArgs url.Values, cacheKeyArgs string) (*models.AddressPageData, error) {
 	pageData := &models.AddressPageData{}
-	pageCacheKey := fmt.Sprintf("address:%x:%v", addressBytes, cacheKeyArgs)
+	pageCacheKey := fmt.Sprintf("address:v2:%x:%v", addressBytes, cacheKeyArgs)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildAddressPageData(pageCall.CallCtx, addressBytes, tabView, pageIdx, pageSize, urlArgs)
 		pageCall.CacheTimeout = cacheTimeout
@@ -456,6 +456,7 @@ func loadTransactionsTab(ctx context.Context, pageData *models.AddressPageData, 
 
 	// Batch lookup blocks using GetDbBlocksByFilter (includes cached blocks)
 	blockMap := make(map[uint64]*dbtypes.AssignedSlot, len(blockUids))
+	payloadCanonical := executionInclusionLookup(ctx, blockMap)
 	if len(blockUids) > 0 {
 		filter := &dbtypes.BlockFilter{
 			BlockUids:    blockUids,
@@ -480,8 +481,8 @@ func loadTransactionsTab(ctx context.Context, pageData *models.AddressPageData, 
 		slot := tx.BlockUid >> 16
 		blockTime := chainState.SlotToTime(phase0.Slot(slot))
 
-		// Calculate tx fee: gasUsed * gasPrice (gasPrice is in Gwei)
-		txFee := float64(tx.GasUsed) * tx.GasPrice / 1e9
+		// Use the receipt price, preserving the offered cap separately.
+		txFee := indexedTransactionFee(tx)
 
 		txData := &models.AddressPageDataTransaction{
 			TxHash:      tx.TxHash,
@@ -504,7 +505,8 @@ func loadTransactionsTab(ctx context.Context, pageData *models.AddressPageData, 
 		// Set block root and orphaned status from block lookup
 		if blockInfo, ok := blockMap[tx.BlockUid]; ok && blockInfo.Block != nil {
 			txData.BlockRoot = blockInfo.Block.Root
-			txData.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned
+			txData.PayloadCanonical = payloadCanonical(blockInfo.Block.BlockUid)
+			txData.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned || txData.PayloadCanonical == "orphaned"
 		}
 
 		// Set addresses from account map
@@ -657,6 +659,7 @@ func loadTokenTransfersTab(ctx context.Context, pageData *models.AddressPageData
 
 	// Batch lookup blocks using GetDbBlocksByFilter (includes cached blocks)
 	blockMap := make(map[uint64]*dbtypes.AssignedSlot, len(blockUids))
+	payloadCanonical := executionInclusionLookup(ctx, blockMap)
 	if len(blockUids) > 0 {
 		filter := &dbtypes.BlockFilter{
 			BlockUids:    blockUids,
@@ -782,7 +785,8 @@ func loadTokenTransfersTab(ctx context.Context, pageData *models.AddressPageData
 		// Set block root and orphaned status from block lookup
 		if blockInfo, ok := blockMap[blockUid]; ok && blockInfo.Block != nil {
 			transfer.BlockRoot = blockInfo.Block.Root
-			transfer.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned
+			transfer.PayloadCanonical = payloadCanonical(blockInfo.Block.BlockUid)
+			transfer.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned || transfer.PayloadCanonical == "orphaned"
 			if blockInfo.Block.EthBlockNumber != nil {
 				transfer.BlockNumber = *blockInfo.Block.EthBlockNumber
 			}
@@ -915,6 +919,7 @@ func loadInternalTxsTab(ctx context.Context, pageData *models.AddressPageData, a
 
 	// Batch lookup blocks
 	blockMap := make(map[uint64]*dbtypes.AssignedSlot, len(blockUids))
+	payloadCanonical := executionInclusionLookup(ctx, blockMap)
 	if len(blockUids) > 0 {
 		filter := &dbtypes.BlockFilter{
 			BlockUids:    blockUids,
@@ -959,7 +964,8 @@ func loadInternalTxsTab(ctx context.Context, pageData *models.AddressPageData, a
 
 		if blockInfo, ok := blockMap[blockUid]; ok && blockInfo.Block != nil {
 			itx.BlockRoot = blockInfo.Block.Root
-			itx.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned
+			itx.PayloadCanonical = payloadCanonical(blockInfo.Block.BlockUid)
+			itx.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned || itx.PayloadCanonical == "orphaned"
 			if blockInfo.Block.EthBlockNumber != nil {
 				itx.BlockNumber = *blockInfo.Block.EthBlockNumber
 			}
@@ -1029,6 +1035,7 @@ func loadWithdrawalsTab(ctx context.Context, pageData *models.AddressPageData, a
 	}
 
 	blockMap := make(map[uint64]*dbtypes.AssignedSlot, len(blockUids))
+	payloadCanonical := executionInclusionLookup(ctx, blockMap)
 	if len(blockUids) > 0 {
 		filter := &dbtypes.BlockFilter{
 			BlockUids:    blockUids,
@@ -1061,7 +1068,8 @@ func loadWithdrawalsTab(ctx context.Context, pageData *models.AddressPageData, a
 
 		if blockInfo, ok := blockMap[w.BlockUid]; ok && blockInfo.Block != nil {
 			entry.BlockRoot = blockInfo.Block.Root
-			entry.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned
+			entry.PayloadCanonical = payloadCanonical(blockInfo.Block.BlockUid)
+			entry.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned || entry.PayloadCanonical == "orphaned"
 			if blockInfo.Block.EthBlockNumber != nil {
 				entry.BlockNumber = *blockInfo.Block.EthBlockNumber
 			}
@@ -1093,6 +1101,7 @@ func loadBlockFeesTab(ctx context.Context, pageData *models.AddressPageData, acc
 	}
 
 	blockMap := make(map[uint64]*dbtypes.AssignedSlot, len(blockUids))
+	payloadCanonical := executionInclusionLookup(ctx, blockMap)
 	if len(blockUids) > 0 {
 		filter := &dbtypes.BlockFilter{
 			BlockUids:    blockUids,
@@ -1118,7 +1127,8 @@ func loadBlockFeesTab(ctx context.Context, pageData *models.AddressPageData, acc
 
 		if blockInfo, ok := blockMap[elBlock.BlockUid]; ok && blockInfo.Block != nil {
 			entry.BlockRoot = blockInfo.Block.Root
-			entry.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned
+			entry.PayloadCanonical = payloadCanonical(blockInfo.Block.BlockUid)
+			entry.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned || entry.PayloadCanonical == "orphaned"
 			if blockInfo.Block.EthBlockNumber != nil {
 				entry.BlockNumber = *blockInfo.Block.EthBlockNumber
 			}

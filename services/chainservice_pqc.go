@@ -31,8 +31,8 @@ func (bs *ChainService) AnalyzePQBlock(ctx context.Context, root phase0.Root) *p
 	if len(rows) > 0 && rows[0].Block != nil {
 		out.IndexedPayloadStatus = payloadStatusName(rows[0].Block.PayloadStatus)
 	}
-	finalized, _ := bs.GetFinalizedEpoch()
-	out.Finalized = !out.Orphaned && bs.GetChainState().EpochOfSlot(phase0.Slot(out.Slot)) < finalized
+	finalized, finalizedRoot := bs.GetChainState().GetFinalizedCheckpoint()
+	out.Finalized = !out.Orphaned && FinalizedByCheckpoint(out.Slot, b.Root[:], uint64(bs.GetChainState().EpochStartSlot(finalized)), finalizedRoot)
 	if out.Aggregation == nil || !out.Aggregation.Supported || !out.PayloadAvailable {
 		return out
 	}

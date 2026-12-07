@@ -235,3 +235,15 @@ all existing client pins, index keys, proofs, histories and expected roots;
 targeted race tests and key/disabled/template regressions pass. Native retained
 aggregate positive/corrupt/changed-claim verification and browser tab/data audits
 are in progress; do not promote these pending results to complete qualification.
+
+Expanded audit finds further real display defects: EIP-7708 native ETH logs
+were classified as an ERC-20 asset; lists used offered fee caps rather than
+actual effective receipt prices; address/transaction rows trusted beacon
+canonicality for EL inclusion; checkpoint epochs incorrectly finalized their
+later blocks. Read-only public models now use bounded EL number/hash lookups,
+exact receipt price fields and checkpoint roots. Original token/event/index
+rows remain intact; native logs are excluded from ERC-20 read models and future
+classification. Regression tests preserve genuine tokens and original stored
+rows. Full target race suites pass without changing any expected root.
+All124 canonical aggregate proofs (57+67) pass the genuine pinned SDK, and all
+248 corrupt-proof/changed-claim attacks reject. No signing/proving jobs run.

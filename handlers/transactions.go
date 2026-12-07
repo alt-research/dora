@@ -222,7 +222,7 @@ func getElDataRangeInfo() *models.ElDataRangeInfo {
 
 func getTransactionsPageData(beforeTxUid uint64, pageNum uint64, pageSize uint64, filterForm *models.TransactionsFilter, filterSuffix string, colMask uint64) (*models.TransactionsPageData, error) {
 	pageData := &models.TransactionsPageData{}
-	pageCacheKey := fmt.Sprintf("transactions:%v:%v:%v:%v:%v", beforeTxUid, pageNum, pageSize, filterSuffix, colMask)
+	pageCacheKey := fmt.Sprintf("transactions:v2:%v:%v:%v:%v:%v", beforeTxUid, pageNum, pageSize, filterSuffix, colMask)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildTransactionsPageData(pageCall.CallCtx, beforeTxUid, pageNum, pageSize, filterForm, filterSuffix, colMask)
 		pageCall.CacheTimeout = cacheTimeout
@@ -328,6 +328,7 @@ func enrichElTransactionRows(ctx context.Context, dbTxs []*dbtypes.ElTransaction
 	}
 
 	blockMap := make(map[uint64]*dbtypes.AssignedSlot, len(blockUids))
+	payloadCanonical := executionInclusionLookup(ctx, blockMap)
 	if len(blockUids) > 0 {
 		filter := &dbtypes.BlockFilter{
 			BlockUids:    blockUids,
@@ -349,7 +350,7 @@ func enrichElTransactionRows(ctx context.Context, dbTxs []*dbtypes.ElTransaction
 
 	for _, tx := range dbTxs {
 		slot := tx.BlockUid >> 16
-		txFee := float64(tx.GasUsed) * tx.GasPrice / 1e9
+		txFee := indexedTransactionFee(tx)
 
 		txData := &models.TransactionsPageDataTransaction{
 			TxHash:      tx.TxHash,
@@ -368,7 +369,8 @@ func enrichElTransactionRows(ctx context.Context, dbTxs []*dbtypes.ElTransaction
 
 		if blockInfo, ok := blockMap[tx.BlockUid]; ok && blockInfo.Block != nil {
 			txData.BlockRoot = blockInfo.Block.Root
-			txData.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned
+			txData.PayloadCanonical = payloadCanonical(blockInfo.Block.BlockUid)
+			txData.BlockOrphaned = blockInfo.Block.Status == dbtypes.Orphaned || txData.PayloadCanonical == "orphaned"
 		}
 
 		if from, ok := accountMap[tx.FromID]; ok {
