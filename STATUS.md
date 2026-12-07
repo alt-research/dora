@@ -219,3 +219,9 @@ health samples pass, and both chains advance with verified execution and common
 finalized roots. Production dark/light/mobile screenshots and scoped verification
 receipts are retained in docs/evidence/explorer-design. Hosted final-head checks
 and English PR/ordinary merge are the remaining delivery gate on GitHub.
+
+Full data audit begins from merged eth2030/0f088bd2. The user requests an
+independent check against the original8288 goals and every Dora page/data path,
+not a restatement of previous screenshot acceptance. Existing original refs
+remain untouched. Start with read-only live EL/CL/public pages, identify enabled
+and unsupported features separately, and test real defects before changes.

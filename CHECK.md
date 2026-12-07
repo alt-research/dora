@@ -57,3 +57,12 @@ Base: merged eth2030/5cb90fbe (includes genesis epoch0 fix). Previous EL/devnet/
 - [x] Inspect homepage, PQC, block/transaction/validator pages in dark/light desktop and mobile, including search/menu/focus interactions.
 - [x] Verify real builds, unchanged PQC evidence and live-chain health; back up explorer data before deployment.
 - [x] Commit visual changes and validation and publish the review branch; enforce applicable CI before the English PR.
+
+## 2026-12-07: Full independent PQC/8288 data audit
+
+- [ ] Reconstruct the original authorized private-genesis acceptance requirements and distinguish them from public EIP conformance.
+- [ ] Inventory every enabled explorer route and meaningful data/empty/error branch.
+- [ ] Cross-check all retained transaction, block, proof, validator, lifecycle, client and dashboard data against independent EL/CL reads on both networks.
+- [ ] Inspect real browser tabs, pagination, filters, downloads and dynamic summaries; record uncovered paths honestly.
+- [ ] Reproduce any defects, fix within scope with regressions, and preserve histories, roots and existing implementations.
+- [ ] Produce a detailed Chinese findings/requirements report with exact source pins and evidence, then build/test/commit all own changes.
