@@ -141,10 +141,10 @@ func Transaction(w http.ResponseWriter, r *http.Request) {
 
 func getTransactionPageData(txHash []byte, tabView string, selectedBlockUid uint64) (*models.TransactionPageData, error) {
 	pageData := &models.TransactionPageData{}
-	pageCacheKey := fmt.Sprintf("tx:v2:%x:%v:%v", txHash, tabView, selectedBlockUid)
+	pageCacheKey := fmt.Sprintf("tx:v3:%x:%v:%v", txHash, tabView, selectedBlockUid)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildTransactionPageData(pageCall.CallCtx, txHash, tabView, selectedBlockUid)
-		pageCall.CacheTimeout = cacheTimeout
+		pageCall.CacheTimeout = transactionPageCacheTimeout(pageData, cacheTimeout)
 		return pageData
 	})
 	if pageErr == nil && pageRes != nil {
@@ -155,6 +155,17 @@ func getTransactionPageData(txHash []byte, tabView string, selectedBlockUid uint
 		pageData = resData
 	}
 	return pageData, pageErr
+}
+
+// Pending receipts, reorgable inclusions and incomplete beacon indexing can all
+// change on the next slot. An old transaction timestamp does not make those
+// views stable. Only a finalized receipt with a resolved beacon root may use
+// the source's longer historical cache duration.
+func transactionPageCacheTimeout(page *models.TransactionPageData, historical time.Duration) time.Duration {
+	if page != nil && page.HasReceipt && page.TxFinalized && len(page.BlockRoot) == 32 && !bytes.Equal(page.BlockRoot, make([]byte, 32)) {
+		return historical
+	}
+	return min(historical, 5*time.Second)
 }
 
 func buildTransactionPageData(ctx context.Context, txHash []byte, tabView string, selectedBlockUid uint64) (*models.TransactionPageData, time.Duration) {

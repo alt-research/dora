@@ -290,3 +290,9 @@ Additional288 receipt/870 frame comparison passes payer, sender and execution
 results. JSON names and top-level recipient differ: private EL reports null,
 while Dora retains its preexisting normalized sender representation. Record
 this contract difference explicitly; do not claim byte-for-byte receipt RPC parity.
+
+2026-12-07: Fresh-genesis audit reproduced transaction overview cache staleness:
+an overview requested before indexing retains an all-zero beacon root while a
+fresh frames tab resolves the exact canonical PQ block. Cache TTL currently
+reaches 30 minutes even before finality/indexing; this follow-up will bound
+unresolved/unfinalized pages without changing roots or index history.
