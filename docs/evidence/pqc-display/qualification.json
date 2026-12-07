@@ -1,0 +1,116 @@
+{
+  "runtime_source": "b3f71097fcc27b3c19caad50aaaa2c47263e55d5",
+  "deployments": {
+    "independent": {
+      "source": "b3f71097fcc27b3c19caad50aaaa2c47263e55d5",
+      "image": {
+        "id": "sha256:34421c76128bf1d7e2982f7591f8f490ab83660ec3a96c3aef985bf4926b16f8",
+        "architecture": "arm64",
+        "source": "b3f71097fcc27b3c19caad50aaaa2c47263e55d5"
+      },
+      "backup_files": 91,
+      "backup_bytes": 463223836,
+      "sqlite_integrity": "ok",
+      "distinct_historical_transactions": 144,
+      "other_services_unchanged": true,
+      "other_service_count": 10
+    },
+    "retained": {
+      "source": "b3f71097fcc27b3c19caad50aaaa2c47263e55d5",
+      "image": {
+        "id": "sha256:34421c76128bf1d7e2982f7591f8f490ab83660ec3a96c3aef985bf4926b16f8",
+        "architecture": "arm64",
+        "source": "b3f71097fcc27b3c19caad50aaaa2c47263e55d5"
+      },
+      "backup_files": 364,
+      "backup_bytes": 2888500618,
+      "sqlite_integrity": "ok",
+      "distinct_historical_transactions": 137,
+      "other_services_unchanged": true,
+      "other_service_count": 9,
+      "frozen_workload_transactions": 144,
+      "preexisting_sql_missing_workload_transactions": 7
+    }
+  },
+  "post_build_chain_health": {
+    "time": 1796632483,
+    "independent_pq8288": {
+      "minimum_finalized_epoch": 308,
+      "common_finalized_root": true,
+      "all_execution_verified": true,
+      "heads": [
+        2482,
+        2482,
+        2482
+      ]
+    },
+    "preserved_previous_network": {
+      "minimum_finalized_epoch": 1884,
+      "common_finalized_root": true,
+      "all_execution_verified": true,
+      "heads": [
+        15093,
+        15093,
+        15093
+      ]
+    }
+  },
+  "bounded_build_samples": 24,
+  "bounded_build_failed_samples": 0,
+  "known_incident": {
+    "cl2_oom": {
+      "Status": "exited",
+      "Running": false,
+      "Paused": false,
+      "Restarting": false,
+      "OOMKilled": true,
+      "Dead": false,
+      "Pid": 0,
+      "ExitCode": 137,
+      "Error": "",
+      "StartedAt": "2026-12-07T05:37:35.281449305Z",
+      "FinishedAt": "2026-12-07T08:21:18.031867482Z"
+    },
+    "resolution": "Original unchanged CL container restarted with retained data; Go Docker builds limited to2 workers and768MiB soft heap budget. Subsequent full native build preserved node health in all samples."
+  },
+  "public_audits": [
+    "independent.json",
+    "retained.json"
+  ],
+  "original_submodule_pins_preserved": true,
+  "original_expected_roots_unchanged": true,
+  "validation_logs": {
+    "full_normal": {
+      "sha256": "de6fbfbff391008222e72fa5801745ff22a9cdc4d4282422a53bde13456734d5",
+      "bytes": 2715
+    },
+    "full_race": {
+      "sha256": "db5bc0c40ec52ded5efc977fb4304809415b68542d15459e498ce5cc08bd00a1",
+      "bytes": 2718
+    },
+    "selection_race": {
+      "sha256": "e73b77e9fc763bb545ef479f2561e33c81f8410cbdc4a9d68d0a3d0d3e9f3e31",
+      "bytes": 111
+    },
+    "vet": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "staticcheck": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "production_ui": {
+      "sha256": "8ee62d861664a9d464fb98072c56ced26d84af00065bb7b4adcf67a2bcec5812",
+      "bytes": 53688
+    },
+    "native_host_build": {
+      "sha256": "9a23da6dda1e92952983e7aea564c7276c89953df6845a9e1dad5ec68ac0d946",
+      "bytes": 512
+    },
+    "native_docker_build": {
+      "sha256": "3014d10c74f7568bbba39c61aa382cd37e4216735a73f2b6c396ed479d77e37d",
+      "bytes": 59470
+    }
+  }
+}

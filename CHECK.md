@@ -1,3 +1,18 @@
+## 2026-12-07: Detailed PQC and EIP-8288 explorer display
+
+Base: merged eth2030/5cb90fbe (includes genesis epoch0 fix). Previous EL/devnet/runbook work is published as PR194 after all19 exact-head checks passed. Follow its automatic reruns without changing that qualified source.
+
+- [x] Read actual data/client/indexer/template paths and pinned normative/private sources; preserve existing Heze/FOCIL and Frame display behavior.
+- [x] Add a discoverable PQC/8288 overview and detailed block/transaction aggregation views based on real retained chain data.
+- [x] Show signature schemes, public claims, full/pruned wire, proof sizes/hashes, dependency commitments and canonical/finality/availability status with clear data provenance.
+- [x] Distinguish EL8288 transaction aggregation, CL PQ consensus aggregation and existing canonical execution proofs.
+- [x] Show actual PQ validators/keys/fork/request details and useful optional service observability, without exposing private keys, histories or authentication tokens.
+- [x] Cover late payloads, malformed/unsupported data, inline fallback, commitment mismatch, reorg/orphan retention and SQL/template/HTTP behavior with meaningful tests.
+- [x] Build real production UI and native Docker image; pass normal/race/vet/staticcheck/API checks without skipped tests or altered expected roots.
+- [x] Back up complete explorer SQLite/Pebble, deploy on the real independent network, and verify actual indexed blocks/transactions/requests plus browser screenshots and interactions.
+- [x] Update operating guidance and evidence, commit own changes and publish review branches.
+- Delivery gate: final exact-head hosted checks and English PR status are tracked on GitHub before ordinary merge.
+
 # Current PQ explorer integration
 
 - [ ] Preserve the yq eth2030 fork and the complete 12a0198f Heze inclusion-history feature.

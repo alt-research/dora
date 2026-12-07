@@ -107,6 +107,9 @@ func createMenuItems(active string) []types.MainMenuItem {
 	blockchainMenu := []types.NavigationGroup{}
 	validatorMenu := []types.NavigationGroup{}
 
+	if specs != nil && specs.ConsensusProfile == "pq8288-87000095-sighash-v1" {
+		blockchainMenu = append(blockchainMenu, types.NavigationGroup{Links: []types.NavigationLink{{Label: "PQC / EIP-8288", Path: "/pqc", Icon: "fa-shield-halved"}}})
+	}
 	blockchainMenu = append(blockchainMenu, types.NavigationGroup{
 		Links: []types.NavigationLink{
 			{

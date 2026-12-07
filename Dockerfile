@@ -18,7 +18,7 @@ COPY --from=node-env /app/dist /src/ui-package/dist
 ARG TARGETOS
 ARG TARGETARCH
 ARG release=
-RUN make build RELEASE=$release GOOS=$TARGETOS GOARCH=$TARGETARCH
+RUN GOMAXPROCS=2 GOMEMLIMIT=768MiB make build RELEASE=$release GOOS=$TARGETOS GOARCH=$TARGETARCH
 
 # final stage
 FROM debian:stable-slim

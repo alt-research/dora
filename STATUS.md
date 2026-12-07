@@ -94,3 +94,85 @@ staticcheck@latest and unchanged API-doc generation pass. The actual source
 image is deployed on the independent128-validator PQ network after a complete
 SQLite/Pebble backup. Hosted exact-head checks and final full transaction
 inventory remain required.
+
+## Detailed PQC/8288 display iteration
+
+The user requests an actual presentation-quality Dora iteration after the prior
+work is complete. EL PR194 is published after all19 exact-head pre-submission
+checks pass; CL34 and Dora4 are normally merged with identical qualified trees.
+A new independent worktree starts from mergedeth2030/5cb90fbe. The display will
+use real retained public data and distinguish signature-aggregation commitments,
+consensus PQ information and service-reported observability. Existing proof,
+Heze/FOCIL, native Frame transaction and history behavior must be preserved.
+Implementation, tests and real browser acceptance are in progress.
+
+The first read-only PQ analysis model is implemented and tested against public
+fixtures from the actual accepted private chain:159,920-byte three-claim block
+proof and a complete-inline block. It independently reconstructs the unchanged
+25-field private header, exact claims and shared full/stripped transaction IDs.
+Missing proof, malformed/unsupported wire, corruption and bounded presentation
+rows are explicit; this model never claims to replace EL cryptographic validation.
+
+The independent explorer views are implemented: homepage/navigation entry, a
+bounded canonical payload inventory, detailed block evidence and transaction
+inclusion links. Real profile-specific claims, exact retained wire/proof
+downloads and independent25-field header/transaction-root bindings remain
+separate from CL XMSS/VRF/attestation evidence and EIP-8025 verification.
+Current and parent PQ lifecycle requests are labeled separately. Optional
+authenticated readiness GET telemetry checks the configured SDK/worker identity
+and distinguishes process counters from chain history; no secret enters public
+models. Targeted race, malformed/missing/corrupt evidence, template escaping,
+request provenance, bounded parallel reads and read-only HTTP telemetry tests
+pass. Production UI builds; final full checks and real retained-network browser
+acceptance are in progress. No SQL/schema or consensus changes are introduced.
+
+The full uncached Go race suite, vet, exact CI staticcheck@latest and unchanged
+API generation pass. Readiness telemetry is implemented and guarded by bounded
+server-only credentials, exact identity checks and redirect refusal. All source
+changes remain read-only with respect to chain/SQL/history data. Native image
+and actual browser acceptance are the next gate.
+
+Real retained-network acceptance found69 nonempty revealed payload rows behind
+canonical beacon blocks, while only59 distinct payloads belong to the canonical
+EL chain. Beacon finality and stored payload metadata are insufficient to infer
+EL inclusion; some preserved metadata also disagrees with current number/hash
+mapping. The new view now checks the configured EL's canonical number→hash
+mapping independently, counts distinct canonical EL payloads and keeps losing
+revealed payload evidence visible separately. Envelope beacon-root binding is
+checked before claims or downloads are associated with a slot. All historical
+SQL/Pebble data remain untouched; no root expectations change.
+
+The public transaction-page audit found a second real display issue: default
+inclusion selection trusted old payload flags and used a UID's low bits as an
+index into a filtered block slice. The private view now confirms the receipt's
+canonical execution mapping, matches exact sparse block UIDs and preserves an
+explicitly selected orphan. Canonical beacon finality still cannot relabel a
+losing EL payload. Tests cover stale flags, sparse/reordered inclusions, unknown
+oracles, mismatched receipt identities and reorgs. The retained older network
+already serves all144 real transaction pages through its existing retained/EL
+fallback despite137 relational rows; no historical database is erased or padded.
+
+A native Docker compile on the8GiB running-network VM overlapped the CL's live
+memory usage and the kernel OOM-killed cl-2 (exit137). The unchanged original
+container is restarted with its existing data/config; no genesis or signer
+history is reinitialized. Future Docker builds now bound Go concurrency to2 and
+set a768MiB soft heap budget, rather than inheriting the VM's build parallelism.
+The next source image build must demonstrate that all live nodes remain healthy.
+
+Final native sourceb3f71097 is deployed on both retained networks after complete
+verified explorer backups. Every one of288 real transaction pages links to its
+correct canonical PQ evidence. The new independent network has57 canonical
+aggregate blocks,2 inline blocks,144 transactions and10 separately retained
+losing payloads; the old network has67 canonical aggregates and144 accessible
+transaction pages. Independent Python checks bind original25-field headers,
+MPT wire roots, frozen transaction IDs, exact claims and proof/wire downloads
+across all3 EL peers. Existing expected roots and both submodule pins are intact.
+
+The bounded native Docker build passes with24 live health samples and no failed
+node sample. Post-build both networks have common finalized roots and all3 CLs
+execution-verified. Complete backup inventories and SQLite integrity pass; old
+relational137-row inventory remains preserved and all144 transactions resolve
+through the existing retained/EL path. Public evidence and run receipts are in
+docs/evidence/pqc-display. Desktop, mobile and dark-theme browser inspection
+covers the inventory, block material, consensus and lifecycle views. Final
+source checks and English PR delivery remain the GitHub merge gate.

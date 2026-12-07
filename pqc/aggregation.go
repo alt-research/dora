@@ -1,0 +1,329 @@
+// Package pqc derives presentation data from the explicitly selected private
+// PQ/8288 wire. It does not replace the execution layer's signature verifier.
+package pqc
+
+import (
+	"bytes"
+	"encoding/hex"
+	"fmt"
+	"math/bits"
+	"sort"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/rlp"
+)
+
+const (
+	PrivateProfile = "pq8288-87000095-sighash-v1"
+	SDKRevision    = "17cb5cc6bb9af2321cfff3a50ccbeaf612e0113b"
+	MaxProofBytes  = 1 << 20
+	maxWireBytes   = 8 << 20
+	maxRows        = 128
+)
+
+var sphincsVerifier = common.HexToAddress("0x00000000000000000000000000000000000081a3")
+
+type Claim struct {
+	Key     string `json:"key"`
+	Message string `json:"message"`
+}
+
+type Declaration struct {
+	Frame             uint64 `json:"frame"`
+	Verifier          string `json:"verifier"`
+	Scheme            string `json:"scheme"`
+	Key               string `json:"key"`
+	EncodedMessage    string `json:"encoded_message"`
+	Message           string `json:"message"`
+	UsesSignatureHash bool   `json:"uses_signature_hash"`
+	Witness           string `json:"witness"`
+	SignatureBytes    uint64 `json:"signature_bytes"`
+	AggregateCoverage bool   `json:"aggregate_coverage"`
+}
+
+type Transaction struct {
+	Index        uint64         `json:"index"`
+	Hash         string         `json:"hash"`
+	WireBytes    uint64         `json:"wire_bytes"`
+	FrameCount   uint64         `json:"frame_count"`
+	Declarations []*Declaration `json:"declarations"`
+	Error        string         `json:"error,omitempty"`
+}
+
+type Aggregation struct {
+	Profile                string         `json:"profile"`
+	Supported              bool           `json:"supported"`
+	Status                 string         `json:"status"`
+	Error                  string         `json:"error,omitempty"`
+	ProofBytes             uint64         `json:"proof_bytes"`
+	ProofHash              string         `json:"proof_hash"`
+	DependenciesHash       string         `json:"dependencies_hash"`
+	ClaimCount             uint64         `json:"claim_count"`
+	DeclarationCount       uint64         `json:"declaration_count"`
+	InlineCount            uint64         `json:"inline_count"`
+	StrippedCount          uint64         `json:"stripped_count"`
+	DeclaredSignatureBytes uint64         `json:"declared_signature_bytes"`
+	TransactionCount       uint64         `json:"transaction_count"`
+	PQTransactionCount     uint64         `json:"pq_transaction_count"`
+	Claims                 []*Claim       `json:"claims"`
+	Transactions           []*Transaction `json:"transactions"`
+	RowsLimited            bool           `json:"rows_limited"`
+}
+
+type pair struct{ message, key common.Hash }
+
+// Analyze reports wire facts and a derived statement, never cryptographic
+// validity. Empty inline blocks and unavailable required proofs remain distinct.
+func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
+	a := &Aggregation{Profile: profile, Supported: profile == PrivateProfile, Status: "unsupported", ProofBytes: uint64(len(proof)), TransactionCount: uint64(len(wires)), Claims: []*Claim{}, Transactions: []*Transaction{}}
+	if !a.Supported {
+		return a
+	}
+	if len(proof) > MaxProofBytes {
+		a.Status = "inconsistent"
+		a.Error = "Dependency proof exceeds the 1 MiB profile limit"
+		return a
+	}
+	a.ProofHash = crypto.Keccak256Hash(proof).Hex()
+	missing := map[pair]bool{}
+	allDeclarations := []*Declaration{}
+	totalWire := uint64(0)
+	for index, raw := range wires {
+		totalWire += uint64(len(raw))
+		if totalWire > maxWireBytes {
+			a.Error = "Transaction wire exceeds the supported block display budget"
+			break
+		}
+		tx, err := decodeTransaction(raw)
+		if err != nil {
+			a.Error = "A transaction could not be decoded for this private profile"
+		}
+		if tx == nil {
+			continue
+		}
+		tx.Index = uint64(index)
+		if len(tx.Declarations) > 0 {
+			a.PQTransactionCount++
+		}
+		for _, d := range tx.Declarations {
+			a.DeclarationCount++
+			sum, carry := bits.Add64(a.DeclaredSignatureBytes, d.SignatureBytes, 0)
+			if carry != 0 {
+				a.Error = "Declared signature byte count overflow"
+				break
+			}
+			a.DeclaredSignatureBytes = sum
+			p := pair{common.HexToHash(d.Message), common.HexToHash(d.Key)}
+			if d.Witness == "aggregate" {
+				missing[p] = true
+				a.StrippedCount++
+			} else {
+				a.InlineCount++
+			}
+			allDeclarations = append(allDeclarations, d)
+		}
+		if len(a.Transactions) < maxRows {
+			a.Transactions = append(a.Transactions, tx)
+		} else {
+			a.RowsLimited = true
+		}
+	}
+	if a.Error != "" {
+		a.Status = "unsupported"
+		return a
+	}
+	ordered := make([]pair, 0, len(missing))
+	for p := range missing {
+		ordered = append(ordered, p)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if c := bytes.Compare(ordered[i].message[:], ordered[j].message[:]); c != 0 {
+			return c < 0
+		}
+		return bytes.Compare(ordered[i].key[:], ordered[j].key[:]) < 0
+	})
+	statement := make([]byte, 0, len(ordered)*64)
+	for _, p := range ordered {
+		statement = append(statement, p.message[:]...)
+		statement = append(statement, p.key[:]...)
+		if len(a.Claims) < maxRows {
+			a.Claims = append(a.Claims, &Claim{Key: p.key.Hex(), Message: p.message.Hex()})
+		} else {
+			a.RowsLimited = true
+		}
+	}
+	a.ClaimCount = uint64(len(ordered))
+	a.DependenciesHash = crypto.Keccak256Hash(statement).Hex()
+	for _, d := range allDeclarations {
+		d.AggregateCoverage = missing[pair{common.HexToHash(d.Message), common.HexToHash(d.Key)}]
+	}
+	switch {
+	case a.ClaimCount > 0 && len(proof) > 0:
+		a.Status = "aggregate"
+	case a.ClaimCount > 0:
+		a.Status = "proof_unavailable"
+		a.ProofHash = ""
+	case len(proof) > 0:
+		a.Status = "inconsistent"
+		a.Error = "Nonempty proof has no stripped signature dependencies"
+	case a.InlineCount > 0:
+		a.Status = "inline"
+	default:
+		a.Status = "no_dependencies"
+	}
+	return a
+}
+
+func decodeTransaction(raw []byte) (*Transaction, error) {
+	if len(raw) == 0 {
+		return nil, fmt.Errorf("empty transaction")
+	}
+	if raw[0] != 6 {
+		return nil, nil
+	}
+	tx := &Transaction{WireBytes: uint64(len(raw)), Declarations: []*Declaration{}}
+	fail := func(err error) (*Transaction, error) {
+		tx.Error = err.Error()
+		tx.Declarations = nil
+		return tx, err
+	}
+	var fields []rlp.RawValue
+	if err := rlp.DecodeBytes(raw[1:], &fields); err != nil {
+		return fail(err)
+	}
+	if len(fields) != 6 {
+		return fail(fmt.Errorf("unsupported Frame envelope"))
+	}
+	var frames []rlp.RawValue
+	if err := rlp.DecodeBytes(fields[3], &frames); err != nil {
+		return fail(err)
+	}
+	tx.FrameCount = uint64(len(frames))
+	canonical := make([]rlp.RawValue, len(frames))
+	for i, frame := range frames {
+		var f []rlp.RawValue
+		if err := rlp.DecodeBytes(frame, &f); err != nil || len(f) != 6 {
+			return fail(fmt.Errorf("invalid private frame %d", i))
+		}
+		var mode uint8
+		if err := rlp.DecodeBytes(f[0], &mode); err != nil {
+			return fail(err)
+		}
+		if mode != 3 {
+			canonical[i] = frame
+			continue
+		}
+		var flags uint64
+		if err := rlp.DecodeBytes(f[1], &flags); err != nil {
+			return fail(err)
+		}
+		var target []byte
+		if err := rlp.DecodeBytes(f[2], &target); err != nil {
+			return fail(err)
+		}
+		kind, _, _, err := rlp.Split(f[5])
+		if err != nil {
+			return fail(err)
+		}
+		var prefix []byte
+		var size uint64
+		witness := "inline"
+		var metadata []any
+		if kind == rlp.List {
+			var meta []rlp.RawValue
+			if err := rlp.DecodeBytes(f[5], &meta); err != nil || len(meta) != 2 || flags != 0 {
+				return fail(fmt.Errorf("unsupported stripped declaration"))
+			}
+			if err := rlp.DecodeBytes(meta[0], &prefix); err != nil {
+				return fail(err)
+			}
+			if err := rlp.DecodeBytes(meta[1], &size); err != nil {
+				return fail(err)
+			}
+			if !bytes.Equal(target, sphincsVerifier[:]) || size != 7740 {
+				return fail(fmt.Errorf("unsupported stripped verifier or signature size"))
+			}
+			witness = "aggregate"
+			metadata = []any{prefix, size}
+		} else {
+			var data []byte
+			if err := rlp.DecodeBytes(f[5], &data); err != nil {
+				return fail(err)
+			}
+			if len(data) < 64 {
+				return fail(fmt.Errorf("short proof declaration"))
+			}
+			prefix = data[:64]
+			size = uint64(len(data) - 64)
+			metadata = []any{prefix, size}
+			if flags&8 != 0 {
+				metadata = append(metadata, crypto.Keccak256(data[64:]))
+			}
+		}
+		if len(prefix) != 64 {
+			return fail(fmt.Errorf("invalid claim prefix"))
+		}
+		f[5], err = rlp.EncodeToBytes(metadata)
+		if err != nil {
+			return fail(err)
+		}
+		canonical[i], err = rlp.EncodeToBytes(f)
+		if err != nil {
+			return fail(err)
+		}
+		if bytes.Equal(target, sphincsVerifier[:]) {
+			if size != 7740 || bytes.Equal(prefix[:32], make([]byte, 32)) {
+				return fail(fmt.Errorf("invalid private SPHINCS declaration"))
+			}
+			tx.Declarations = append(tx.Declarations, &Declaration{Frame: uint64(i), Verifier: sphincsVerifier.Hex(), Scheme: "leanSPHINCS", Key: hexData(prefix[:32]), EncodedMessage: hexData(prefix[32:]), UsesSignatureHash: bytes.Equal(prefix[32:], make([]byte, 32)), Witness: witness, SignatureBytes: size})
+		}
+	}
+	var err error
+	fields[3], err = rlp.EncodeToBytes(canonical)
+	if err != nil {
+		return fail(err)
+	}
+	encoded, err := rlp.EncodeToBytes(fields)
+	if err != nil {
+		return fail(err)
+	}
+	tx.Hash = crypto.Keccak256Hash(append([]byte{6}, encoded...)).Hex()
+	for _, d := range tx.Declarations {
+		if d.UsesSignatureHash {
+			d.Message = tx.Hash
+		} else {
+			d.Message = d.EncodedMessage
+		}
+	}
+	return tx, nil
+}
+
+func hexData(data []byte) string { return "0x" + hex.EncodeToString(data) }
+
+// PrivateHeaderHash extends the existing fork header with the two private8288
+// commitments. Callers compare it with the payload/bid's actual block hash.
+func PrivateHeaderHash(baseHeaderRLP []byte, a *Aggregation) (common.Hash, error) {
+	if a == nil || !a.Supported || a.Error != "" || a.DependenciesHash == "" || a.ProofHash == "" {
+		return common.Hash{}, fmt.Errorf("private aggregation statement unavailable")
+	}
+	var fields []rlp.RawValue
+	if err := rlp.DecodeBytes(baseHeaderRLP, &fields); err != nil {
+		return common.Hash{}, err
+	}
+	if len(fields) != 23 {
+		return common.Hash{}, fmt.Errorf("expected the private fork's 23 base header fields")
+	}
+	for _, s := range []string{a.ProofHash, a.DependenciesHash} {
+		v, err := rlp.EncodeToBytes(common.HexToHash(s))
+		if err != nil {
+			return common.Hash{}, err
+		}
+		fields = append(fields, v)
+	}
+	encoded, err := rlp.EncodeToBytes(fields)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	return crypto.Keccak256Hash(encoded), nil
+}

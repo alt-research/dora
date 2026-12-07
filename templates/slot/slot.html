@@ -69,7 +69,10 @@
             <a class="nav-link" id="transactions-tab" data-bs-toggle="tab" href="#transactions" role="tab" aria-controls="transactions" aria-selected="false">Transactions <span class="badge bg-secondary text-white">{{ .Block.TransactionsCount }}</span></a>
           </li>
         {{ end }}
-        {{ if gt .Block.BidsCount 0 }}
+        {{ if .Block.PQ }}
+<li class="nav-item"><a class="nav-link" href="/slot/0x{{ printf "%x" .Block.BlockRoot }}/pqc"><i class="fas fa-shield-halved me-1"></i>PQC / 8288 <i class="fas fa-arrow-up-right-from-square ms-1"></i></a></li>
+{{ end }}
+{{ if gt .Block.BidsCount 0 }}
           <li class="nav-item">
             <a class="nav-link" id="bids-tab" data-bs-toggle="tab" href="#bids" role="tab" aria-controls="bids" aria-selected="false">Bids <span class="badge bg-secondary text-white">{{ .Block.BidsCount }}</span></a>
           </li>

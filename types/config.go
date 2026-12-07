@@ -8,6 +8,12 @@ import (
 
 // Config is a struct to hold the configuration data
 type Config struct {
+	PQC struct {
+		AggregatorURL string `yaml:"aggregatorURL" envconfig:"PQC_AGGREGATOR_URL"`
+		TokenFile     string `yaml:"tokenFile" envconfig:"PQC_AGGREGATOR_TOKEN_FILE"`
+		WorkerSHA256  string `yaml:"workerSHA256" envconfig:"PQC_AGGREGATOR_WORKER_SHA256"`
+	} `yaml:"pqc"`
+
 	Logging struct {
 		OutputLevel  string `yaml:"outputLevel" envconfig:"LOGGING_OUTPUT_LEVEL"`
 		OutputStderr bool   `yaml:"outputStderr" envconfig:"LOGGING_OUTPUT_STDERR"`
