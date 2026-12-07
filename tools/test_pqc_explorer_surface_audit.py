@@ -30,3 +30,27 @@ class SurfaceAuditTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LiveHealthTests(unittest.TestCase):
+    def test_cached_cl_health_cannot_hide_an_execution_failure(self):
+        from pqc_devnet_health_audit import sample
+        def read(url, payload=None):
+            if payload:
+                return {'error': {'code': -32000, 'message': 'read-only filesystem'}}
+            if url.endswith('/syncing'):
+                return {'data': {'head_slot': '10', 'is_syncing': False, 'is_optimistic': False, 'el_offline': False}}
+            return {'data': {'finalized': {'epoch': '1', 'root': '0x01'}}}
+        result = sample(['rpc'], ['cl'], read, 100)
+        self.assertFalse(result['healthy'])
+        self.assertEqual(result['errors'][0]['kind'], 'execution')
+
+    def test_live_but_stalled_execution_is_unhealthy(self):
+        from pqc_devnet_health_audit import sample
+        def read(url, payload=None):
+            if payload:
+                return {'result': {'number': '0x1', 'hash': '0x01', 'timestamp': '0x1'}}
+            if url.endswith('/syncing'):
+                return {'data': {'head_slot': '10', 'is_syncing': False, 'is_optimistic': False, 'el_offline': False}}
+            return {'data': {'finalized': {'epoch': '1', 'root': '0x01'}}}
+        self.assertFalse(sample(['rpc'], ['cl'], read, 100)['healthy'])
