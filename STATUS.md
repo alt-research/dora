@@ -182,3 +182,11 @@ The user requests an explorer closer to the ETH2030 website and suitable for
 presentation. Use the site's actual indigo/lavender/teal palette, refine global
 information density and the PQC view, and preserve existing cryptographic data,
 status meaning, proof downloads, histories and consensus/transaction behavior.
+
+The current eth2030.com neutral-violet palette is applied globally, including
+light/dark surfaces, restrained semantic badges, accessible controls and the
+header/search/wordmark. The PQC hero includes actual service readiness and
+process counters above the inventory. Reader theme preferences are preserved;
+auto resolves both system palettes and denied storage does not break paint.
+Seven shipped-script behavior regressions pass. Isolated preview uses a copy
+of a previously verified closed explorer backup, never a live signer/database.

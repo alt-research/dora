@@ -26,10 +26,17 @@ var layoutTemplateFiles = []string{
 }
 
 func InitPageData(w http.ResponseWriter, r *http.Request, active, path, title string, mainTemplates []string) *types.PageData {
-	fullTitle := fmt.Sprintf("%v - %v", utils.Config.Frontend.SiteName, title)
+	siteName, siteSubtitle := utils.Config.Frontend.SiteName, utils.Config.Frontend.SiteSubtitle
+	if strings.TrimSpace(siteName) == "" {
+		siteName = "ETH2030"
+		if siteSubtitle == "" {
+			siteSubtitle = "Explorer"
+		}
+	}
+	fullTitle := fmt.Sprintf("%v · %v", siteName, title)
 
 	if title == "" {
-		fullTitle = fmt.Sprintf("%v", utils.Config.Frontend.SiteName)
+		fullTitle = siteName
 	}
 
 	buildTime, _ := time.Parse("2006-01-02T15:04:05Z", utils.Buildtime)
@@ -52,8 +59,8 @@ func InitPageData(w http.ResponseWriter, r *http.Request, active, path, title st
 		BuildTime:               fmt.Sprintf("%v", buildTime.Unix()),
 		ServerTime:              time.Now().UnixMilli(),
 		Year:                    time.Now().UTC().Year(),
-		ExplorerTitle:           utils.Config.Frontend.SiteName,
-		ExplorerSubtitle:        utils.Config.Frontend.SiteSubtitle,
+		ExplorerTitle:           siteName,
+		ExplorerSubtitle:        siteSubtitle,
 		ExplorerLogo:            utils.Config.Frontend.SiteLogo,
 		Lang:                    "en-US",
 		Debug:                   utils.Config.Frontend.Debug,

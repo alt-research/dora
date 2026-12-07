@@ -1,6 +1,6 @@
 {{ define "layout" }}
   <!DOCTYPE html>
-  <html lang="en" data-bs-theme="auto">
+  <html lang="en" data-bs-theme="dark">
     <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width,initial-scale=1.0" />
@@ -34,6 +34,7 @@
       <link rel="preload" as="font" href="/webfonts/fa-brands-400.woff2" crossorigin />
       <link id="app-style" rel="stylesheet" href="/css/layout.css?v={{ assetVersion }}" />
       {{ template "css" .Data }}
+      <link rel="stylesheet" href="/css/eth2030.css?v={{ assetVersion }}" />
 
       <script src="/js/jquery.min.js?v={{ assetVersion }}"></script>
       <script src="/js/bootstrap.bundle.min.js?v={{ assetVersion }}"></script>
