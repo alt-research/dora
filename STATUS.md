@@ -302,3 +302,11 @@ canonical payloads and the128-validator/144-fee cross-page audit pass after a
 clean, fully backed-up Dora-only upgrade. Full Go race/vet,7 theme and5 audit
 controls pass. Historical index hints remain distinct from actual EL mapping.
 Hosted delivery is tracked on the PR; no roots or prior implementations change.
+
+## Native SDK022 explorer continuation
+
+EL functional provisioning and real wallet/genesis component acceptance are
+complete; prover optimization is deferred by the user. This explorer still needs
+1556-byte/PTC32/8 native schema and latest mode5/profile/service integration before
+starting the complete new independent devnet. Preserve every existing2404/BLS
+view, expected root, SDK/proof identity and ETH2030 presentation theme.
