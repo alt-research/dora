@@ -6,7 +6,8 @@
 - [ ] Display mode5 dependencies, latest reserved/keyed PROOF hashes, actual proof5 commitments and authenticated service IPC3 observations.
 - [x] Distinguish real carried leaves from empty self-build signatures and unavailable individual aggregate leaves.
 - [x] Preserve the existing ETH2030 theme and old BLS/2404/private aggregation behavior; run full normal/race/lint/host-build controls.
-- [ ] Build exact native-profile image and complete our own whole-network/page acceptance before final hosted CI and English PR.
+- [x] Build exact native-profile image and verify actual binary/source/profile identity.
+- [ ] Complete our own whole-network/page acceptance before final hosted CI and English PR.
 
 ## 2026-12-07: Detailed PQC and EIP-8288 explorer display
 

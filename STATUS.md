@@ -339,3 +339,13 @@ generation, production UI and host builds pass. See docs/reviews/native-pq022.
 These are component results: exact source-bound Docker shipping, actual new
 independent network/pages, finality and hosted CI remain mandatory gates.
 The user's prover optimization deferral remains in effect.
+
+## Native Dora shipping identity verified
+
+Production image eth2030dora:native-7d3b78184b25 is built from the clean7d3b7818
+archive with both exact client submodules included. OCI/profile metadata agrees
+with the actual executable's embedded full40-character version and release;
+its SHA256 is recorded. Help and final-container dynamic linking pass. Build
+and runtime receipts are in docs/reviews/native-pq022/shipping.json. The image
+is available for our independent full-network acceptance; no official/public
+devnet or whole-page final acceptance is claimed at this stage.
