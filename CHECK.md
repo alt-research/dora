@@ -1,11 +1,11 @@
 ## Native SDK022 / latest mode5 independent network
 
-- [ ] Add separately typed1556-byte signatures, latest native bid/body/indexed/request/state/PTC32/8 views with explicit codec selection; preserve every historical type and root.
-- [ ] Match all52 fixed CL/reference SSZ bytes and roots without replacing expected vectors.
+- [x] Add separately typed1556-byte signatures, latest native bid/body/indexed/request/state/PTC32/8 views with explicit codec selection; preserve every historical type and root.
+- [x] Match all52 fixed CL/reference SSZ bytes and roots without replacing expected vectors.
 - [ ] Carry the explicit native profile through client spec, retained storage, hashing/JSON/downloads and all explorer pages.
 - [ ] Display mode5 dependencies, latest reserved/keyed PROOF hashes, actual proof5 commitments and authenticated service IPC3 observations.
-- [ ] Distinguish real carried leaves from empty self-build signatures and unavailable individual aggregate leaves.
-- [ ] Preserve the existing ETH2030 theme and old BLS/2404/private aggregation behavior; run full normal/race/lint/build controls.
+- [x] Distinguish real carried leaves from empty self-build signatures and unavailable individual aggregate leaves.
+- [x] Preserve the existing ETH2030 theme and old BLS/2404/private aggregation behavior; run full normal/race/lint/host-build controls.
 - [ ] Build exact native-profile image and complete our own whole-network/page acceptance before final hosted CI and English PR.
 
 ## 2026-12-07: Detailed PQC and EIP-8288 explorer display

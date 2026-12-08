@@ -83,9 +83,11 @@ func buildPQCPage(ctx context.Context, before uint64) *models.PQCPageData {
 	if specs := services.GlobalBeaconService.GetChainState().GetSpecs(); specs != nil {
 		data.Profile = specs.ConsensusProfile
 	}
-	data.Supported = data.Profile == pqc.PrivateProfile
+	data.Native = pqc.IsNativeProfile(data.Profile)
+	data.SDKRevision = pqc.SDKForProfile(data.Profile)
+	data.Supported = pqc.IsSupportedProfile(data.Profile)
 	if data.Supported {
-		data.Service = pqc.ReadServiceStatus(ctx, utils.Config.PQC.AggregatorURL, utils.Config.PQC.TokenFile, utils.Config.PQC.WorkerSHA256)
+		data.Service = pqc.ReadServiceStatus(ctx, utils.Config.PQC.AggregatorURL, utils.Config.PQC.TokenFile, utils.Config.PQC.WorkerSHA256, data.Profile)
 	}
 	if !data.Supported {
 		return data
@@ -223,7 +225,7 @@ func SlotPQDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	specs := services.GlobalBeaconService.GetChainState().GetSpecs()
-	if specs == nil || specs.ConsensusProfile != pqc.PrivateProfile {
+	if specs == nil || !pqc.IsSupportedProfile(specs.ConsensusProfile) {
 		http.Error(w, "Unsupported private profile", http.StatusNotFound)
 		return
 	}
@@ -265,7 +267,7 @@ func SlotPQDownload(w http.ResponseWriter, r *http.Request) {
 // explicitly selected orphan. It never substitutes another block's proof.
 func attachTransactionPQ(ctx context.Context, page *models.TransactionPageData) {
 	specs := services.GlobalBeaconService.GetChainState().GetSpecs()
-	if specs == nil || specs.ConsensusProfile != pqc.PrivateProfile || len(page.BlockRoot) != 32 {
+	if specs == nil || !pqc.IsSupportedProfile(specs.ConsensusProfile) || len(page.BlockRoot) != 32 {
 		return
 	}
 	b := services.GlobalBeaconService.AnalyzePQBlock(ctx, phase0.Root(page.BlockRoot))

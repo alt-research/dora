@@ -310,3 +310,32 @@ complete; prover optimization is deferred by the user. This explorer still needs
 1556-byte/PTC32/8 native schema and latest mode5/profile/service integration before
 starting the complete new independent devnet. Preserve every existing2404/BLS
 view, expected root, SDK/proof identity and ETH2030 presentation theme.
+
+## Native PQ022 and latest EIP8288 explorer integration
+
+Native1556-byte signatures and 780d3d1f SSZ views are separately typed in client
+10a1cbd1. All52 unchanged independent native reference fixtures pass,44 shared
+agnostic views and4 independent private envelope oracles agree byte-for-byte.
+The HTTP APIs now retain real native headers and decode Beacon API JSON wrappers
+with request-local spec snapshots. Old BLS/2404/private roots remain unchanged.
+Typed explorer spec snapshots and PTC duty paths preserve the native8/32 size.
+
+The explorer now explicitly selects native profiles, displays mode5 dependencies
+and latest reserved/keyed PROOF witness-bound identities, and reconstructs the
+SDK022 key/message dependency digest. Independent unchanged8141/8288 transaction
+vectors and a separate immutable encoding-only private header oracle pass.
+Raw proof/transaction/header/block downloads retain the actual wire. Native
+mode4 ASSERT rollback is distinguished from PROOF3 and dependency5 through both
+stored indexing and page receipt presentation. Empty signatures expose no leaf;
+actual proposer/bid/envelope leaves come only from retained signature bytes.
+The existing ETH2030 theme is retained. New service telemetry checks authenticated
+IPC3/proof5/SDK022/profile/worker/header/VK identity, including exact key length;
+readiness never submits a proving job or exposes credentials.
+
+Full normal/race suites each pass355 cases, with the3 original external-fixture
+opt-ins reported separately. Final affected race140 passes after the last
+receipt/strict-identity fixes; full vet/staticcheck, theme/read-only audit, API
+generation, production UI and host builds pass. See docs/reviews/native-pq022.
+These are component results: exact source-bound Docker shipping, actual new
+independent network/pages, finality and hosted CI remain mandatory gates.
+The user's prover optimization deferral remains in effect.

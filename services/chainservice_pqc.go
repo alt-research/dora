@@ -94,9 +94,19 @@ func PQBlockFromResponse(b *CombinedBlockResponse, profile string) *pqc.Block {
 	out.Slot = uint64(b.Block.Message.Slot)
 	body := b.Block.Message.Body
 	if b.Block.Version == spec.DataVersionPQ {
-		sig := b.Block.XMSSSignature
-		out.Consensus = &pqc.Consensus{Proposer: uint64(b.Block.Message.ProposerIndex), SignatureBytes: uint64(len(sig)), SignatureHash: crypto.Keccak256Hash(sig[:]).Hex(), LeafIndex: uint64(sig.LeafIndex()), VRFLeaf: fmt.Sprintf("0x%x", body.VRFReveal[0][:]), VRFProofBytes: uint64(len(body.VRFReveal) * 32), AttestationProofBytes: uint64(len(body.AttestationProof)), AttestationProofHash: crypto.Keccak256Hash(body.AttestationProof).Hex(), Attestations: uint64(len(body.Attestations))}
+		sig, leaf := pqc.BlockSignature(profile, b.Block)
+		out.Consensus = &pqc.Consensus{Proposer: uint64(b.Block.Message.ProposerIndex), SignatureBytes: uint64(len(sig)), SignatureHash: crypto.Keccak256Hash(sig).Hex(), LeafAvailable: leaf != nil, VRFLeaf: fmt.Sprintf("0x%x", body.VRFReveal[0][:]), VRFProofBytes: uint64(len(body.VRFReveal) * 32), AttestationProofBytes: uint64(len(body.AttestationProof)), AttestationProofHash: crypto.Keccak256Hash(body.AttestationProof).Hex(), Attestations: uint64(len(body.Attestations))}
+		if leaf != nil {
+			out.Consensus.LeafIndex = *leaf
+		}
 		out.ParentRequests, out.ParentRequestCount = publicPQRequests(body.ParentExecutionRequests)
+	}
+	if bid := body.SignedExecutionPayloadBid; bid != nil && bid.Message != nil {
+		signature := bid.XMSSSignature[:]
+		if pqc.IsNativeProfile(profile) {
+			signature = bid.NativeXMSSSignature[:]
+		}
+		out.BuilderBid = &pqc.BuilderBid{Index: uint64(bid.Message.BuilderIndex), Slot: uint64(bid.Message.Slot), ValueGwei: uint64(bid.Message.Value), ExecutionPaymentGwei: uint64(bid.Message.ExecutionPayment), GasLimit: bid.Message.GasLimit, BlockHash: common.Hash(bid.Message.BlockHash).Hex(), Signature: pqc.SummarizeSignature(signature)}
 	}
 	if b.Payload == nil || b.Payload.Message == nil || b.Payload.Message.Payload == nil {
 		out.Error = "Execution payload envelope is unavailable; retry after it arrives"
@@ -108,6 +118,11 @@ func PQBlockFromResponse(b *CombinedBlockResponse, profile string) *pqc.Block {
 		return out
 	}
 	payload := b.Payload.Message.Payload
+	signature := b.Payload.XMSSSignature[:]
+	if pqc.IsNativeProfile(profile) {
+		signature = b.Payload.NativeXMSSSignature[:]
+	}
+	out.EnvelopeSignature = pqc.SummarizeSignature(signature)
 	out.PayloadAvailable = true
 	out.ExecutionHash = common.Hash(payload.BlockHash).Hex()
 	out.ExecutionNumber = payload.BlockNumber

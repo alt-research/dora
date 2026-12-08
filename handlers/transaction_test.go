@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
 	"time"
@@ -1026,4 +1027,18 @@ func TestTransactionCacheRechecksUntilReceiptAndBeaconFinality(t *testing.T) {
 	if got := transactionPageCacheTimeout(page, 30*time.Minute); got != 30*time.Minute {
 		t.Fatalf("finalized historical cache changed to %v", got)
 	}
+}
+
+func TestClaimsProfileMarksMode4AssertionRollbackWithoutTreatingProofAsAssert(t *testing.T) {
+	page := &models.TransactionPageData{FrameConsensusProfile: "eip8288-7188434f-pq780d3d1f-il-v1", Frames: []*models.TransactionPageDataFrame{{Mode: 3}, {Mode: 5}, {Mode: 1, Flags: 3}, {Mode: 2}, {Mode: 4}}}
+	results := []bdbtypes.FrameReceiptEntry{{Status: 1}, {Status: 1}, {Status: 1}, {Status: 1}, {Status: 0}}
+	applyFrameResults(page, results)
+	require.True(t, page.FrameBodyReverted)
+	require.True(t, page.Frames[3].RolledBack)
+	require.False(t, page.Frames[0].RolledBack)
+	results[0].Status = 0
+	results[4].Status = 1
+	applyFrameResults(page, results)
+	require.False(t, page.FrameBodyReverted)
+	require.False(t, page.Frames[3].RolledBack)
 }

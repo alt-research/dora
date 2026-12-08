@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ethpandaops/dora/pqc"
 	"math"
 	"net/http"
 	"strings"
@@ -114,7 +115,7 @@ func createMenuItems(active string) []types.MainMenuItem {
 	blockchainMenu := []types.NavigationGroup{}
 	validatorMenu := []types.NavigationGroup{}
 
-	if specs != nil && specs.ConsensusProfile == "pq8288-87000095-sighash-v1" {
+	if specs != nil && pqc.IsSupportedProfile(specs.ConsensusProfile) {
 		blockchainMenu = append(blockchainMenu, types.NavigationGroup{Links: []types.NavigationLink{{Label: "PQC / EIP-8288", Path: "/pqc", Icon: "fa-shield-halved"}}})
 	}
 	blockchainMenu = append(blockchainMenu, types.NavigationGroup{

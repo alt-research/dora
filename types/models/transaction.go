@@ -176,7 +176,8 @@ type TransactionPageData struct {
 
 	// FrameBodyReverted marks a transaction whose ASSERT frame failed, which reverts
 	// everything after the validation prefix rather than only its own atomic batch.
-	FrameBodyReverted bool `json:"frame_body_reverted"`
+	FrameConsensusProfile string `json:"frame_consensus_profile,omitempty"`
+	FrameBodyReverted     bool   `json:"frame_body_reverted"`
 
 	// FrameShape names the transaction by its validation prefix - the thing that makes a
 	// frame transaction legible at a glance.

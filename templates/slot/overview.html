@@ -145,7 +145,7 @@
         <div class="row border-bottom p-2 mx-0">
           <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="The proposer's leanXMSS signature over the block">XMSS Signature:</span></div>
           <div class="col-md-10">
-            {{ len .Block.PQ.Signature }} bytes, leaf <span class="text-monospace">{{ .Block.PQ.SignatureLeafIndex }}</span>
+            {{ len .Block.PQ.Signature }} bytes{{ if .Block.PQ.SignatureLeafAvailable }}, leaf <span class="text-monospace">{{ .Block.PQ.SignatureLeafIndex }}</span>{{ else }}, signing leaf unavailable (empty signature){{ end }}
             {{ $hex := printf "%x" .Block.PQ.Signature }}
             <span class="text-monospace">0x{{ printf "%x" (slice .Block.PQ.Signature 0 8) }}…{{ printf "%x" (slice .Block.PQ.Signature (sub (len .Block.PQ.Signature) 8) (len .Block.PQ.Signature)) }}</span>
             <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="0x{{ $hex }}"></i>

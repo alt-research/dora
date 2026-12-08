@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/ethpandaops/dora/pqc"
 	"math/big"
 	"net/http"
 	"strconv"
@@ -174,9 +175,10 @@ func buildTransactionPageData(ctx context.Context, txHash []byte, tabView string
 	chainState := services.GlobalBeaconService.GetChainState()
 
 	pageData := &models.TransactionPageData{
-		TxHash:   txHash,
-		TabView:  tabView,
-		ViewMode: models.TxViewModeNone,
+		TxHash:                txHash,
+		TabView:               tabView,
+		ViewMode:              models.TxViewModeNone,
+		FrameConsensusProfile: chainState.GetSpecs().ConsensusProfile,
 	}
 
 	// Try to get transaction from DB first
@@ -1700,7 +1702,7 @@ func loadFullTransactionData(ctx context.Context, pageData *models.TransactionPa
 
 func loadPrivateFrameDisplay(ctx context.Context, hash []byte) *txtypes.Transaction {
 	chain := services.GlobalBeaconService.GetChainState()
-	if chain.GetSpecs() == nil || chain.GetSpecs().ConsensusProfile != "pq8288-87000095-sighash-v1" {
+	if chain.GetSpecs() == nil || !pqc.IsSupportedProfile(chain.GetSpecs().ConsensusProfile) {
 		return nil
 	}
 	indexer := services.GlobalBeaconService.GetTxIndexer()
@@ -2200,7 +2202,7 @@ func applyFrameResults(pageData *models.TransactionPageData, results []bdbtypes.
 
 	pageData.FrameResultsMissing = false
 
-	markRolledBackFrames(pageData.Frames)
+	markRolledBackFrames(pageData.Frames, pageData.FrameConsensusProfile)
 	applyFrameBodyReverted(pageData)
 	summarizeFrames(pageData)
 }
@@ -2234,13 +2236,15 @@ func applyFrameReceiptExtra(pageData *models.TransactionPageData, receipt *txtyp
 // and a failing ASSERT frame reverts the whole execution body. Both live in txtypes,
 // which owns the rules, so the shapes and statuses the page already holds are handed back
 // to it rather than the rules being restated here.
-func markRolledBackFrames(frames []*models.TransactionPageDataFrame) {
-	durable := frameDurability(frames)
+func markRolledBackFrames(frames []*models.TransactionPageDataFrame, profiles ...string) {
+	durable := frameDurability(frames, profiles...)
 
 	// A batch names what undid it, which the durability answer alone does not carry.
 	undoneBy := batchFailures(frames)
 
 	for i, frame := range frames {
+		frame.RolledBack = false
+		frame.StatusText = frameStatusText(frame.Status, false)
 		if durable[i] || uint64(frame.Status) != txtypes.FrameStatusSuccess {
 			continue
 		}
@@ -2261,7 +2265,7 @@ func markRolledBackFrames(frames []*models.TransactionPageDataFrame) {
 // Frames raised from a receipt alone carry no mode or flags, which reads as a transaction
 // with no prefix and no batches - and the answer is then simply whether each frame
 // succeeded, which is all that can be known without the transaction.
-func frameDurability(frames []*models.TransactionPageDataFrame) []bool {
+func frameDurability(frames []*models.TransactionPageDataFrame, profiles ...string) []bool {
 	tx := &txtypes.FrameTx{Frames: make([]*txtypes.Frame, len(frames))}
 	extra := &txtypes.FrameReceiptExtra{Frames: make([]*txtypes.FrameReceipt, len(frames))}
 
@@ -2281,7 +2285,11 @@ func frameDurability(frames []*models.TransactionPageDataFrame) []bool {
 		extra.Frames[i] = &txtypes.FrameReceipt{Status: uint64(frame.Status)}
 	}
 
-	return extra.DurableFrames(tx)
+	profile := ""
+	if len(profiles) > 0 {
+		profile = profiles[0]
+	}
+	return pqc.DurableFrames(profile, tx, extra)
 }
 
 // batchFailures maps each frame of a failed atomic batch to the frame whose failure undid
@@ -2607,8 +2615,9 @@ func summarizeFrames(pageData *models.TransactionPageData) {
 // with it, which the frame statuses alone do not say: the frames it reverted still report
 // the success they earned.
 func applyFrameBodyReverted(pageData *models.TransactionPageData) {
+	pageData.FrameBodyReverted = false
 	for _, frame := range pageData.Frames {
-		if frame.Mode == uint8(txtypes.FrameModeAssert) && uint64(frame.Status) == txtypes.FrameStatusFailed {
+		if frame.Mode == pqc.AssertMode(pageData.FrameConsensusProfile) && uint64(frame.Status) == txtypes.FrameStatusFailed {
 			pageData.FrameBodyReverted = true
 
 			return
@@ -2820,7 +2829,8 @@ func frameShapeLabel(tx *txtypes.FrameTx) string {
 // applyFrameDisplayProfile retains the frozen private PROOF meaning while the
 // public Frame model assigns that numeric mode to ASSERT.
 func applyFrameDisplayProfile(pageData *models.TransactionPageData, profile string) {
-	if profile != "pq8288-87000095-sighash-v1" {
+	pageData.FrameConsensusProfile = profile
+	if !pqc.IsSupportedProfile(profile) {
 		return
 	}
 	for _, frame := range pageData.Frames {
@@ -2828,6 +2838,21 @@ func applyFrameDisplayProfile(pageData *models.TransactionPageData, profile stri
 			frame.ModeName = "Proof"
 			frame.Species = "Dependency proof"
 			frame.SpeciesInfo = "Authenticates dependencies made available to later frames through HASCLAIM."
+		}
+		if pqc.IsNativeProfile(profile) {
+			if frame.Mode == 4 {
+				frame.ModeName = "Assert"
+				frame.Species = "Postcondition"
+				frame.SpeciesInfo = "Checks a trailing EIP-7906 assertion."
+			}
+			if frame.Mode == 5 {
+				frame.MethodID = nil
+				frame.MethodName = ""
+				frame.MethodSignature = ""
+				frame.ModeName = "Dependency"
+				frame.Species = "Aggregated signature dependency"
+				frame.SpeciesInfo = "Declares EIP-8288 dependencies authenticated by the block aggregate."
+			}
 		}
 	}
 }
@@ -3179,7 +3204,7 @@ func readFrameReceiptFromBlockdb(
 // It corrects display selection without rewriting historical metadata or
 // overriding an explicitly selected orphan inclusion.
 func pqTransactionInclusion(ctx context.Context, txHash []byte, chain *consensus.ChainState) common.Hash {
-	if chain.GetSpecs() == nil || chain.GetSpecs().ConsensusProfile != "pq8288-87000095-sighash-v1" || len(txHash) != 32 {
+	if chain.GetSpecs() == nil || !pqc.IsSupportedProfile(chain.GetSpecs().ConsensusProfile) || len(txHash) != 32 {
 		return common.Hash{}
 	}
 	for i, client := range services.GlobalBeaconService.GetExecutionClients() {

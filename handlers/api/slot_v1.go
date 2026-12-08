@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/ethpandaops/dora/pqc"
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/go-eth2-client/spec/pq"
@@ -104,11 +105,11 @@ type APISlotData struct {
 
 // APISlotPQData represents the post-quantum fields of a pq fork block
 type APISlotPQData struct {
-	XMSSSignature        string `json:"xmss_signature"`
-	XMSSLeafIndex        uint64 `json:"xmss_leaf_index"`
-	VRFLeaf              string `json:"vrf_leaf"`
-	VRFProof             string `json:"vrf_proof"`
-	AttestationProofSize uint64 `json:"attestation_proof_size"`
+	XMSSSignature        string  `json:"xmss_signature"`
+	XMSSLeafIndex        *uint64 `json:"xmss_leaf_index"`
+	VRFLeaf              string  `json:"vrf_leaf"`
+	VRFProof             string  `json:"vrf_proof"`
+	AttestationProofSize uint64  `json:"attestation_proof_size"`
 }
 
 // APISlotV1 returns information about a specific slot by slot number or block root
@@ -235,10 +236,10 @@ func APISlotV1(w http.ResponseWriter, r *http.Request) {
 				vrfProof = append(vrfProof, body.VRFReveal[i][:]...)
 			}
 
-			signature := blockData.Block.XMSSSignature
+			signature, leaf := pqc.BlockSignature(chainState.GetSpecs().ConsensusProfile, blockData.Block)
 			data.PQ = &APISlotPQData{
-				XMSSSignature:        fmt.Sprintf("0x%x", signature[:]),
-				XMSSLeafIndex:        uint64(signature.LeafIndex()),
+				XMSSSignature:        fmt.Sprintf("0x%x", signature),
+				XMSSLeafIndex:        leaf,
 				VRFLeaf:              fmt.Sprintf("0x%x", body.VRFReveal[0][:]),
 				VRFProof:             fmt.Sprintf("0x%x", vrfProof),
 				AttestationProofSize: uint64(len(body.AttestationProof)),

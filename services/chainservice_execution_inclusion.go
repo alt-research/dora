@@ -14,7 +14,7 @@ import (
 // canonicality and retained index flags. It never mutates indexed history.
 func (bs *ChainService) ExecutionPayloadStates(ctx context.Context, blocks []*dbtypes.Slot) map[uint64]string {
 	spec := bs.GetChainState().GetSpecs()
-	if spec == nil || spec.ConsensusProfile != pqc.PrivateProfile {
+	if spec == nil || !pqc.IsSupportedProfile(spec.ConsensusProfile) {
 		return nil // retain other networks' existing display rules
 	}
 	return executionPayloadStates(ctx, blocks, func(ctx context.Context, number uint64) common.Hash {

@@ -255,6 +255,7 @@ type ChainSpecPreset struct {
 	NumberOfColumns                   *uint64 `yaml:"NUMBER_OF_COLUMNS" check-if-fork:"FuluForkEpoch"`
 
 	// Gloas
+	PtcSizePq                           uint64 `yaml:"PTC_SIZE_PQ" check-if-fork:"PqForkEpoch"`
 	PtcSize                             uint64 `yaml:"PTC_SIZE" check-if-fork:"GloasForkEpoch"`
 	MaxPayloadAttestations              uint64 `yaml:"MAX_PAYLOAD_ATTESTATIONS" check-if-fork:"GloasForkEpoch"`
 	MaxBuildersPerWithdrawalsSweep      uint64 `yaml:"MAX_BUILDERS_PER_WITHDRAWALS_SWEEP" check-if-fork:"GloasForkEpoch"`
@@ -583,4 +584,13 @@ func (chain *ChainSpec) GetSlotDurationMs(epoch phase0.Epoch) uint64 {
 	}
 
 	return chain.SlotDurationMs
+}
+
+// PtcSizeAtEpoch preserves historical PTC sizes while the explicitly selected
+// native PQ lineage uses its separate8/32-seat committee preset.
+func (chain *ChainSpec) PtcSizeAtEpoch(epoch phase0.Epoch) uint64 {
+	if chain.IsPqActive(epoch) && (chain.ConsensusProfile == "eip8288-7188434f-pq780d3d1f-v1" || chain.ConsensusProfile == "eip8288-7188434f-pq780d3d1f-il-v1") {
+		return chain.PtcSizePq
+	}
+	return chain.PtcSize
 }

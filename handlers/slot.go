@@ -574,7 +574,7 @@ func getSlotPageBlockData(ctx context.Context, blockData *services.CombinedBlock
 	}
 
 	if blockData.Block.Version == spec.DataVersionPQ {
-		signature := blockData.Block.XMSSSignature
+		signature, leaf := pqc.BlockSignature(specs.ConsensusProfile, blockData.Block)
 		vrfProof := make([]byte, 0, pq.VRFProofLength*32)
 
 		for i := range body.VRFReveal {
@@ -582,11 +582,15 @@ func getSlotPageBlockData(ctx context.Context, blockData *services.CombinedBlock
 		}
 
 		pageData.PQ = &models.SlotPagePQData{
-			Signature:            signature[:],
-			SignatureLeafIndex:   uint64(signature.LeafIndex()),
-			VRFLeaf:              body.VRFReveal[0][:],
-			VRFProof:             vrfProof,
-			AttestationProofSize: uint64(len(body.AttestationProof)),
+			Signature:              signature,
+			SignatureLeafAvailable: leaf != nil,
+			VRFLeaf:                body.VRFReveal[0][:],
+			VRFProof:               vrfProof,
+			AttestationProofSize:   uint64(len(body.AttestationProof)),
+		}
+
+		if leaf != nil {
+			pageData.PQ.SignatureLeafIndex = *leaf
 		}
 
 		if requests := body.ParentExecutionRequests; requests != nil {
@@ -1691,7 +1695,7 @@ func getSlotPagePtcVotes(pageData *models.SlotPageBlockData, blockData *services
 	// PTC_SIZE is a spec constant (512). The Bitvector is always PTC_SIZE bits.
 	// On small validator sets, validators appear multiple times in PTC duties
 	// via weighted selection, but voting is tracked by bit position.
-	ptcSize := specs.PtcSize
+	ptcSize := specs.PtcSizeAtEpoch(chainState.EpochOfSlot(votedSlot))
 
 	// Build PTC votes structure
 	ptcVotes := &models.SlotPagePtcVotes{
@@ -1904,7 +1908,7 @@ func getSlotPageBlockSizes(ctx context.Context, blockData *services.CombinedBloc
 		}
 	}
 
-	if downloadProfile() == pqc.PrivateProfile {
+	if pqc.IsSupportedProfile(downloadProfile()) {
 		body, err := resolvePrivateBlockDownload(ctx, blockData)
 		if err != nil {
 			sizes.BlockDownloadError = err.Error()

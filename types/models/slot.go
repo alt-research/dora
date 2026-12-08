@@ -62,7 +62,8 @@ const (
 
 type SlotPagePQData struct {
 	Signature                      []byte `json:"signature"`
-	SignatureLeafIndex             uint64 `json:"signature_leaf_index"`
+	SignatureLeafAvailable         bool `json:"signature_leaf_available"`
+ SignatureLeafIndex             uint64 `json:"signature_leaf_index"`
 	VRFLeaf                        []byte `json:"vrf_leaf"`
 	VRFProof                       []byte `json:"vrf_proof"`
 	AttestationProofSize           uint64 `json:"attestation_proof_size"`
