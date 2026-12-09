@@ -1,3 +1,22 @@
+# Native slot quorum display correction
+
+The actual browser audit found a generic slot overview reporting0% / Below quorum
+from unpopulated historical payment-weight columns on a native PQ block. The
+same block's retained original PTC messages cover all8 exact committee seats.
+Native slot models now leave unindexed payment data null, and the overview links
+to same-slot retained observations with an explicit unavailable settlement
+statement. Legacy payment behavior remains intact. The epoch tooltip uses the
+actual slots-per-epoch preset instead of a hard-coded32.
+
+The regression renders both actual native and legacy overview branches and
+checks the JSON boundary. All391 affected-package race test events pass with
+zero skips/failures. The prior repaired live deployment already passes382 EL and
+50 Engine requests,222 explorer surface probes, all18 nonempty native blocks and
+71 unchanged original downloads. This additional overview correction still
+requires its own shipping build and live verification before RC2 publication.
+
+---
+
 # December9 native RPC and presentation audit
 
 Actual rendered mode5 transaction frames, gas, value and fees agree with EL RPC.

@@ -1685,7 +1685,7 @@ func getSlotPagePtcVotes(ctx context.Context, pageData *models.SlotPageBlockData
 		if err != nil {
 			view = &pqc.NativePTCView{Native: true, Slot: uint64(blockSlot), BlockRoot: fmt.Sprintf("0x%x", blockData.Root[:]), Status: "unavailable", Note: "Retained native PTC observations unavailable; no non-voter conclusion is made."}
 		}
-		pageData.NativePTC = view
+		applyNativePTCView(pageData, view)
 		return
 	}
 	// Only Gloas+ blocks have payload attestations
@@ -1778,6 +1778,15 @@ func getSlotPagePtcVotes(ctx context.Context, pageData *models.SlotPageBlockData
 
 	pageData.PtcVotes = ptcVotes
 	pageData.PtcVotesCount = totalVotes
+}
+
+func applyNativePTCView(pageData *models.SlotPageBlockData, view *pqc.NativePTCView) {
+	pageData.NativePTC = view
+	if view != nil && view.Native {
+		// The historical payment-weight columns do not index native same-slot
+		// PTC settlement. Zero/default columns are unavailable, not a failed quorum.
+		pageData.BuilderPayment = nil
+	}
 }
 
 // handleSlotParseAccessList accepts RLP-encoded BAL bytes and returns the

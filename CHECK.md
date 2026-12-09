@@ -1,3 +1,9 @@
+## Cloud RC2 and actual native overview
+
+- [x] Render the actual native/legacy overview and keep unindexed native settlement data null; preserve legacy payment rendering and actual epoch preset.
+- [x] Run the four affected packages with race detection:391 passing test events,0 skips/failures.
+- [ ] Build the exact source image, deploy Dora with a complete retained backup and verify real HTML/JSON/PTC data before the cloud RC2 tag.
+
 ## Expanded live RPC and native PTC display verification
 
 - [ ] Bind exact native PTC membership to the requested signed block header/state root and slot; retain unknown membership when unavailable and never substitute canonical duties for an orphan.
