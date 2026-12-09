@@ -9,7 +9,9 @@ import (
 	"github.com/ethpandaops/spamoor/txtypes"
 
 	btypes "github.com/ethpandaops/dora/blockdb/types"
+	"github.com/ethpandaops/dora/clients/consensus/rpc"
 	"github.com/ethpandaops/dora/indexer/beacon"
+	"github.com/ethpandaops/dora/pqc"
 	"github.com/ethpandaops/dora/utils"
 )
 
@@ -19,6 +21,8 @@ var weiPerGwei = big.NewInt(1_000_000_000)
 // evaluationInput holds everything the satisfaction check of a slot's
 // inclusion lists against one execution payload needs besides sender state.
 type evaluationInput struct {
+	// profile selects the actual network's Frame/dependency appendability rules.
+	profile string
 	// lists are the inclusion lists published in the slot before the target block.
 	lists []*beacon.InclusionListObservation
 	// dueMs is the inclusion list due time as ms offset into the slot (0 = unknown).
@@ -57,7 +61,9 @@ type evaluation struct {
 	transactions []*txtypes.Transaction
 	// pending maps the table index of every transaction whose outcome depends
 	// on the sender state to its sender.
-	pending map[int]common.Address
+	pending        map[int]common.Address
+	nativeIncluded map[common.Hash]bool
+	nativeParents  map[common.Hash]bool
 }
 
 // newEvaluation runs all checks that need no sender state. Transactions left
@@ -97,9 +103,35 @@ func newEvaluation(input *evaluationInput) *evaluation {
 		eval.gasLeft = payload.GasLimit - payload.GasUsed
 	}
 
-	listCount := make(map[phase0.ValidatorIndex]int, len(input.lists))
+	type contentGroup struct {
+		validator     phase0.ValidatorIndex
+		dependentRoot phase0.Root
+	}
+	groupOf := func(list *rpc.SignedInclusionList) contentGroup {
+		group := contentGroup{validator: list.Message.ValidatorIndex}
+		if pqc.IsNativeProfile(input.profile) {
+			group.dependentRoot = list.Message.DependentRoot
+		}
+		return group
+	}
+	listCount := make(map[contentGroup]int, len(input.lists))
+	contents := make(map[contentGroup][]*rpc.SignedInclusionList, len(input.lists))
 	for _, list := range input.lists {
-		listCount[list.InclusionList.Message.ValidatorIndex]++
+		group := groupOf(list.InclusionList)
+		if pqc.IsNativeProfile(input.profile) {
+			duplicate := false
+			for _, previous := range contents[group] {
+				if list.InclusionList.SameContent(previous) {
+					duplicate = true
+					break
+				}
+			}
+			if duplicate {
+				continue
+			}
+			contents[group] = append(contents[group], list.InclusionList)
+		}
+		listCount[group]++
 	}
 
 	// Build the transaction table and remember, per transaction, the weakest
@@ -113,7 +145,7 @@ func newEvaluation(input *evaluationInput) *evaluation {
 		if input.dueMs > 0 && list.HasSeen && list.FirstSeen >= input.dueMs {
 			flags |= btypes.ILListFlagLate
 		}
-		if listCount[message.ValidatorIndex] > 1 {
+		if listCount[groupOf(list.InclusionList)] > 1 {
 			flags |= btypes.ILListFlagEquivocation
 		}
 		if input.hasDependentRoot && message.DependentRoot != input.dependentRoot {
@@ -137,7 +169,7 @@ func newEvaluation(input *evaluationInput) *evaluation {
 				idx = uint16(len(fragment.Transactions))
 				txIdx[string(rawTx)] = idx
 				fragment.Transactions = append(fragment.Transactions, rawTx)
-				fragment.TxHashes = append(fragment.TxHashes, beacon.InclusionListTxHash(rawTx))
+				fragment.TxHashes = append(fragment.TxHashes, beacon.InclusionListTxHashForProfile(input.profile, rawTx))
 				notEnforced = append(notEnforced, reason)
 			} else if reason == 0 || (notEnforced[idx] != 0 && reason < notEnforced[idx]) {
 				notEnforced[idx] = reason
@@ -150,6 +182,20 @@ func newEvaluation(input *evaluationInput) *evaluation {
 	payloadTransactions := make(map[string]bool, len(payload.Transactions))
 	for _, rawTx := range payload.Transactions {
 		payloadTransactions[string(rawTx)] = true
+	}
+	if pqc.IsNativeProfile(input.profile) {
+		eval.nativeIncluded = make(map[common.Hash]bool, len(payload.Transactions))
+		eval.nativeParents = make(map[common.Hash]bool, len(input.parentTransactions))
+		for _, rawTx := range payload.Transactions {
+			if id, err := pqc.TransactionID(input.profile, rawTx); err == nil {
+				eval.nativeIncluded[id] = true
+			}
+		}
+		for rawTx := range input.parentTransactions {
+			if id, err := pqc.TransactionID(input.profile, []byte(rawTx)); err == nil {
+				eval.nativeParents[id] = true
+			}
+		}
 	}
 
 	result.Txs = make([]btypes.SlotInclusionListTx, len(fragment.Transactions))
@@ -186,6 +232,24 @@ func listNotEnforcedStatus(flags uint8) uint8 {
 // outcome depends on the sender state.
 func (eval *evaluation) checkTransaction(idx int, rawTx []byte, payloadTransactions map[string]bool, notEnforced uint8) (uint8, common.Address) {
 	payload := eval.input.payload
+	if pqc.IsNativeProfile(eval.input.profile) && len(rawTx) > 0 && rawTx[0] == txtypes.FrameTxType {
+		// Complete IL originals and stripped payload transactions have one native
+		// witness-bound identity. The old account-nonce parser cannot judge their
+		// appendability or authenticate dependencies from the transaction alone.
+		id, err := pqc.TransactionID(eval.input.profile, rawTx)
+		switch {
+		case payloadTransactions[string(rawTx)] || (err == nil && eval.nativeIncluded[id]):
+			return btypes.ILTxStatusIncluded, common.Address{}
+		case eval.input.parentTransactions[string(rawTx)] || (err == nil && eval.nativeParents[id]):
+			return btypes.ILTxStatusIncludedEarlier, common.Address{}
+		case notEnforced != 0:
+			return notEnforced, common.Address{}
+		case err != nil:
+			return btypes.ILTxStatusMalformed, common.Address{}
+		default:
+			return btypes.ILTxStatusDependencyUnavailable, common.Address{}
+		}
+	}
 
 	switch {
 	case payloadTransactions[string(rawTx)]:
@@ -204,6 +268,11 @@ func (eval *evaluation) checkTransaction(idx int, rawTx []byte, payloadTransacti
 
 	switch {
 	case tx.Type() == txtypes.FrameTxType || !tx.UsesAccountNonce():
+		if pqc.IsNativeProfile(eval.input.profile) {
+			// Do not run an account-nonce-only check or invent proof availability.
+			// Actual inclusion above remains directly observable for every profile.
+			return btypes.ILTxStatusDependencyUnavailable, common.Address{}
+		}
 		// The check judges appendability on the account nonce, which a frame
 		// transaction does not use.
 		return btypes.ILTxStatusFrameTx, common.Address{}

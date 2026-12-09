@@ -16,6 +16,7 @@ import (
 	"github.com/ethpandaops/dora/clients/consensus/rpc"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
+	"github.com/ethpandaops/dora/pqc"
 )
 
 // cachedInclusionList is an inclusion list with its per-client gossip observations.
@@ -219,6 +220,18 @@ func InclusionListTxHash(rawTx []byte) [32]byte {
 	return crypto.Keccak256Hash(rawTx)
 }
 
+// InclusionListTxHashForProfile keeps native witness-bound IDs separate from
+// historical Frame identities. Malformed opaque bytes retain a byte hash only.
+func InclusionListTxHashForProfile(profile string, rawTx []byte) [32]byte {
+	if pqc.IsNativeProfile(profile) {
+		if hash, err := pqc.TransactionID(profile, rawTx); err == nil {
+			return hash
+		}
+		return crypto.Keccak256Hash(rawTx)
+	}
+	return InclusionListTxHash(rawTx)
+}
+
 // getSlotObject assembles the slot's inclusion lists with their committee,
 // observations and evaluations as a meta object without bids. Returns nil if
 // the cache holds no lists for the slot.
@@ -234,6 +247,12 @@ func (cache *inclusionListCache) getSlotObject(slot phase0.Slot) *btypes.SlotMet
 func (cache *inclusionListCache) buildSlotObject(slot phase0.Slot, lists []*cachedInclusionList, evals map[phase0.Root]*btypes.SlotInclusionLists) *btypes.SlotMeta {
 	if len(lists) == 0 {
 		return nil
+	}
+	profile := ""
+	if cache.indexer.consensusPool != nil {
+		if specs := cache.indexer.consensusPool.GetChainState().GetSpecs(); specs != nil {
+			profile = specs.ConsensusProfile
+		}
 	}
 
 	clients := make([]string, 0, len(cache.indexer.clients))
@@ -287,7 +306,7 @@ func (cache *inclusionListCache) buildSlotObject(slot phase0.Slot, lists []*cach
 				idx = uint16(len(slotLists.Transactions))
 				txIdx[string(tx)] = idx
 				slotLists.Transactions = append(slotLists.Transactions, tx)
-				slotLists.TxHashes = append(slotLists.TxHashes, InclusionListTxHash(tx))
+				slotLists.TxHashes = append(slotLists.TxHashes, InclusionListTxHashForProfile(profile, tx))
 			}
 			entry.TxRefs = append(entry.TxRefs, idx)
 		}

@@ -81,8 +81,11 @@ const (
 	ILTxStatusListEquivocation uint8 = 11
 	// ILTxStatusListWrongBranch: only carried by lists for another committee shuffling.
 	ILTxStatusListWrongBranch uint8 = 12
-	// ILTxStatusFrameTx: frame transactions are exempt from the satisfaction check.
+	// ILTxStatusFrameTx: historical profiles exempt frame transactions from this check.
 	ILTxStatusFrameTx uint8 = 13
+	// ILTxStatusDependencyUnavailable: the native Frame check needs proof-aware
+	// appendability; it is unavailable, not an exemption or a satisfied verdict.
+	ILTxStatusDependencyUnavailable uint8 = 14
 
 	// ILTxStatusGasLimit: the transaction gas limit exceeds the gas left in the payload.
 	ILTxStatusGasLimit uint8 = 20
@@ -476,7 +479,11 @@ func decodeInclusionListSections(sections []*SlotMetaSection, maskLen int) (*Slo
 				return nil, fmt.Errorf("ambiguous duplicate inclusion list sections")
 			}
 			hasLists = true
-			s.Lists, err = decodeInclusionListRecords(payload, maskLen, section.Type == MetaSectionNativeInclusionLists)
+			if section.Type == MetaSectionNativeInclusionLists {
+				s.Lists, err = decodeInclusionListRecords(payload, maskLen, true)
+			} else {
+				s.Lists, err = decodeInclusionLists(payload, maskLen)
+			}
 		case MetaSectionInclusionEvals:
 			s.Evals, err = decodeInclusionEvals(payload)
 		}

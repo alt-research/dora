@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"slices"
 
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/spamoor/txtypes"
@@ -11,6 +12,7 @@ import (
 	"github.com/ethpandaops/dora/blockdb"
 	btypes "github.com/ethpandaops/dora/blockdb/types"
 	"github.com/ethpandaops/dora/dbtypes"
+	"github.com/ethpandaops/dora/pqc"
 )
 
 // SlotInclusionListsView describes the inclusion lists (EIP-7805) published
@@ -54,6 +56,8 @@ type SlotInclusionListEntry struct {
 	ValidatorName  string `json:"validator_name,omitempty"`
 	DependentRoot  string `json:"dependent_root"`
 	Signature      string `json:"signature"`
+	// Authentication describes retained bytes; it does not assert independent verification.
+	Authentication *pqc.SignatureSummary `json:"authentication" ssz-type:"optional"`
 	// Transactions holds the list's transactions in list order as indexes
 	// into SlotInclusionListsView.Transactions.
 	Transactions []uint32 `json:"transactions"`
@@ -132,23 +136,24 @@ type SlotInclusionListOutcome struct {
 
 // inclusionListStatusInfo maps a status code to its display group and label.
 var inclusionListStatusInfo = map[uint8][2]string{
-	btypes.ILTxStatusUnknown:           {"unknown", "Unknown"},
-	btypes.ILTxStatusIncluded:          {"included", "Included"},
-	btypes.ILTxStatusIncludedEarlier:   {"included", "Included earlier"},
-	btypes.ILTxStatusListLate:          {"not_enforced", "Late list"},
-	btypes.ILTxStatusListEquivocation:  {"not_enforced", "Equivocation"},
-	btypes.ILTxStatusListWrongBranch:   {"not_enforced", "Other branch"},
-	btypes.ILTxStatusFrameTx:           {"not_enforced", "Frame tx"},
-	btypes.ILTxStatusGasLimit:          {"omitted", "Block full"},
-	btypes.ILTxStatusMalformed:         {"omitted", "Malformed"},
-	btypes.ILTxStatusFeeCapTooLow:      {"omitted", "Fee too low"},
-	btypes.ILTxStatusNonceTooLow:       {"omitted", "Nonce too low"},
-	btypes.ILTxStatusNonceTooHigh:      {"omitted", "Nonce gap"},
-	btypes.ILTxStatusInsufficientFunds: {"omitted", "Insufficient funds"},
-	btypes.ILTxStatusSenderHasCode:     {"omitted", "Sender has code"},
-	btypes.ILTxStatusExpired:           {"omitted", "Expired"},
-	btypes.ILTxStatusBlobTx:            {"omitted", "Blob tx"},
-	btypes.ILTxStatusUnsatisfied:       {"unsatisfied", "Unsatisfied"},
+	btypes.ILTxStatusUnknown:               {"unknown", "Unknown"},
+	btypes.ILTxStatusDependencyUnavailable: {"unknown", "Dependency check unavailable"},
+	btypes.ILTxStatusIncluded:              {"included", "Included"},
+	btypes.ILTxStatusIncludedEarlier:       {"included", "Included earlier"},
+	btypes.ILTxStatusListLate:              {"not_enforced", "Late list"},
+	btypes.ILTxStatusListEquivocation:      {"not_enforced", "Equivocation"},
+	btypes.ILTxStatusListWrongBranch:       {"not_enforced", "Other branch"},
+	btypes.ILTxStatusFrameTx:               {"not_enforced", "Frame tx"},
+	btypes.ILTxStatusGasLimit:              {"omitted", "Block full"},
+	btypes.ILTxStatusMalformed:             {"omitted", "Malformed"},
+	btypes.ILTxStatusFeeCapTooLow:          {"omitted", "Fee too low"},
+	btypes.ILTxStatusNonceTooLow:           {"omitted", "Nonce too low"},
+	btypes.ILTxStatusNonceTooHigh:          {"omitted", "Nonce gap"},
+	btypes.ILTxStatusInsufficientFunds:     {"omitted", "Insufficient funds"},
+	btypes.ILTxStatusSenderHasCode:         {"omitted", "Sender has code"},
+	btypes.ILTxStatusExpired:               {"omitted", "Expired"},
+	btypes.ILTxStatusBlobTx:                {"omitted", "Blob tx"},
+	btypes.ILTxStatusUnsatisfied:           {"unsatisfied", "Unsatisfied"},
 }
 
 // GetSlotInclusionLists returns the inclusion lists published in the given
@@ -256,6 +261,7 @@ func (bs *ChainService) GetSlotInclusionListsView(ctx context.Context, slot phas
 				ValidatorName:  bs.GetValidatorNameAt(list.ValidatorIndex, slot),
 				DependentRoot:  fmt.Sprintf("0x%x", list.DependentRoot[:]),
 				Signature:      fmt.Sprintf("0x%x", list.SignatureBytes()),
+				Authentication: pqc.SummarizeSignature(list.SignatureBytes()),
 				Transactions:   make([]uint32, 0, len(list.TxRefs)),
 				Seen:           make([]*SlotInclusionListSeenBy, 0, len(list.SeenTimes)),
 			}
@@ -293,11 +299,11 @@ func (bs *ChainService) GetSlotInclusionListsView(ctx context.Context, slot phas
 			}
 		}
 		switch {
-		case len(member.Lists) > 1:
+		case inclusionListMemberEquivocated(specs.ConsensusProfile, lists, member.Lists):
 			member.Status = "equivocated"
-		case len(member.Lists) == 1 && member.FirstSeen != nil && view.DueMs > 0 && int64(*member.FirstSeen) >= int64(view.DueMs):
+		case len(member.Lists) > 0 && member.FirstSeen != nil && view.DueMs > 0 && int64(*member.FirstSeen) >= int64(view.DueMs):
 			member.Status = "late"
-		case len(member.Lists) == 1:
+		case len(member.Lists) > 0:
 			member.Status = "submitted"
 		}
 
@@ -436,6 +442,36 @@ func (bs *ChainService) GetSlotInclusionListsView(ctx context.Context, slot phas
 	return view
 }
 
+// Native authenticated retransmissions may use different carried leaves for one
+// unsigned list. The shared transaction table gives identical ordered TxRefs to
+// identical wire contents; authentication differences alone are not equivocation.
+func inclusionListMemberEquivocated(profile string, lists *btypes.SlotInclusionLists, indices []uint32) bool {
+	if len(indices) < 2 {
+		return false
+	}
+	if !pqc.IsNativeProfile(profile) {
+		return true
+	}
+	if lists == nil || int(indices[0]) >= len(lists.Lists) {
+		return true
+	}
+	firstByRoot := make(map[[32]byte]*btypes.SlotInclusionList, len(indices))
+	for _, index := range indices {
+		if int(index) >= len(lists.Lists) {
+			return true
+		}
+		list := lists.Lists[index]
+		if first := firstByRoot[list.DependentRoot]; first != nil {
+			if !slices.Equal(list.TxRefs, first.TxRefs) {
+				return true
+			}
+		} else {
+			firstByRoot[list.DependentRoot] = list
+		}
+	}
+	return false
+}
+
 // fillInclusionListTransaction fills the details of a decoded transaction.
 func fillInclusionListTransaction(txView *SlotInclusionListTransaction, tx *txtypes.Transaction) {
 	txView.Decoded = true
@@ -492,6 +528,8 @@ func (bs *ChainService) buildInclusionListOutcome(view *SlotInclusionListsView, 
 		outcome.Reason = "Only in lists for another committee shuffling"
 	case btypes.ILTxStatusFrameTx:
 		outcome.Reason = "Frame transactions are exempt from the check"
+	case btypes.ILTxStatusDependencyUnavailable:
+		outcome.Reason = "Native Frame appendability needs keyed nonce, frame execution and authenticated dependency material; account state alone cannot determine whether omission is valid"
 	case btypes.ILTxStatusBlobTx:
 		outcome.Reason = "Blob transactions cannot be appended to a payload"
 	case btypes.ILTxStatusMalformed:

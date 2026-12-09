@@ -49,10 +49,11 @@ type Request struct {
 
 // SignatureSummary describes actual retained public bytes, not verification.
 type SignatureSummary struct {
-	Bytes uint64  `json:"bytes"`
-	Hash  string  `json:"hash"`
-	Leaf  *uint64 `json:"leaf" ssz-type:"optional"`
-	Empty bool    `json:"empty"`
+	Family string  `json:"family"`
+	Bytes  uint64  `json:"bytes"`
+	Hash   string  `json:"hash"`
+	Leaf   *uint64 `json:"leaf" ssz-type:"optional"`
+	Empty  bool    `json:"empty"`
 }
 type BuilderBid struct {
 	Index                uint64            `json:"index"`

@@ -1,6 +1,7 @@
 package rpc
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,24 @@ import (
 type SignedInclusionList struct {
 	Message   *v1.InclusionList
 	Signature []byte
+}
+
+// SameContent compares the exact unsigned statement. Different authentication
+// over one statement is distinct wire evidence, but is not equivocation.
+func (list *SignedInclusionList) SameContent(other *SignedInclusionList) bool {
+	if list == nil || other == nil || list.Message == nil || other.Message == nil {
+		return false
+	}
+	a, b := list.Message, other.Message
+	if a.Slot != b.Slot || a.ValidatorIndex != b.ValidatorIndex || a.DependentRoot != b.DependentRoot || len(a.Transactions) != len(b.Transactions) {
+		return false
+	}
+	for i, tx := range a.Transactions {
+		if !bytes.Equal(tx, b.Transactions[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 type InclusionListEvent struct {

@@ -97,7 +97,7 @@ Base: merged eth2030/5cb90fbe (includes genesis epoch0 fix). Previous EL/devnet/
 
 ## Native IL presentation and evaluation policy (2026-12-09)
 
-- [ ] Display complete retained signature size/family/carried leaf as public byte facts, never as independent verification.
-- [ ] Keep historical Frame exemptions while treating omitted native dependency transactions as unavailable until proof-aware appendability is known.
-- [ ] Test actual inclusion/non-enforcement priority, profile gating, metadata persistence and empty/leaf-zero signatures; preserve existing expectations.
+- [x] Display complete retained signature size/family/carried leaf as public byte facts, never as independent verification.
+- [x] Keep historical Frame exemptions while treating omitted native dependency transactions as unavailable until proof-aware appendability is known.
+- [x] Test actual inclusion/non-enforcement priority, profile gating, metadata persistence and empty/leaf-zero signatures; preserve existing expectations.
 - [ ] Run full affected suites, race/vet/build checks before source-bound shipping and real page acceptance.

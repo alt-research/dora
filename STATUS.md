@@ -385,3 +385,34 @@ explorer acceptance. Signature-family/leaf display, native Frame IL evaluation,
 native bid stream review, broad/race/lint checks and exact shipping/live page
 qualification remain open. The current live network still runs the older explorer
 image until that acceptance is complete.
+
+## 2026-12-09: Native IL byte facts and profile-specific evaluation
+
+The IL view now retains and displays signature family, complete size, byte hash
+and actual carried leaf (including nonempty leaf-zero signatures). These are
+public byte facts, not independent verification. Page-cache SSZ optional tagging
+is covered by the unchanged repository-wide compatibility test. Native transaction
+IDs in cache/evaluation use the existing witness-bound native decoder and five
+unchanged independent latest8141 vectors; historical identities stay unchanged.
+
+Actual inclusion and parent inclusion take priority. An omitted native Frame is
+not granted the historical account-nonce exemption: it is explicitly unknown
+until keyed-nonce/frame execution and authenticated dependency appendability can
+be determined. This is an explorer limitation, not an EL INVALID/valid verdict.
+The new status survives metadata persistence, cannot become satisfied merely
+from an account-state lookup, and leaves historical outcomes unchanged.
+
+Native content equivocation is scoped by dependent root, matching the CL store.
+Different signatures/leaves over the same exact unsigned content remain distinct
+wire evidence without false equivocation. Conflicting content on one branch is
+flagged; another branch remains independently evaluated. Both service presentation
+and evaluator behavior have regressions, while all original assertions/root
+fixtures remain unchanged.
+
+All six affected package suites, the entire repository race suite, whole-repo
+vet and staticcheck pass; the real explorer target builds locally. The broad
+checks caught a missing optional cache tag and an unused historical decode wrapper;
+the production tag and explicit legacy decode dispatch are fixed without changing
+the tests. Actual source-bound shipping/native SSE/page acceptance and native bid
+authentication retention remain pending. The stopped nine-service devnet retains
+all histories/fences; its explorer still uses the old shipping image.

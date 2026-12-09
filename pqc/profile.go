@@ -56,6 +56,16 @@ func BlockSignature(profile string, block *all.SignedBeaconBlock) ([]byte, *uint
 
 func SummarizeSignature(wire []byte) *SignatureSummary {
 	out := &SignatureSummary{Bytes: uint64(len(wire)), Hash: crypto.Keccak256Hash(wire).Hex(), Empty: true}
+	switch len(wire) {
+	case 96:
+		out.Family = "BLS"
+	case 2404:
+		out.Family = "leanXMSS SDK0.19"
+	case 1556:
+		out.Family = "leanXMSS SDK0.22"
+	default:
+		out.Family = "Unknown"
+	}
 	for _, b := range wire {
 		if b != 0 {
 			out.Empty = false
