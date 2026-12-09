@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	btypes "github.com/ethpandaops/dora/blockdb/types"
+	"github.com/ethpandaops/dora/clients/consensus/rpc"
 	"github.com/ethpandaops/dora/indexer/beacon"
 	"github.com/ethpandaops/dora/utils"
 )
@@ -62,7 +63,7 @@ func testList(validator uint64, signature byte, dependentRoot phase0.Root, first
 		list.Message.Transactions = append(list.Message.Transactions, tx)
 	}
 
-	return &beacon.InclusionListObservation{InclusionList: list, FirstSeen: firstSeen, HasSeen: true}
+	return &beacon.InclusionListObservation{InclusionList: rpc.InclusionListFromLegacy(list), FirstSeen: firstSeen, HasSeen: true}
 }
 
 // statusOf returns the outcome of the given raw transaction.

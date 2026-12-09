@@ -45,7 +45,7 @@ type Client struct {
 	streamSubscription              *utils.Subscription[*rpc.BeaconStreamEvent]
 	executionPayloadSubscription    *utils.Subscription[*v1.ExecutionPayloadAvailableEvent]
 	executionPayloadBidSubscription *utils.Subscription[*gloas.SignedExecutionPayloadBid]
-	inclusionListSubscription       *utils.Subscription[*v1.InclusionListEvent]
+	inclusionListSubscription       *utils.Subscription[*rpc.InclusionListEvent]
 	executionProofSubscription      *utils.Subscription[*rpc.ExecutionProof]
 	singleAttestationSubscription   *utils.Subscription[*rpc.SingleAttestationEvent]
 
@@ -801,7 +801,7 @@ func (c *Client) persistExecutionPayload(block *Block) error {
 	})
 }
 
-func (c *Client) processInclusionListEvent(inclusionListEvent *v1.InclusionListEvent) {
+func (c *Client) processInclusionListEvent(inclusionListEvent *rpc.InclusionListEvent) {
 	if inclusionListEvent.Data == nil || inclusionListEvent.Data.Message == nil {
 		return
 	}
@@ -816,7 +816,7 @@ func (c *Client) processInclusionListEvent(inclusionListEvent *v1.InclusionListE
 		seenOffset = math.MinInt32
 	}
 
-	c.indexer.inclusionListCache.addInclusionList(inclusionListEvent.Data, c.client.GetName(), int32(seenOffset))
+	c.indexer.inclusionListCache.addInclusionListRecord(inclusionListEvent.Data, c.client.GetName(), int32(seenOffset))
 }
 
 func (c *Client) processExecutionPayloadBidEvent(executionPayloadBidEvent *gloas.SignedExecutionPayloadBid) error {

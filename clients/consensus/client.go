@@ -59,7 +59,7 @@ type Client struct {
 	checkpointDispatcher          utils.Dispatcher[*v1.Finality]
 	executionPayloadDispatcher    utils.Dispatcher[*v1.ExecutionPayloadAvailableEvent]
 	executionPayloadBidDispatcher utils.Dispatcher[*gloas.SignedExecutionPayloadBid]
-	inclusionListDispatcher       utils.Dispatcher[*v1.InclusionListEvent]
+	inclusionListDispatcher       utils.Dispatcher[*rpc.InclusionListEvent]
 	fastConfirmationDispatcher    utils.Dispatcher[*rpc.FastConfirmationEvent]
 	executionProofDispatcher      utils.Dispatcher[*rpc.ExecutionProof]
 	singleAttestationDispatcher   utils.Dispatcher[*rpc.SingleAttestationEvent]
@@ -118,7 +118,7 @@ func (client *Client) SubscribeExecutionPayloadBidEvent(capacity int, blocking b
 	return client.executionPayloadBidDispatcher.Subscribe(capacity, blocking)
 }
 
-func (client *Client) SubscribeInclusionListEvent(capacity int, blocking bool) *utils.Subscription[*v1.InclusionListEvent] {
+func (client *Client) SubscribeInclusionListEvent(capacity int, blocking bool) *utils.Subscription[*rpc.InclusionListEvent] {
 	return client.inclusionListDispatcher.Subscribe(capacity, blocking)
 }
 

@@ -184,7 +184,7 @@ func (client *Client) runClientLogic() error {
 				client.executionPayloadBidDispatcher.Fire(evt.Data.(*gloas.SignedExecutionPayloadBid))
 
 			case rpc.StreamInclusionListEvent:
-				client.inclusionListDispatcher.Fire(evt.Data.(*v1.InclusionListEvent))
+				client.inclusionListDispatcher.Fire(evt.Data.(*rpc.InclusionListEvent))
 
 			case rpc.StreamFastConfirmationEvent:
 				client.processFastConfirmationEvent(evt.Data.(*rpc.FastConfirmationEvent))

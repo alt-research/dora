@@ -94,15 +94,16 @@ const (
 
 // Section types of a meta object.
 const (
-	MetaSectionClients            uint16 = 1 // client name table
-	MetaSectionBids               uint16 = 2 // bid records
-	MetaSectionInclusionTxs       uint16 = 3 // raw inclusion list transactions
-	MetaSectionInclusionLists     uint16 = 4 // inclusion list records
-	MetaSectionInclusionEvals     uint16 = 5 // inclusion list evaluations per target block
-	MetaSectionInclusionCommittee uint16 = 6 // inclusion list committee members
-	MetaSectionInclusionTxHashes  uint16 = 7 // inclusion list transaction hash table
-	MetaSectionExecutionProofs    uint16 = 8 // execution proof index records
-	MetaSectionExecutionProofData uint16 = 9 // execution proof bytes
+	MetaSectionClients              uint16 = 1  // client name table
+	MetaSectionBids                 uint16 = 2  // bid records
+	MetaSectionInclusionTxs         uint16 = 3  // raw inclusion list transactions
+	MetaSectionNativeInclusionLists uint16 = 10 // versioned full XMSS/BLS list records
+	MetaSectionInclusionLists       uint16 = 4  // inclusion list records
+	MetaSectionInclusionEvals       uint16 = 5  // inclusion list evaluations per target block
+	MetaSectionInclusionCommittee   uint16 = 6  // inclusion list committee members
+	MetaSectionInclusionTxHashes    uint16 = 7  // inclusion list transaction hash table
+	MetaSectionExecutionProofs      uint16 = 8  // execution proof index records
+	MetaSectionExecutionProofData   uint16 = 9  // execution proof bytes
 )
 
 const (
@@ -147,7 +148,7 @@ func (f SlotMetaFlags) wantsSection(sectionType uint16) bool {
 		return true
 	case MetaSectionBids:
 		return f&SlotMetaFlagBids != 0
-	case MetaSectionInclusionCommittee, MetaSectionInclusionLists,
+	case MetaSectionInclusionCommittee, MetaSectionInclusionLists, MetaSectionNativeInclusionLists,
 		MetaSectionInclusionTxHashes, MetaSectionInclusionEvals:
 		return f&SlotMetaFlagInclusionLists != 0
 	case MetaSectionInclusionTxs:
@@ -689,7 +690,7 @@ func decodeSlotMetaSections(slot uint64, sections []*SlotMetaSection) (*SlotMeta
 				return nil, err
 			}
 			s.Bids = bids
-		case MetaSectionInclusionCommittee, MetaSectionInclusionLists,
+		case MetaSectionInclusionCommittee, MetaSectionInclusionLists, MetaSectionNativeInclusionLists,
 			MetaSectionInclusionTxHashes, MetaSectionInclusionEvals, MetaSectionInclusionTxs:
 			ilSections = append(ilSections, section)
 		default:

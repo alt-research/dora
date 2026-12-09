@@ -255,7 +255,7 @@ func (bs *ChainService) GetSlotInclusionListsView(ctx context.Context, slot phas
 				ValidatorIndex: list.ValidatorIndex,
 				ValidatorName:  bs.GetValidatorNameAt(list.ValidatorIndex, slot),
 				DependentRoot:  fmt.Sprintf("0x%x", list.DependentRoot[:]),
-				Signature:      fmt.Sprintf("0x%x", list.Signature[:]),
+				Signature:      fmt.Sprintf("0x%x", list.SignatureBytes()),
 				Transactions:   make([]uint32, 0, len(list.TxRefs)),
 				Seen:           make([]*SlotInclusionListSeenBy, 0, len(list.SeenTimes)),
 			}

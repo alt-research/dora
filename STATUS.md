@@ -363,3 +363,25 @@ transactions exempt; that rule must remain historical and cannot describe the
 private native mode5 IL policy. The real CLs reached the same native slot148
 but execution envelope publication is under a separate CL repair, leaving both
 EL heads0. No full explorer or whole-devnet acceptance is claimed.
+
+## 2026-12-09: Complete observed IL authentication transport and local storage
+
+The IL stream now carries a separate explorer record with the complete signature,
+using the event version and disjoint96/2404/1556-byte families. Original BLS
+events still use the original decoder. Every dispatcher/cache consumer retains
+the actual bytes; native signatures are never projected into BLS signatures.
+Historical crash copies retain exact old signed-list SSZ. New PIL1 crash copies
+retain full XMSS authentication and the unchanged unsigned message. Slot metadata
+uses a separate section10 only when native authentication is present, preserving
+old section4 bytes and mixed-list ordering/evaluations. Cache keys and merge
+ownership keep distinct signatures and both observers' offsets. Partial reads and
+malformed/ambiguous native formats are tested. Root/old fixture values are unchanged.
+
+All five affected package suites pass, including new family/boundary/cache/crash/
+retained/merge controls, and the actual explorer target builds locally. The sole
+old evaluator fixture adjustment wraps its unchanged BLS data in the new record.
+This qualifies byte retention, not independent signature verification or whole
+explorer acceptance. Signature-family/leaf display, native Frame IL evaluation,
+native bid stream review, broad/race/lint checks and exact shipping/live page
+qualification remain open. The current live network still runs the older explorer
+image until that acceptance is complete.

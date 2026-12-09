@@ -125,9 +125,9 @@ func newEvaluation(input *evaluationInput) *evaluation {
 		entry := &btypes.SlotInclusionList{
 			ValidatorIndex: uint64(message.ValidatorIndex),
 			DependentRoot:  message.DependentRoot,
-			Signature:      list.InclusionList.Signature,
 			TxRefs:         make([]uint16, 0, len(message.Transactions)),
 		}
+		entry.SetSignatureBytes(list.InclusionList.Signature)
 		for _, rawTx := range message.Transactions {
 			idx, ok := txIdx[string(rawTx)]
 			if !ok {

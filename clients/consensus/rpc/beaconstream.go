@@ -580,9 +580,7 @@ func (bs *BeaconStream) processFastConfirmationEvent(evt eventstream.StreamEvent
 }
 
 func (bs *BeaconStream) processInclusionListEvent(evt eventstream.StreamEvent) {
-	var parsed v1.InclusionListEvent
-
-	err := json.Unmarshal([]byte(evt.Data()), &parsed)
+	parsed, err := parseInclusionListEvent([]byte(evt.Data()))
 	if err != nil {
 		bs.logger.Warnf("beacon block stream failed to decode inclusion_list event: %v", err)
 		return
@@ -590,7 +588,7 @@ func (bs *BeaconStream) processInclusionListEvent(evt eventstream.StreamEvent) {
 
 	bs.EventChan <- &BeaconStreamEvent{
 		Event: StreamInclusionListEvent,
-		Data:  &parsed,
+		Data:  parsed,
 	}
 }
 

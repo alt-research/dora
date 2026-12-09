@@ -13,13 +13,14 @@ import (
 	"github.com/ethpandaops/spamoor/txtypes"
 
 	btypes "github.com/ethpandaops/dora/blockdb/types"
+	"github.com/ethpandaops/dora/clients/consensus/rpc"
 	"github.com/ethpandaops/dora/db"
 	"github.com/ethpandaops/dora/dbtypes"
 )
 
 // cachedInclusionList is an inclusion list with its per-client gossip observations.
 type cachedInclusionList struct {
-	list *v1.SignedInclusionList
+	list *rpc.SignedInclusionList
 	// seen maps observer client name -> first-seen offset (ms from slot start).
 	seen map[string]int32
 	// dirty is set when the list or its observations changed since the last
@@ -30,7 +31,7 @@ type cachedInclusionList struct {
 // InclusionListObservation is a cached inclusion list with the time it was
 // first seen by any client.
 type InclusionListObservation struct {
-	InclusionList *v1.SignedInclusionList
+	InclusionList *rpc.SignedInclusionList
 	// FirstSeen is the earliest observation as ms offset from the start of the
 	// list's slot. Valid if HasSeen is set.
 	FirstSeen int32
@@ -78,7 +79,11 @@ func newInclusionListCache(indexer *Indexer) *inclusionListCache {
 // identifies the client that observed the list on gossip and seenOffset is the
 // observation time as ms offset from the start of the list's slot.
 func (cache *inclusionListCache) addInclusionList(inclusionList *v1.SignedInclusionList, seenClient string, seenOffset int32) {
-	if inclusionList == nil || inclusionList.Message == nil {
+	cache.addInclusionListRecord(rpc.InclusionListFromLegacy(inclusionList), seenClient, seenOffset)
+}
+
+func (cache *inclusionListCache) addInclusionListRecord(inclusionList *rpc.SignedInclusionList, seenClient string, seenOffset int32) {
+	if inclusionList == nil || inclusionList.Message == nil || !rpc.ValidInclusionListSignatureSize(len(inclusionList.Signature)) {
 		return
 	}
 
@@ -90,7 +95,7 @@ func (cache *inclusionListCache) addInclusionList(inclusionList *v1.SignedInclus
 
 // addInclusionListLocked returns the cache entry of the given inclusion list,
 // creating it if needed. Caller must hold the write lock.
-func (cache *inclusionListCache) addInclusionListLocked(inclusionList *v1.SignedInclusionList) *cachedInclusionList {
+func (cache *inclusionListCache) addInclusionListLocked(inclusionList *rpc.SignedInclusionList) *cachedInclusionList {
 	slot := inclusionList.Message.Slot
 
 	for _, cached := range cache.lists[slot] {
@@ -98,7 +103,7 @@ func (cache *inclusionListCache) addInclusionListLocked(inclusionList *v1.Signed
 		// list of the same member is an equivocation; both are kept to display
 		// them in the explorer.
 		if cached.list.Message.ValidatorIndex == inclusionList.Message.ValidatorIndex &&
-			cached.list.Signature == inclusionList.Signature {
+			bytes.Equal(cached.list.Signature, inclusionList.Signature) {
 			return cached
 		}
 	}
@@ -270,9 +275,9 @@ func (cache *inclusionListCache) buildSlotObject(slot phase0.Slot, lists []*cach
 		entry := &btypes.SlotInclusionList{
 			ValidatorIndex: uint64(message.ValidatorIndex),
 			DependentRoot:  message.DependentRoot,
-			Signature:      cached.list.Signature,
 			TxRefs:         make([]uint16, 0, len(message.Transactions)),
 		}
+		entry.SetSignatureBytes(cached.list.Signature)
 		for _, tx := range message.Transactions {
 			idx, ok := txIdx[string(tx)]
 			if !ok {
@@ -318,7 +323,7 @@ func (cache *inclusionListCache) buildSlotObject(slot phase0.Slot, lists []*cach
 
 // inclusionListItemKey returns the crash copy key of a list: validator index
 // and signature, so an equivocating member's lists are kept apart.
-func inclusionListItemKey(list *v1.SignedInclusionList) []byte {
+func inclusionListItemKey(list *rpc.SignedInclusionList) []byte {
 	key := make([]byte, 8+len(list.Signature))
 	binary.BigEndian.PutUint64(key[0:8], uint64(list.Message.ValidatorIndex))
 	copy(key[8:], list.Signature[:])
@@ -328,7 +333,7 @@ func inclusionListItemKey(list *v1.SignedInclusionList) []byte {
 // encodeInclusionListItem encodes a cached list as crash copy: the SSZ of the
 // signed list, then its observations as client name and offset.
 func (cache *inclusionListCache) encodeInclusionListItem(cached *cachedInclusionList) ([]byte, error) {
-	listSSZ, err := cache.indexer.dynSsz.MarshalSSZ(cached.list)
+	listSSZ, err := cache.marshalInclusionAuthentication(cached.list)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +358,7 @@ func (cache *inclusionListCache) encodeInclusionListItem(cached *cachedInclusion
 }
 
 // decodeInclusionListItem decodes a crash copy written by encodeInclusionListItem.
-func (cache *inclusionListCache) decodeInclusionListItem(data []byte) (*v1.SignedInclusionList, map[string]int32, error) {
+func (cache *inclusionListCache) decodeInclusionListItem(data []byte) (*rpc.SignedInclusionList, map[string]int32, error) {
 	if len(data) < 4 {
 		return nil, nil, fmt.Errorf("inclusion list item too short")
 	}
@@ -363,8 +368,8 @@ func (cache *inclusionListCache) decodeInclusionListItem(data []byte) (*v1.Signe
 		return nil, nil, fmt.Errorf("inclusion list item out of range")
 	}
 
-	list := &v1.SignedInclusionList{}
-	if err := cache.indexer.dynSsz.UnmarshalSSZ(list, data[pos:pos+listLen]); err != nil {
+	list, err := cache.unmarshalInclusionAuthentication(data[pos : pos+listLen])
+	if err != nil {
 		return nil, nil, err
 	}
 	if list.Message == nil {

@@ -23,6 +23,11 @@
 //	├── SeenMask:       ceil(ClientCount/8) bytes (bit i = client table index i)
 //	└── SeenTimes:      int32 per set mask bit, in ascending client index order
 //
+// Native/PQ authentication uses section10 instead of section4. Its records keep
+// the same ordering/observations and replace the fixed96 bytes with a family
+// byte (0=BLS,1=SDK019,2=SDK022), uint16 signature length and the complete bytes.
+// Objects with only BLS lists retain their original section4 encoding.
+//
 // INCLUSION TX HASHES section: the transaction table: uint16 count, 32 byte
 // transaction hash per unique transaction of all lists.
 //
@@ -152,6 +157,8 @@ type SlotInclusionList struct {
 	ValidatorIndex uint64
 	DependentRoot  [32]byte
 	Signature      [96]byte
+	// NativeSignature is the complete XMSS authentication, never a BLS projection.
+	NativeSignature []byte
 	// TxRefs holds the list's transactions in list order as indexes into the
 	// transaction table.
 	TxRefs []uint16
@@ -189,10 +196,28 @@ type SlotInclusionListTx struct {
 }
 
 // Key returns the string key identifying this list across objects.
+func (l *SlotInclusionList) SignatureBytes() []byte {
+	if l.NativeSignature != nil {
+		return l.NativeSignature
+	}
+	return l.Signature[:]
+}
+
+func (l *SlotInclusionList) SetSignatureBytes(signature []byte) {
+	l.Signature = [96]byte{}
+	if len(signature) == 96 {
+		copy(l.Signature[:], signature)
+		l.NativeSignature = nil
+	} else {
+		l.NativeSignature = append([]byte{}, signature...)
+	}
+}
+
 func (l *SlotInclusionList) Key() string {
-	key := make([]byte, 8+len(l.Signature))
+	signature := l.SignatureBytes()
+	key := make([]byte, 8+len(signature))
 	binary.BigEndian.PutUint64(key, l.ValidatorIndex)
-	copy(key[8:], l.Signature[:])
+	copy(key[8:], signature)
 	return string(key)
 }
 
@@ -304,6 +329,13 @@ func encodeInclusionListSections(s *SlotInclusionLists, clientCount int) ([]*Slo
 		txBuf.Write(tx)
 	}
 
+	listSectionType := MetaSectionInclusionLists
+	for _, list := range s.Lists {
+		if list.NativeSignature != nil {
+			listSectionType = MetaSectionNativeInclusionLists
+			break
+		}
+	}
 	maskLen := (clientCount + 7) / 8
 	var listBuf, record bytes.Buffer
 	_ = binary.Write(&listBuf, binary.BigEndian, uint16(len(s.Lists)))
@@ -315,7 +347,21 @@ func encodeInclusionListSections(s *SlotInclusionLists, clientCount int) ([]*Slo
 		record.Reset()
 		_ = binary.Write(&record, binary.BigEndian, list.ValidatorIndex)
 		record.Write(list.DependentRoot[:])
-		record.Write(list.Signature[:])
+		if listSectionType == MetaSectionNativeInclusionLists {
+			if list.NativeSignature != nil && list.Signature != ([96]byte{}) {
+				return nil, nil, fmt.Errorf("ambiguous inclusion list authentication")
+			}
+			signature := list.SignatureBytes()
+			family, err := inclusionSignatureFamily(len(signature))
+			if err != nil {
+				return nil, nil, err
+			}
+			record.WriteByte(family)
+			_ = binary.Write(&record, binary.BigEndian, uint16(len(signature)))
+			record.Write(signature)
+		} else {
+			record.Write(list.Signature[:])
+		}
 		_ = binary.Write(&record, binary.BigEndian, uint16(len(list.TxRefs)))
 		for _, ref := range list.TxRefs {
 			if int(ref) >= len(s.TxHashes) {
@@ -329,6 +375,9 @@ func encodeInclusionListSections(s *SlotInclusionLists, clientCount int) ([]*Slo
 
 		_ = binary.Write(&listBuf, binary.BigEndian, uint32(record.Len()))
 		listBuf.Write(record.Bytes())
+		if listSectionType == MetaSectionNativeInclusionLists && listBuf.Len() > metaMaxSectionDecodedBytes {
+			return nil, nil, fmt.Errorf("native inclusion list section exceeds byte budget")
+		}
 	}
 
 	var evalBuf bytes.Buffer
@@ -383,7 +432,7 @@ func encodeInclusionListSections(s *SlotInclusionLists, clientCount int) ([]*Slo
 
 	sections := []*SlotMetaSection{
 		{Type: MetaSectionInclusionCommittee, Data: committeeBuf.Bytes()},
-		{Type: MetaSectionInclusionLists, Data: listBuf.Bytes()},
+		{Type: listSectionType, Data: listBuf.Bytes()},
 		{Type: MetaSectionInclusionTxHashes, Data: hashBuf.Bytes()},
 		{Type: MetaSectionInclusionEvals, Data: evalBuf.Bytes()},
 	}
@@ -407,6 +456,7 @@ func decodeInclusionListSections(sections []*SlotMetaSection, maskLen int) (*Slo
 	}
 
 	hasHashes := false
+	hasLists := false
 	for _, section := range sections {
 		payload, err := section.payload()
 		if err != nil {
@@ -421,8 +471,12 @@ func decodeInclusionListSections(sections []*SlotMetaSection, maskLen int) (*Slo
 			hasHashes = true
 		case MetaSectionInclusionTxs:
 			s.Transactions, err = decodeInclusionTxs(payload)
-		case MetaSectionInclusionLists:
-			s.Lists, err = decodeInclusionLists(payload, maskLen)
+		case MetaSectionInclusionLists, MetaSectionNativeInclusionLists:
+			if hasLists {
+				return nil, fmt.Errorf("ambiguous duplicate inclusion list sections")
+			}
+			hasLists = true
+			s.Lists, err = decodeInclusionListRecords(payload, maskLen, section.Type == MetaSectionNativeInclusionLists)
 		case MetaSectionInclusionEvals:
 			s.Evals, err = decodeInclusionEvals(payload)
 		}
@@ -536,13 +590,30 @@ func readRecord(data []byte, pos int) ([]byte, int, error) {
 
 // decodeInclusionLists decodes the inclusion list records.
 func decodeInclusionLists(data []byte, maskLen int) ([]*SlotInclusionList, error) {
+	return decodeInclusionListRecords(data, maskLen, false)
+}
+
+func inclusionSignatureFamily(size int) (byte, error) {
+	switch size {
+	case 96:
+		return 0, nil
+	case 2404:
+		return 1, nil
+	case 1556:
+		return 2, nil
+	default:
+		return 0, fmt.Errorf("unsupported inclusion list authentication size: %d", size)
+	}
+}
+
+func decodeInclusionListRecords(data []byte, maskLen int, native bool) ([]*SlotInclusionList, error) {
 	if len(data) < 2 {
 		return nil, fmt.Errorf("truncated inclusion lists section")
 	}
 	count := int(binary.BigEndian.Uint16(data[0:2]))
 	pos := 2
 
-	const fixedSize = 8 + 32 + 96 + 2
+	const legacyFixedSize = 8 + 32 + 96 + 2
 
 	lists := make([]*SlotInclusionList, 0, count)
 	for range count {
@@ -552,6 +623,18 @@ func decodeInclusionLists(data []byte, maskLen int) ([]*SlotInclusionList, error
 		}
 		pos = newPos
 
+		fixedSize := legacyFixedSize
+		if native {
+			if len(record) < 45 {
+				return nil, fmt.Errorf("truncated native inclusion list record")
+			}
+			size := int(binary.BigEndian.Uint16(record[41:43]))
+			family, err := inclusionSignatureFamily(size)
+			if err != nil || family != record[40] {
+				return nil, fmt.Errorf("invalid native inclusion list authentication family/length")
+			}
+			fixedSize = 43 + size + 2
+		}
 		if len(record) < fixedSize {
 			return nil, fmt.Errorf("truncated inclusion list record")
 		}
@@ -559,9 +642,13 @@ func decodeInclusionLists(data []byte, maskLen int) ([]*SlotInclusionList, error
 			ValidatorIndex: binary.BigEndian.Uint64(record[0:8]),
 		}
 		copy(list.DependentRoot[:], record[8:40])
-		copy(list.Signature[:], record[40:136])
+		if native {
+			list.SetSignatureBytes(record[43 : fixedSize-2])
+		} else {
+			copy(list.Signature[:], record[40:136])
+		}
 
-		txCount := int(binary.BigEndian.Uint16(record[136:138]))
+		txCount := int(binary.BigEndian.Uint16(record[fixedSize-2 : fixedSize]))
 		if fixedSize+2*txCount > len(record) {
 			return nil, fmt.Errorf("truncated inclusion list transaction refs")
 		}
@@ -733,10 +820,11 @@ func mergeSlotInclusionLists(
 					}
 				}
 				merged.Lists = append(merged.Lists, &SlotInclusionList{
-					ValidatorIndex: list.ValidatorIndex,
-					DependentRoot:  list.DependentRoot,
-					Signature:      list.Signature,
-					TxRefs:         refs,
+					ValidatorIndex:  list.ValidatorIndex,
+					DependentRoot:   list.DependentRoot,
+					Signature:       list.Signature,
+					NativeSignature: bytes.Clone(list.NativeSignature),
+					TxRefs:          refs,
 				})
 				listSeen = append(listSeen, make(map[int]int32, 8))
 			}
