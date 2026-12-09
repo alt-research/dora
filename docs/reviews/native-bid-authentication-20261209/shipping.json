@@ -1,0 +1,20 @@
+{
+  "source_revision": "48affe911ac4416eef5b79d21f69f1f80b02b97d",
+  "submodules": {
+    "go-eth2-client": "79989d2591dc7a964990097a1e048db49d4d3890",
+    "pq-go-eth2-client": "10a1cbd13eef796e77fccca1f9ab8cda7f0adaec"
+  },
+  "image": "eth2030dora:native-bidauth-48affe911ac4",
+  "context": "/Users/fy/Projects/.eth2030-mode5-sdk-build/native-dora-bidauth-48affe911ac4",
+  "archive_sha256": "f7c8fcd3ab36bac00c9c79e2dc2685954431d3f1abd95fa4686a17caadda0ca8",
+  "image_id": "sha256:2212bae3bffed4167c4dbd6928b138ad252ccd0f25ea4fbd9959fe64cdfeb857",
+  "architecture": "arm64",
+  "binary_sha256": "832c518600d3dff578cf609f7dfb7d9edfd03d3fbe78d26e2ab0fae2a4e4575e",
+  "labels": {
+    "org.eth2030.pq.profile": "eip8288-7188434f-pq780d3d1f-il-v1",
+    "org.opencontainers.image.revision": "48affe911ac4416eef5b79d21f69f1f80b02b97d"
+  },
+  "embedded_source_and_release_verified": true,
+  "help_and_dynamic_links_verified": true,
+  "build_log_sha256": "294ddc4860ac72de02d5bc90c5c7dd50ea8092897b3ecfaa0bd374816545e9af"
+}

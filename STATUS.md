@@ -443,3 +443,15 @@ event families, malformed/oversized/version controls, retained variants/earliest
 observers/pagination, SQL close/reopen, public JSON and rendered leaf0/escaping.
 No expected roots or prover settings changed. New production deployment and
 whole-devnet/builder/finality acceptance are still pending.
+
+Production Dora48affe911ac4 builds from the real Dockerfile (including UI),
+passes actual binary source/release/hash and dynamic-link/help smoke, and is
+deployed on the retained native network. The additive observation migration
+passes on the real explorer.sqlite; old45 unfinalized blocks and retained
+bodies restore normally. Complete pre-upgrade explorer data is privately
+backed up (SHA256 fa3982f392522741a72feeea9b3f69d41cf2672c011dfc4158c3bba40c67dfac).
+Public component/shipping/attempt evidence is retained under
+`docs/reviews/native-bid-authentication-20261209`. Initial CLI environment/network
+failures remain recorded; no failed attempt is counted as acceptance. All-page
+native audit, actual finalized-builder signed-bid observations and whole network
+acceptance remain open.
