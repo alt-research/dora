@@ -461,3 +461,9 @@ Dora's existing all-page auditor still hardcodes historical slot363 and
 bootstrap/transactions.json; adapt it with an explicit native-campaign path,
 without altering old evidence or misusing an SDK019 verifier on native022
 proofs. Network is safely stopped for CL gossip completion qualification.
+
+The read-only surface auditor now accepts --native and binds its fixtures to
+our successful SDK022 workload/GVR. It selects real transaction IDs, sender,
+slot/root and the actual consensus epoch length, replacing historical slot363
+only in this explicit mode. The old path remains unchanged. All7 auditor/health
+unit cases pass; actual all-page HTTP execution awaits the CL restart.
