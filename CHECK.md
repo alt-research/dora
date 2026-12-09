@@ -117,6 +117,6 @@ frozen roots remain unchanged. Prover tuning is outside this work.
 
 ## 2026-12-09: Native all-page audit inputs
 
-- [ ] Add explicit native campaign fixtures to the existing read-only surface audit; use the successful workload's actual slots, transactions and sender, preserving the historical path.
+- [x] Add explicit native campaign fixtures to the existing read-only surface audit; use the successful workload's actual slots, transactions and sender, preserving the historical path.
 - [ ] Independently bind native PQC details/downloads to both EL/CL retained canonical bodies, real carried signatures and the current witness-bound transaction IDs.
 - [ ] Qualify actual native builder bid/envelope/coverage and restart observations after the CL completion repair; keep transport success distinct from data/SDK acceptance.

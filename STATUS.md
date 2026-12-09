@@ -467,3 +467,14 @@ our successful SDK022 workload/GVR. It selects real transaction IDs, sender,
 slot/root and the actual consensus epoch length, replacing historical slot363
 only in this explicit mode. The old path remains unchanged. All7 auditor/health
 unit cases pass; actual all-page HTTP execution awaits the CL restart.
+
+Added a read-only native022 detailed-material auditor requiring both actual
+functional reports and prior genuine SDK block/proposer verification. It binds
+all displayed nonce/key/ASSERT/recent-root facts, dependency unions, proof and
+wire downloads, headers, signed bid/envelope bytes and PQ request counts to
+retained dual-EL/CL canonical objects. It includes the actual builder registration
+block when its genuine audit exists. No signing/proving jobs run; crypto authority
+comes from exact bytes matching the already SDK-qualified artifacts. All10
+auditor/health unit cases pass normally and under -O, including leaf0/empty,
+legacy-family rejection and uint64 nonce precision. Actual HTTP audit awaits
+CL restart and the new multi-claim runtime gate.
