@@ -349,3 +349,17 @@ its SHA256 is recorded. Help and final-container dynamic linking pass. Build
 and runtime receipts are in docs/reviews/native-pq022/shipping.json. The image
 is available for our independent full-network acceptance; no official/public
 devnet or whole-page final acceptance is claimed at this stage.
+
+## 2026-12-09: Actual native IL stream reveals a retained explorer gap
+
+The actual native network's IL producer emitted events with real1556-byte
+SDK022 signatures. Dora logged `incorrect length1556 for signature`: the SSE
+IL parser still uses the96-byte BLS event struct. Its current cache dedup/crash
+copy/slot-meta records also assume that fixed signature. A length-only decode
+relaxation or truncated/fabricated BLS projection would lose authentication and
+conflate distinct signed lists. Complete native event/retained representation
+and page qualification remain required. Old IL evaluation also labels Frame
+transactions exempt; that rule must remain historical and cannot describe the
+private native mode5 IL policy. The real CLs reached the same native slot148
+but execution envelope publication is under a separate CL repair, leaving both
+EL heads0. No full explorer or whole-devnet acceptance is claimed.

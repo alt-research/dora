@@ -1,3 +1,12 @@
+## Live native inclusion-list event and retained display gap
+
+- [x] Observe the real native stream reject1556-byte IL signatures in the old96-byte-only decoder; preserve logs and existing old formats.
+- [ ] Carry an explicitly selected native IL event/signature through the stream, dispatcher, cache and explorer without truncating/fabricating BLS bytes.
+- [ ] Preserve complete native authentication through crash copy and retained slot metadata with a separate versioned extension; old bytes/roots must remain unchanged.
+- [ ] Deduplicate actual signed bytes correctly and retain conflicting same-validator native lists; show actual signature family/carried leaf and material availability.
+- [ ] Avoid applying the old Frame transaction exemption to native mode5 ILs; report actual canonical/EL satisfaction facts and unavailable data honestly.
+- [ ] Add native and historical codec/cache/restart/display controls, run builds/tests and verify actual native IL pages on the complete independent devnet before final CI/PR.
+
 ## Native SDK022 / latest mode5 independent network
 
 - [x] Add separately typed1556-byte signatures, latest native bid/body/indexed/request/state/PTC32/8 views with explicit codec selection; preserve every historical type and root.
