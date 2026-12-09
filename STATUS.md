@@ -416,3 +416,9 @@ the production tag and explicit legacy decode dispatch are fixed without changin
 the tests. Actual source-bound shipping/native SSE/page acceptance and native bid
 authentication retention remain pending. The stopped nine-service devnet retains
 all histories/fences; its explorer still uses the old shipping image.
+
+Exact codef6e2ce0d and all successful/failed local attempts are recorded in
+`docs/reviews/native-inclusionlists-20261209/component.json`. Native schema/root
+values and historical assertions remain unchanged. This local evidence does not
+stand in for the pending native bid stream, actual source-bound deployment,
+all-page validation or hosted checks.
