@@ -1,0 +1,72 @@
+{
+  "source": "94d34815ab3af08e0f1d8ea277549f1aa50b9824",
+  "scope": "Complete original native PTC SSE ingestion, SQL durability, honest same-slot API/slot/PQC views and source-bound shipping; not actual native PTC SDK/runtime acceptance",
+  "tests": [
+    "All affected packages passed",
+    "Full repository race passed",
+    "go vet passed",
+    "staticcheck passed with0errors/0warnings/0ignored",
+    "Actual host explorer build passed",
+    "Real Dockerfile UI+Go shipping, source/release/loader/help smoke passed"
+  ],
+  "preservation": [
+    "Historical embedded aggregates unchanged",
+    "Native SSZ/root fixtures unchanged",
+    "Both beacon-client submodule commits preserved",
+    "No prover, signer key, signing history or fence changes"
+  ],
+  "runtime": "Stopped-only Dora image upgrade with complete old explorer backup and SQL quick_check; network stays stopped while CL is building",
+  "whole_network_accepted": false,
+  "logs": [
+    {
+      "file": "native-ptc-dora-compile-first.log.gz",
+      "sha256": "0a7e850cd3eab76f3d831acd22143dcda6018a090ec5b091ca2367690ab01c2f",
+      "result": "failed test assembly/configuration; preserved"
+    },
+    {
+      "file": "native-ptc-dora-tests-second.log.gz",
+      "sha256": "ce6a97f9635fb3674a60e3913b447daa582e714ce67083c1c4489257f2d432f0",
+      "result": "failed test assembly/configuration; preserved"
+    },
+    {
+      "file": "native-ptc-dora-tests-third.log.gz",
+      "sha256": "b8235006f402319bc0e2dd0803dbb818d649e5d4086b7fdf4374f750c2866c03",
+      "result": "passed"
+    },
+    {
+      "file": "native-ptc-dora-full-race.log.gz",
+      "sha256": "38bc5d3bf10ffed3edf4e23533f3e015a27ed28d240b8ccd2a00865177f07af5",
+      "result": "passed"
+    },
+    {
+      "file": "native-ptc-dora-vet.log.gz",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "result": "passed"
+    },
+    {
+      "file": "native-ptc-dora-staticcheck.log.gz",
+      "sha256": "40d411626f2746a87802a2159161bfe6f68c73c6b2281fe81d036c020fd930a9",
+      "result": "passed"
+    },
+    {
+      "file": "native-ptc-dora-build.log.gz",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "result": "passed"
+    },
+    {
+      "file": "native-dora-ptc-shipping-first.log.gz",
+      "sha256": "47555078d0ecce90948277bc0f704b4db45eaf2d793cff47364ce5c965b8e4e0",
+      "result": "passed"
+    },
+    {
+      "file": "native-dora-ptc-smoke-first.log.gz",
+      "sha256": "cde4fed20ba90941f41ad54aa178471e0b661be5ee1f521e7774da881686a666",
+      "result": "passed"
+    },
+    {
+      "file": "native-dora-ptc-upgrade.log.gz",
+      "sha256": "2c2750a426db744eed8a0f144c102844856ef42f897eb24d253b4078bd3dd21d",
+      "result": "passed"
+    }
+  ]
+}
