@@ -1,3 +1,8 @@
+## Expanded live RPC and native PTC display verification
+
+- [ ] Bind exact native PTC membership to the requested signed block header/state root and slot; retain unknown membership when unavailable and never substitute canonical duties for an orphan.
+- [ ] Correct native mode5/inline-PROOF overview wording, add meaningful RPC/display regression tests, and verify source-bound shipping and live pages without changing existing roots or signature history.
+
 ## Live native inclusion-list event and retained display gap
 
 - [x] Observe the real native stream reject1556-byte IL signatures in the old96-byte-only decoder; preserve logs and existing old formats.

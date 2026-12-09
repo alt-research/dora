@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"time"
 
 	"github.com/ethpandaops/dora/blockdb"
 	"github.com/ethpandaops/dora/db"
@@ -14,9 +15,23 @@ func (bs *ChainService) GetNativePTCView(ctx context.Context, root phase0.Root, 
 	epoch := state.EpochOfSlot(slot)
 	size := state.GetSpecs().PtcSizeAtEpoch(epoch)
 	var committee []phase0.ValidatorIndex
+	// Native committees are available from an exact state/slot RPC even when
+	// historical local epoch-duty metadata was never indexed or was pruned.
+	client := bs.beaconIndexer.GetReadyClientByBlockRoot(root, true)
+	if client == nil {
+		client = bs.beaconIndexer.GetReadyClient(true)
+	}
+	if client != nil {
+		call, cancel := context.WithTimeout(ctx, 3*time.Second)
+		members, err := client.GetClient().GetRPCClient().GetNativePTCCommittee(call, root, slot, size)
+		cancel()
+		if err == nil {
+			committee = members
+		}
+	}
 	// Require the requested block's actual shuffling identity. Do not substitute
 	// canonical duties when an orphan's exact committee cannot be recovered.
-	if depRoot, ok := bs.ResolveDependentRoot(ctx, epoch, root); ok {
+	if depRoot, ok := bs.ResolveDependentRoot(ctx, epoch, root); committee == nil && ok {
 		if handle := bs.findEpochStatsByDependentRoot(epoch, depRoot); handle != nil {
 			if values := handle.GetOrLoadValues(ctx, bs.beaconIndexer, true, false); values != nil {
 				index := int(state.SlotToSlotIndex(slot))

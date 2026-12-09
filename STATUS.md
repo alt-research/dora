@@ -1,3 +1,22 @@
+# December9 native RPC and presentation audit
+
+Actual rendered mode5 transaction frames, gas, value and fees agree with EL RPC.
+The PQC overview still described private mode3 as the current mechanism, and
+historical PTC pages lacked exact membership although the CL retained it.
+The overview now describes native mode5 and inline PROOF separately while keeping
+historical mode3 support. An exact requested block header/state/slot RPC path
+recovers native PTC seats, including repeated validator positions, without
+substituting head or canonical duties for unavailable orphan data. Optimistic,
+wrong-root/slot/size or malformed data remains unavailable. Signature shape is
+only a schema check; it does not grant a cryptographic verification badge.
+
+The four affected Go packages pass normal and race tests, and the real explorer
+binary builds locally. New image deployment, original-data page/download audit
+and browser acceptance remain pending at this commit. Existing crypto/root
+fixtures and private modes are preserved; hosted CI remains required.
+
+---
+
 # Deferred payload indexer stability
 
 The retained private PQ devnet exposed a panic in result logging at slot 5302.

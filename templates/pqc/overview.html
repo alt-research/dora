@@ -4,7 +4,7 @@
     <div>
       <div class="pq-eyebrow">Independent PQC devnet · Public chain evidence</div>
       <h1 id="pq-title">Post-quantum Ethereum</h1>
-      <p class="mb-0">Follow real transaction signature aggregation from PROOF claims to committed block evidence.</p>
+      <p class="mb-0">Follow mode5 signature dependencies and inline PROOF witnesses through to committed block evidence.</p>
       <div class="pq-hero-actions"><a class="btn btn-outline-secondary" href="/validators">Explore validators <i class="fas fa-arrow-right ms-2" aria-hidden="true"></i></a></div>
     </div>
     <aside class="pq-service-preview" aria-label="Aggregation service summary">
@@ -28,7 +28,7 @@
     <div class="col-6 col-lg-3"><div class="card h-100 pq-metric"><div class="card-body"><div class="pq-metric-label">Aggregate proof bytes</div><div class="h2 my-2">{{ formatAddCommas .ProofBytes }}</div><small>{{ .UnavailableBlocks }} unavailable · {{ .OrphanedPayloads }} losing payloads retained</small></div></div></div>
   </div>
   <div class="row g-3 mb-4 pq-context">
-    <div class="col-lg-6"><div class="card h-100"><div class="card-body"><span class="badge text-bg-primary mb-2">Execution layer · EIP-8288</span><h2 class="h5">SPHINCS+ transaction signatures</h2><p class="mb-2">Private mode-3 PROOF frames declare key/message claims. The external SDK prover aggregates signatures; every EL verifies the proof before accepting its block.</p><small class="text-muted">Dora derives claims and checks header, proof, dependency and transaction-root hashes. It does not run the signature verifier.</small></div></div></div>
+    <div class="col-lg-6"><div class="card h-100"><div class="card-body"><span class="badge text-bg-primary mb-2">Execution layer · EIP-8288</span><h2 class="h5">Transaction signature evidence</h2><p class="mb-2">Native mode5 frames declare aggregate dependencies; mode3 PROOF frames retain inline witnesses. Earlier private profiles use their own mode3 aggregation format. The SDK prover builds recursive signature proofs, and every EL verifies its block proof.</p><small class="text-muted">Dora derives claims and checks header, proof, dependency and transaction-root hashes. It does not run the signature verifier.</small></div></div></div>
     <div class="col-lg-6"><div class="card h-100"><div class="card-body"><span class="badge text-bg-secondary mb-2">Consensus layer · PQ</span><h2 class="h5">XMSS proposer and consensus proofs</h2><p class="mb-2">Each block detail exposes its proposer signature leaf index, VRF leaf and attestation proof size. EL preregistration requests are shown separately from active validators.</p><small class="text-muted">The existing Execution Proofs tab is EIP-8025 execution proving and remains a separate feature.</small></div></div></div>
   </div>
   {{ if .Incomplete }}<div class="alert alert-warning">This scan was incomplete. The counters describe only the rows below. Refresh to retry.</div>{{ end }}
