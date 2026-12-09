@@ -3,6 +3,7 @@ package beacon
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"math"
 	"strings"
@@ -17,7 +18,6 @@ import (
 	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/go-eth2-client/spec/all"
-	"github.com/ethpandaops/go-eth2-client/spec/gloas"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/jmoiron/sqlx"
 	"github.com/sirupsen/logrus"
@@ -44,7 +44,7 @@ type Client struct {
 
 	streamSubscription              *utils.Subscription[*rpc.BeaconStreamEvent]
 	executionPayloadSubscription    *utils.Subscription[*v1.ExecutionPayloadAvailableEvent]
-	executionPayloadBidSubscription *utils.Subscription[*gloas.SignedExecutionPayloadBid]
+	executionPayloadBidSubscription *utils.Subscription[*rpc.SignedExecutionPayloadBid]
 	inclusionListSubscription       *utils.Subscription[*rpc.InclusionListEvent]
 	executionProofSubscription      *utils.Subscription[*rpc.ExecutionProof]
 	singleAttestationSubscription   *utils.Subscription[*rpc.SingleAttestationEvent]
@@ -819,7 +819,7 @@ func (c *Client) processInclusionListEvent(inclusionListEvent *rpc.InclusionList
 	c.indexer.inclusionListCache.addInclusionListRecord(inclusionListEvent.Data, c.client.GetName(), int32(seenOffset))
 }
 
-func (c *Client) processExecutionPayloadBidEvent(executionPayloadBidEvent *gloas.SignedExecutionPayloadBid) error {
+func (c *Client) processExecutionPayloadBidEvent(executionPayloadBidEvent *rpc.SignedExecutionPayloadBid) error {
 	bid := &dbtypes.BlockBid{
 		ParentRoot:   executionPayloadBidEvent.Message.ParentBlockRoot[:],
 		ParentHash:   executionPayloadBidEvent.Message.ParentBlockHash[:],
@@ -843,5 +843,7 @@ func (c *Client) processExecutionPayloadBidEvent(executionPayloadBidEvent *gloas
 	}
 
 	c.indexer.blockBidCache.AddBid(bid, c.client.GetName(), int32(seenOffset))
-	return nil
+	digest := sha256.Sum256(executionPayloadBidEvent.SignedJSON)
+	observation := &dbtypes.BidAuthentication{WireID: digest[:], Slot: bid.Slot, Observer: c.client.GetName(), SeenOffset: int32(seenOffset), Signature: executionPayloadBidEvent.Signature, SignedJSON: executionPayloadBidEvent.SignedJSON}
+	return db.RunDBTransaction(func(tx *sqlx.Tx) error { return db.InsertBidAuthentication(observation, tx) })
 }

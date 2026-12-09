@@ -29,6 +29,11 @@ func SlotBidSeen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.URL.Query().Get("authentication") == "1" {
+		serveBidAuthentication(w, r, slot)
+		return
+	}
+
 	cacheKey := fmt.Sprintf("slotbidseen:%d", slot)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(cacheKey, true, &models.SlotBidSeenResponse{}, func(pageCall *services.FrontendCacheProcessingPage) any {
 		data, cacheTimeout := buildSlotBidSeenData(pageCall.CallCtx, phase0.Slot(slot))

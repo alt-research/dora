@@ -62,8 +62,8 @@ const (
 
 type SlotPagePQData struct {
 	Signature                      []byte `json:"signature"`
-	SignatureLeafAvailable         bool `json:"signature_leaf_available"`
- SignatureLeafIndex             uint64 `json:"signature_leaf_index"`
+	SignatureLeafAvailable         bool   `json:"signature_leaf_available"`
+	SignatureLeafIndex             uint64 `json:"signature_leaf_index"`
 	VRFLeaf                        []byte `json:"vrf_leaf"`
 	VRFProof                       []byte `json:"vrf_proof"`
 	AttestationProofSize           uint64 `json:"attestation_proof_size"`
@@ -73,6 +73,9 @@ type SlotPagePQData struct {
 }
 
 type SlotPageBlockData struct {
+	BidAuthentications      []*BidAuthentication `json:"bid_authentications"`
+	BidAuthenticationsMore  bool                 `json:"bid_authentications_more"`
+	BidAuthenticationsError string               `json:"bid_authentications_error,omitempty"`
 	// FOCIL (EIP-7805) fields - only populated for Heze fork blocks
 	InclusionListBits         []byte                   `json:"inclusion_list_bits"`  // BitVector[16] - 2 bytes
 	InclusionListCount        uint64                   `json:"inclusion_list_count"` // Number of ILs for previous slot

@@ -196,7 +196,7 @@ func SlotBlob(w http.ResponseWriter, r *http.Request) {
 
 func getSlotPageData(blockSlot int64, blockRoot []byte) (*models.SlotPageData, error) {
 	pageData := &models.SlotPageData{}
-	pageCacheKey := fmt.Sprintf("slot:v3:%v:%x", blockSlot, blockRoot)
+	pageCacheKey := fmt.Sprintf("slot:v4:%v:%x", blockSlot, blockRoot)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildSlotPageData(pageCall.CallCtx, blockSlot, blockRoot)
 		pageCall.CacheTimeout = cacheTimeout
@@ -1538,6 +1538,13 @@ func getSlotPageBuilderExits(ctx context.Context, pageData *models.SlotPageBlock
 }
 
 func getSlotPageBids(ctx context.Context, pageData *models.SlotPageBlockData, blockSlot phase0.Slot) {
+	facts, more, authErr := getBidAuthenticationFacts(ctx, uint64(blockSlot), 0, false)
+	pageData.BidAuthentications = facts
+	pageData.BidAuthenticationsMore = more
+	if authErr != nil {
+		pageData.BidAuthenticationsError = "Signed bid observations unavailable"
+	}
+
 	bids := services.GlobalBeaconService.GetSlotBidsClassified(ctx, blockSlot, phase0.Root(pageData.ParentRoot))
 
 	pageData.Bids = make([]*models.SlotPageBid, 0, len(bids))

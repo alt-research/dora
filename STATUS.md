@@ -427,3 +427,19 @@ Native bid SSE decoding still falls back from96-byte BLS to2404-byte XMSS and
 then discards the signature;1556-byte native bids are unhandled. Closing this
 transport/evidence gap without changing legacy bid keys, metadata or roots.
 Full native devnet/finality/8288 acceptance remains in progress.
+
+Native builder-bid events now preserve BLS96, historical XMSS2404 and native
+XMSS1556 authentication plus bounded original signed JSON. An additive SQL
+observation table retains each signed variant/client and the earliest offset,
+with signed-slot/signature/wire-hash consistency checks; legacy bid metadata
+and highest-bid keys are unchanged. The slot bid view shows public family/size/
+carried-leaf/hash facts, with a bounded paginated JSON download retaining the
+full signed object. DB failures remain explicit, leaf0 is not empty, and no
+independent signature verification is inferred. Slot frontend cache is v4.
+
+All affected packages and the full repository race suite pass, with go vet,
+staticcheck and actual explorer build passing. New tests cover legacy/native
+event families, malformed/oversized/version controls, retained variants/earliest
+observers/pagination, SQL close/reopen, public JSON and rendered leaf0/escaping.
+No expected roots or prover settings changed. New production deployment and
+whole-devnet/builder/finality acceptance are still pending.

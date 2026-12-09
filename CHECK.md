@@ -104,10 +104,10 @@ Base: merged eth2030/5cb90fbe (includes genesis epoch0 fix). Previous EL/devnet/
 
 ## 2026-12-09: Native builder bid authentication evidence
 
-- [ ] Decode BLS96, historical XMSS2404 and native XMSS1556 without projecting away authentication; bound original signed JSON.
-- [ ] Persist distinct signed bid observations and earliest client offsets independently of the legacy highest/message cache.
-- [ ] Expose bounded public signature facts and exact signed JSON with explicit observation/verification distinction.
-- [ ] Test legacy parsing, both native families, variants, durable restart and malformed/oversized controls; run full Go checks and shipping build.
+- [x] Decode BLS96, historical XMSS2404 and native XMSS1556 without projecting away authentication; bound original signed JSON.
+- [x] Persist distinct signed bid observations and earliest client offsets independently of the legacy highest/message cache.
+- [x] Expose bounded public signature facts and exact signed JSON with explicit observation/verification distinction.
+- [x] Test legacy parsing, both native families, variants, durable restart and malformed/oversized controls; run full Go checks and shipping build.
 
 Basis: consensus780d3d1f PQ beacon-chain SignedExecutionPayloadBid and
 verify_execution_payload_bid_signature; p2p-interface native bid gossip. The

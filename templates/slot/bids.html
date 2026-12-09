@@ -1,4 +1,13 @@
 {{ define "block_bids" }}
+  <div class="mb-3">
+    <a href="/slot/{{ .Slot }}/bidseen?authentication=1">Signed bid observations · public JSON</a>
+    <small class="text-muted d-block">Observed authentication bytes; signatures are not independently verified by the explorer. Earlier observations may be unavailable before this feature was enabled.</small>
+    {{ if .Block.BidAuthenticationsError }}<span class="text-warning">{{ .Block.BidAuthenticationsError }}</span>{{ end }}
+    {{ range .Block.BidAuthentications }}
+      <div class="small py-1 border-bottom"><strong>{{ .Observer }}</strong> · {{ .SeenOffset }} ms · {{ with .Authentication }}{{ .Family }} · {{ .Bytes }} bytes{{ if .Empty }} · empty authentication{{ else }}{{ if ne .Leaf nil }} · leaf {{ .Leaf }}{{ end }}{{ end }} · <code>{{ .Hash }}</code>{{ end }}</div>
+    {{ end }}
+    {{ if .Block.BidAuthenticationsMore }}<small class="text-muted">Additional observations are available through the paginated JSON link.</small>{{ end }}
+  </div>
   <div class="table-ellipsis">
     <table id="block_bids" class="table table-sm text-left">
       <thead>
