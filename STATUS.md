@@ -455,3 +455,9 @@ Public component/shipping/attempt evidence is retained under
 failures remain recorded; no failed attempt is counted as acceptance. All-page
 native audit, actual finalized-builder signed-bid observations and whole network
 acceptance remain open.
+
+The real native11-case transaction workload and paired negative controls pass.
+Dora's existing all-page auditor still hardcodes historical slot363 and
+bootstrap/transactions.json; adapt it with an explicit native-campaign path,
+without altering old evidence or misusing an SDK019 verifier on native022
+proofs. Network is safely stopped for CL gossip completion qualification.
