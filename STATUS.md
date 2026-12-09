@@ -493,3 +493,12 @@ actual extended-SSZ frontend cache round trip. Initial missing-partial/template
 and test-codec configuration failures are retained. Full race/vet/staticcheck,
 shipping and actual native PTC SDK/runtime/restart checks continue before release.
 No old profile, expected root, prover or signer-history implementation changes.
+Native live display audit follow-up: the first canonical envelope comparison
+finds only EIP55 checksum case versus lowercase for fee_recipient; its20 bytes
+and all signatures/proofs/fields agree. Compare consensus hex values as exact
+bytes while retaining leading bytes, list order, numeric types and every field.
+Add changed-signature/leading-byte/field/malformed-hex controls; retain the first
+failed audit and rerun all real native material downloads. No expected root or
+runtime codec/prover change is involved. Real native PTC516 observations from
+both nodes already pass genuine SDK verification and all three mutation controls;
+all8 actual committee positions vote payload-present.

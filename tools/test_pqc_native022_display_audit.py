@@ -11,6 +11,19 @@ audit=importlib.util.module_from_spec(spec);spec.loader.exec_module(audit)
 
 
 class NativeDisplayAuditTests(unittest.TestCase):
+    def test_consensus_hex_case_is_byte_equivalent_without_hiding_changed_wire(self):
+        original={'message':{'payload':{'fee_recipient':'0xAbCd','withdrawals':[{'address':'0xEFab'}],
+                                       'dependency_proof':'0x12AB'}},'signature':'0xCdEf','slot':'42'}
+        lower=copy.deepcopy(original)
+        lower['message']['payload']['fee_recipient']='0xabcd'
+        lower['message']['payload']['withdrawals'][0]['address']='0xefab'
+        self.assertEqual(audit.consensus_wire_values(original),audit.consensus_wire_values(lower))
+        for changed in [dict(original,signature='0xcdee'),dict(original,signature='0x00cdef'),
+                        dict(original,slot=42),dict(original,unknown=True)]:
+            self.assertNotEqual(audit.consensus_wire_values(original),audit.consensus_wire_values(changed))
+        for invalid in ['0xabc','0xnot-hex']:
+            with self.assertRaises(ValueError):audit.consensus_wire_values({'signature':invalid})
+
     def test_signature_facts_bind_family_leaf_zero_empty_and_exact_bytes(self):
         # Pure wire-facts test; SHA256 here is an injected digest, not an SDK verifier.
         wire=bytes(4)+bytes([1])+bytes(1551)

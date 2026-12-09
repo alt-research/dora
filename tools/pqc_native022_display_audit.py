@@ -16,6 +16,22 @@ PROFILE = 'eip8288-7188434f-pq780d3d1f-il-v1'
 SDK = '9d84a9bf3f07f812c6ad7b7126787defa8db61f4'
 
 
+def consensus_wire_values(value):
+    """Compare consensus JSON hex fields as exact bytes, preserving every field.
+
+    Execution addresses can use EIP55 checksum case in the Go codec and lower
+    case in the CL. Case changes no byte; leading bytes, list order, signatures,
+    proofs, numeric strings and unknown/missing fields remain significant.
+    """
+    if isinstance(value, dict):
+        return {key:consensus_wire_values(item) for key,item in value.items()}
+    if isinstance(value, list):
+        return [consensus_wire_values(item) for item in value]
+    if isinstance(value, str) and value.startswith('0x'):
+        return bytes.fromhex(value[2:])
+    return value
+
+
 def check_signature(summary, raw, digest):
     if len(raw) != 1556:
         raise ValueError('actual native authentication must be1556 bytes')
@@ -120,7 +136,8 @@ def run(args):
         wires=body['transactions'];verify.check_transactions_root(blocks[0]['transactionsRoot'],wires)
         envelope=json.loads(read('/slot/'+root+'?download=payload-json'))
         cl_envelopes=[native.rest(value,i,'/eth/v1/beacon/execution_payload_envelopes/'+root)['data'] for i in [1,2]]
-        if envelope!=cl_envelopes[0] or cl_envelopes[0]!=cl_envelopes[1]:
+        if (consensus_wire_values(envelope)!=consensus_wire_values(cl_envelopes[0])
+                or consensus_wire_values(cl_envelopes[0])!=consensus_wire_values(cl_envelopes[1])):
             raise ValueError('original signed envelope download differs from retained CL objects')
         if (envelope['message']['payload']['transactions']!=wires
                 or envelope['message']['payload']['block_hash']!=execution_hash):
