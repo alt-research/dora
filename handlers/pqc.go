@@ -23,9 +23,17 @@ import (
 const pqPageSize = 100
 
 func getPQBlock(root phase0.Root) (*pqc.Block, error) {
-	res, err := services.GlobalFrontendCache.ProcessCachedPage(fmt.Sprintf("pqblock:%x", root[:]), true, &models.PQBlockResponse{}, func(call *services.FrontendCacheProcessingPage) any {
+	res, err := services.GlobalFrontendCache.ProcessCachedPage(fmt.Sprintf("pqblock:v2:%x", root[:]), true, &models.PQBlockResponse{}, func(call *services.FrontendCacheProcessingPage) any {
 		call.CacheTimeout = 15 * time.Second
-		return &models.PQBlockResponse{Block: services.GlobalBeaconService.AnalyzePQBlock(call.CallCtx, root)}
+		block := services.GlobalBeaconService.AnalyzePQBlock(call.CallCtx, root)
+		if block.Error == "" && block.Consensus != nil && block.Consensus.SignatureBytes == 1556 && pqc.IsNativeProfile(block.Profile) {
+			view, err := services.GlobalBeaconService.GetNativePTCView(call.CallCtx, root, phase0.Slot(block.Slot), 0, false)
+			if err != nil {
+				view = &pqc.NativePTCView{Native: true, Slot: block.Slot, BlockRoot: block.Root, Status: "unavailable", Note: "Retained native PTC observations unavailable; no non-voter conclusion is made."}
+			}
+			block.NativePTC = view
+		}
+		return &models.PQBlockResponse{Block: block}
 	})
 	if err != nil {
 		return nil, err
@@ -205,7 +213,7 @@ func SlotPQC(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(b)
 		return
 	}
-	files := append(layoutTemplateFiles, "pqc/block.html")
+	files := append(layoutTemplateFiles, "pqc/block.html", "pqc/native_ptc.html")
 	data := InitPageData(w, r, "blockchain", fmt.Sprintf("/slot/%s/pqc", b.Root), "PQC block", files)
 	data.Data = b
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

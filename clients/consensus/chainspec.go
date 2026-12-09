@@ -589,8 +589,12 @@ func (chain *ChainSpec) GetSlotDurationMs(epoch phase0.Epoch) uint64 {
 // PtcSizeAtEpoch preserves historical PTC sizes while the explicitly selected
 // native PQ lineage uses its separate8/32-seat committee preset.
 func (chain *ChainSpec) PtcSizeAtEpoch(epoch phase0.Epoch) uint64 {
-	if chain.IsPqActive(epoch) && (chain.ConsensusProfile == "eip8288-7188434f-pq780d3d1f-v1" || chain.ConsensusProfile == "eip8288-7188434f-pq780d3d1f-il-v1") {
+	if chain.IsNativePqActive(epoch) {
 		return chain.PtcSizePq
 	}
 	return chain.PtcSize
+}
+
+func (chain *ChainSpec) IsNativePqActive(epoch phase0.Epoch) bool {
+	return chain.IsPqActive(epoch) && (chain.ConsensusProfile == "eip8288-7188434f-pq780d3d1f-v1" || chain.ConsensusProfile == "eip8288-7188434f-pq780d3d1f-il-v1")
 }

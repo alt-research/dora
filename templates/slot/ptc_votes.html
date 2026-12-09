@@ -1,6 +1,8 @@
 {{ define "block_ptc_votes" }}
   <div class="p-3">
-    {{ if .Block.PtcVotes }}
+    {{ if .Block.NativePTC }}
+      {{ template "native_ptc" .Block.NativePTC }}
+    {{ else if .Block.PtcVotes }}
       <div class="alert alert-info mb-3">
         <i class="fas fa-info-circle me-2"></i>
         PTC (Payload Timeliness Committee) votes included in this block are for

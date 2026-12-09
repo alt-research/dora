@@ -62,6 +62,7 @@ type Client struct {
 	fastConfirmationDispatcher    utils.Dispatcher[*rpc.FastConfirmationEvent]
 	executionProofDispatcher      utils.Dispatcher[*rpc.ExecutionProof]
 	singleAttestationDispatcher   utils.Dispatcher[*rpc.SingleAttestationEvent]
+	nativePTCDispatcher           utils.Dispatcher[*rpc.NativePTCMessage]
 
 	specsMutex   sync.RWMutex
 	specWarnings []string // warnings from incomplete spec checks
@@ -131,6 +132,10 @@ func (client *Client) SubscribeExecutionProofEvent(capacity int, blocking bool) 
 
 func (client *Client) SubscribeSingleAttestationEvent(capacity int, blocking bool) *utils.Subscription[*rpc.SingleAttestationEvent] {
 	return client.singleAttestationDispatcher.Subscribe(capacity, blocking)
+}
+
+func (client *Client) SubscribeNativePTCEvent(capacity int, blocking bool) *utils.Subscription[*rpc.NativePTCMessage] {
+	return client.nativePTCDispatcher.Subscribe(capacity, blocking)
 }
 
 func (client *Client) GetPool() *Pool {

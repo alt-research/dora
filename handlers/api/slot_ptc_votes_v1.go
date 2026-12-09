@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/go-eth2-client/spec"
@@ -78,6 +81,37 @@ func APISlotPtcVotesV1(w http.ResponseWriter, r *http.Request) {
 	var resolvedRoot phase0.Root
 	copy(resolvedRoot[:], dbSlot.Root)
 	resolvedSlot := phase0.Slot(dbSlot.Slot)
+	chainState := services.GlobalBeaconService.GetChainState()
+	specs := chainState.GetSpecs()
+	if specs != nil && specs.IsNativePqActive(chainState.EpochOfSlot(resolvedSlot)) {
+		if r.URL.Query().Get("dependent_root") != "" || r.URL.Query().Get("block_root") != "" {
+			http.Error(w, "Native PTC observations use the requested block root", http.StatusBadRequest)
+			return
+		}
+		offset := uint64(0)
+		if raw := r.URL.Query().Get("offset"); raw != "" {
+			value, err := strconv.ParseUint(raw, 10, 64)
+			if err != nil {
+				http.Error(w, "Invalid offset", http.StatusBadRequest)
+				return
+			}
+			offset = value
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		view, err := services.GlobalBeaconService.GetNativePTCView(ctx, resolvedRoot, resolvedSlot, offset, true)
+		if err != nil {
+			http.Error(w, "Native PTC observations unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(struct {
+			Status string `json:"status"`
+			Data   any    `json:"data"`
+		}{"OK", view}); err != nil {
+			return
+		}
+		return
+	}
 
 	data := &APISlotPtcVotesData{
 		Slot:       uint64(resolvedSlot),
@@ -112,9 +146,6 @@ func APISlotPtcVotesV1(w http.ResponseWriter, r *http.Request) {
 		writePtcVotesResponse(w, data)
 		return
 	}
-
-	chainState := services.GlobalBeaconService.GetChainState()
-	specs := chainState.GetSpecs()
 
 	votedSlot := resolvedSlot - 1
 	votedEpoch := chainState.EpochOfSlot(votedSlot)

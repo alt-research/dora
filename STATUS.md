@@ -478,3 +478,18 @@ comes from exact bytes matching the already SDK-qualified artifacts. All10
 auditor/health unit cases pass normally and under -O, including leaf0/empty,
 legacy-family rejection and uint64 nonce precision. Actual HTTP audit awaits
 CL restart and the new multi-claim runtime gate.
+Native PQ PTC view correctness: add an optional, profile-gated original-message
+SSE stream, durable signed variants and separate observers with earliest receive
+offsets. Native same-slot views in the existing PTC API, slot tab and PQC block
+page replace the misleading empty legacy embedded-aggregate presentation.
+Exact fork membership is resolved without substituting canonical duties for
+an unavailable orphan committee. Counts describe observed seats on the bounded
+page only, never inferred non-voters, participation or consensus validity.
+Original1556-byte signatures, carried leaf0, full public JSON and conflicting
+vote flags remain distinguishable; changing leaves alone is not a conflict.
+Affected complete Go package suites pass, including SQL close/reopen, pagination,
+cross-root/field rejection, unknown/missing membership, template escaping and the
+actual extended-SSZ frontend cache round trip. Initial missing-partial/template
+and test-codec configuration failures are retained. Full race/vet/staticcheck,
+shipping and actual native PTC SDK/runtime/restart checks continue before release.
+No old profile, expected root, prover or signer-history implementation changes.

@@ -120,3 +120,8 @@ frozen roots remain unchanged. Prover tuning is outside this work.
 - [x] Add explicit native campaign fixtures to the existing read-only surface audit; use the successful workload's actual slots, transactions and sender, preserving the historical path.
 - [ ] Independently bind native PQC details/downloads to both EL/CL retained canonical bodies, real carried signatures and the current witness-bound transaction IDs.
 - [ ] Qualify actual native builder bid/envelope/coverage and restart observations after the CL completion repair; keep transport success distinct from data/SDK acceptance.
+## Native PTC observation correctness (2026-12-09)
+
+- [x] Observe and durably retain full native PTC signed messages, their block root, slot, validator and observer; preserve legacy embedded aggregates.
+- [x] Show native same-slot committee positions and original XMSS authentication separately; absence of retained observations is unavailable, not zero participation or a non-voter claim.
+- [ ] Cover API/slot/PQC display and persistence, then verify actual signed bytes on both clients and after restart.

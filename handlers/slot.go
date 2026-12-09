@@ -64,6 +64,7 @@ func Slot(w http.ResponseWriter, r *http.Request) {
 		"slot/arrival.html",
 		"_shared/arrival_chart.html",
 		"slot/ptc_votes.html",
+		"pqc/native_ptc.html",
 		"slot/inclusion_lists.html",
 		"slot/heze_inclusion_history.html",
 		"slot/block_access_list.html",
@@ -196,7 +197,7 @@ func SlotBlob(w http.ResponseWriter, r *http.Request) {
 
 func getSlotPageData(blockSlot int64, blockRoot []byte) (*models.SlotPageData, error) {
 	pageData := &models.SlotPageData{}
-	pageCacheKey := fmt.Sprintf("slot:v4:%v:%x", blockSlot, blockRoot)
+	pageCacheKey := fmt.Sprintf("slot:v5:%v:%x", blockSlot, blockRoot)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildSlotPageData(pageCall.CallCtx, blockSlot, blockRoot)
 		pageCall.CacheTimeout = cacheTimeout
@@ -1200,7 +1201,7 @@ func getSlotPageBlockData(ctx context.Context, blockData *services.CombinedBlock
 	// Load execution payload bids for ePBS (gloas+) blocks
 	if blockData.Block.Version >= spec.DataVersionGloas {
 		getSlotPageBids(ctx, pageData, blockData.Header.Message.Slot)
-		getSlotPagePtcVotes(pageData, blockData, blockData.Header.Message.Slot)
+		getSlotPagePtcVotes(ctx, pageData, blockData, blockData.Header.Message.Slot)
 	}
 
 	getSlotPageHezeInclusionHistory(ctx, pageData, blockData)
@@ -1677,7 +1678,16 @@ func describeBidClass(bid *services.ClassifiedBlockBid) (label, color, title str
 
 // getSlotPagePtcVotes extracts PTC (Payload Timeliness Committee) votes from a Gloas block.
 // PTC votes are included in blocks as payload attestations for the PREVIOUS slot.
-func getSlotPagePtcVotes(pageData *models.SlotPageBlockData, blockData *services.CombinedBlockResponse, blockSlot phase0.Slot) {
+func getSlotPagePtcVotes(ctx context.Context, pageData *models.SlotPageBlockData, blockData *services.CombinedBlockResponse, blockSlot phase0.Slot) {
+	state := services.GlobalBeaconService.GetChainState()
+	if specs := state.GetSpecs(); specs != nil && specs.IsNativePqActive(state.EpochOfSlot(blockSlot)) {
+		view, err := services.GlobalBeaconService.GetNativePTCView(ctx, blockData.Root, blockSlot, 0, false)
+		if err != nil {
+			view = &pqc.NativePTCView{Native: true, Slot: uint64(blockSlot), BlockRoot: fmt.Sprintf("0x%x", blockData.Root[:]), Status: "unavailable", Note: "Retained native PTC observations unavailable; no non-voter conclusion is made."}
+		}
+		pageData.NativePTC = view
+		return
+	}
 	// Only Gloas+ blocks have payload attestations
 	if blockData.Block.Version < spec.DataVersionGloas {
 		return

@@ -48,6 +48,7 @@ type Client struct {
 	inclusionListSubscription       *utils.Subscription[*rpc.InclusionListEvent]
 	executionProofSubscription      *utils.Subscription[*rpc.ExecutionProof]
 	singleAttestationSubscription   *utils.Subscription[*rpc.SingleAttestationEvent]
+	nativePTCSubscription           *utils.Subscription[*rpc.NativePTCMessage]
 
 	headRoot phase0.Root
 }
@@ -99,6 +100,7 @@ func (c *Client) startIndexing() {
 	c.inclusionListSubscription = c.client.SubscribeInclusionListEvent(100, true)
 	c.executionProofSubscription = c.client.SubscribeExecutionProofEvent(100, true)
 	c.singleAttestationSubscription = c.client.SubscribeSingleAttestationEvent(8192, false)
+	c.nativePTCSubscription = c.client.SubscribeNativePTCEvent(256, true)
 
 	go c.startClientLoop()
 }
@@ -213,6 +215,10 @@ func (c *Client) runClientLoop() error {
 			c.indexer.executionProofCache.addProof(executionProof)
 		case singleAttestation := <-c.singleAttestationSubscription.Channel():
 			c.indexer.attestationArrivals.addAttestation(singleAttestation)
+		case message := <-c.nativePTCSubscription.Channel():
+			if err := c.processNativePTCEvent(message); err != nil {
+				c.logger.Errorf("failed retaining native PTC observation: %v", err)
+			}
 		}
 	}
 
@@ -846,4 +852,20 @@ func (c *Client) processExecutionPayloadBidEvent(executionPayloadBidEvent *rpc.S
 	digest := sha256.Sum256(executionPayloadBidEvent.SignedJSON)
 	observation := &dbtypes.BidAuthentication{WireID: digest[:], Slot: bid.Slot, Observer: c.client.GetName(), SeenOffset: int32(seenOffset), Signature: executionPayloadBidEvent.Signature, SignedJSON: executionPayloadBidEvent.SignedJSON}
 	return db.RunDBTransaction(func(tx *sqlx.Tx) error { return db.InsertBidAuthentication(observation, tx) })
+}
+
+func (c *Client) processNativePTCEvent(event *rpc.NativePTCMessage) error {
+	if event == nil || event.Message == nil || event.Message.Data == nil || event.Seen.IsZero() {
+		return fmt.Errorf("complete received native PTC event required")
+	}
+	message := event.Message
+	offset := event.Seen.Sub(c.client.GetPool().GetChainState().SlotToTime(message.Data.Slot)).Milliseconds()
+	if offset > math.MaxInt32 {
+		offset = math.MaxInt32
+	} else if offset < math.MinInt32 {
+		offset = math.MinInt32
+	}
+	digest := sha256.Sum256(event.SignedJSON)
+	observation := &dbtypes.NativePTCObservation{WireID: digest[:], BlockRoot: message.Data.BeaconBlockRoot[:], Slot: uint64(message.Data.Slot), ValidatorIndex: uint64(message.ValidatorIndex), Observer: c.client.GetName(), SeenOffset: int32(offset), SignedJSON: event.SignedJSON}
+	return db.RunDBTransaction(func(tx *sqlx.Tx) error { return db.InsertNativePTCObservation(observation, tx) })
 }

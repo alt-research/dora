@@ -20,6 +20,7 @@ type Block struct {
 	BuilderBid           *BuilderBid       `json:"builder_bid,omitempty" ssz-type:"optional"`
 	EnvelopeSignature    *SignatureSummary `json:"envelope_signature,omitempty" ssz-type:"optional"`
 	Consensus            *Consensus        `json:"consensus,omitempty" ssz-type:"optional"`
+	NativePTC            *NativePTCView    `json:"native_ptc,omitempty" ssz-type:"optional"`
 	Requests             []*Request        `json:"requests"`
 	ParentRequests       []*Request        `json:"parent_requests"`
 	RequestCount         uint64            `json:"request_count"`

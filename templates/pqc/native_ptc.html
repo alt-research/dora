@@ -1,0 +1,19 @@
+{{ define "native_ptc" }}
+<div class="card mb-3">
+ <div class="card-header d-flex justify-content-between align-items-center"><h2 class="h5 mb-0">Native PTC · slot {{ .Slot }}</h2><span class="badge bg-secondary">{{ .Status }}</span></div>
+ <div class="card-body">
+  <div class="row g-3 mb-3">
+   <div class="col-md-4"><div class="small text-muted">Retained observations</div><div class="h5">{{ len .Observations }}</div><small>Includes separate node observations</small></div>
+   <div class="col-md-4"><div class="small text-muted">Committee seats</div><div class="h5">{{ .CommitteeSize }}</div><small>{{ if .CommitteeAvailable }}Resolved for this block's fork{{ else }}Exact membership unavailable{{ end }}</small></div>
+   <div class="col-md-4"><div class="small text-muted">Observed committee seats</div><div class="h5">{{ if .CommitteeAvailable }}{{ .ObservedPositions }}{{ else }}Unavailable{{ end }}</div><small>Deduplicated within this page</small></div>
+  </div>
+  <p class="small text-muted">{{ .Note }}</p>
+  {{ if .HasMore }}<p class="text-warning">More retained records are available. This preview is incomplete.</p>{{ end }}
+  {{ if .ConflictingValidators }}<p class="text-warning">Conflicting observed vote flags: {{ range .ConflictingValidators }}<a href="/validator/{{ . }}">{{ . }}</a> {{ end }}. Distinct signing leaves alone do not establish conflicting votes.</p>{{ end }}
+  {{ if .Observations }}<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>Validator</th><th>Node / arrival</th><th>Payload / blobs</th><th>Authentication</th><th>Committee positions</th></tr></thead><tbody>
+   {{ range .Observations }}<tr><td><a href="/validator/{{ .ValidatorIndex }}">{{ .ValidatorIndex }}</a></td><td>{{ .Observer }}<br><small>{{ .SeenOffset }} ms</small></td><td>{{ .PayloadPresent }} / {{ .BlobDataAvailable }}</td><td>{{ with .Authentication }}{{ .Family }} · {{ .Bytes }} bytes<br><small>{{ if .Empty }}Empty signature; no signing leaf{{ else }}Carried leaf {{ .Leaf }}{{ end }}</small><br><code class="small text-break">{{ .Hash }}</code>{{ end }}</td><td>{{ .Membership }}{{ if .Positions }}<br>{{ range .Positions }}{{ . }} {{ end }}{{ end }}</td></tr>{{ end }}
+  </tbody></table></div>{{ end }}
+  <a class="btn btn-sm btn-outline-secondary" href="/api/v1/slot/{{ .BlockRoot }}/ptc_votes">Retained signed PTC messages (JSON)</a>
+ </div>
+</div>
+{{ end }}

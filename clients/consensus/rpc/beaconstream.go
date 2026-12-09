@@ -30,6 +30,7 @@ const (
 	StreamFastConfirmationEvent    uint16 = 0x40
 	StreamExecutionProofEvent      uint16 = 0x80
 	StreamSingleAttestationEvent   uint16 = 0x100
+	StreamNativePTCEvent           uint16 = 0x200
 )
 
 type BeaconStreamEvent struct {
@@ -243,6 +244,7 @@ func (bs *BeaconStream) ensureAncillaryStreams(events uint16) {
 
 	attestationEvents := events & StreamSingleAttestationEvent
 	bs.startAncillaryStream(attestationEvents)
+	bs.startAncillaryStream(events & StreamNativePTCEvent)
 }
 
 func (bs *BeaconStream) startAncillaryStream(events uint16) {
@@ -263,7 +265,7 @@ func (bs *BeaconStream) startAncillaryStream(events uint16) {
 
 func (bs *BeaconStream) runAncillaryStream(events uint16) {
 	// streams carrying only optional topics give up when the node rejects the topic
-	optional := events&^(StreamFastConfirmationEvent|StreamExecutionProofEvent|StreamSingleAttestationEvent) == 0
+	optional := events&^(StreamFastConfirmationEvent|StreamExecutionProofEvent|StreamSingleAttestationEvent|StreamNativePTCEvent) == 0
 
 	stream := bs.subscribeStream(bs.client.endpoint, events, optional)
 	if stream == nil {
@@ -289,6 +291,8 @@ func (bs *BeaconStream) runAncillaryStream(events uint16) {
 				bs.processExecutionProofEvent(evt)
 			case "single_attestation":
 				bs.processSingleAttestationEvent(evt)
+			case "payload_attestation_message":
+				bs.processNativePTCEvent(evt)
 			}
 		case <-stream.Ready:
 		case err := <-stream.Errors:
@@ -425,6 +429,13 @@ func (bs *BeaconStream) subscribeStream(endpoint string, events uint16, optional
 
 		fmt.Fprintf(&topics, "single_attestation")
 
+		topicsCount++
+	}
+	if events&StreamNativePTCEvent > 0 {
+		if topicsCount > 0 {
+			fmt.Fprintf(&topics, ",")
+		}
+		fmt.Fprintf(&topics, "payload_attestation_message")
 		topicsCount++
 	}
 

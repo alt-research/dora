@@ -112,6 +112,9 @@ func (client *Client) buildEventStreamMask() uint16 {
 	if chainState.IsEip7805Enabled(currentEpoch + 1) {
 		events |= rpc.StreamInclusionListEvent
 	}
+	if specs := chainState.GetSpecs(); specs != nil && specs.IsNativePqActive(currentEpoch+1) {
+		events |= rpc.StreamNativePTCEvent
+	}
 
 	// fast confirmation is an optional node feature. nodes reject the whole
 	// subscription with a HTTP 400 for unknown topics, so the topic is requested
@@ -181,6 +184,8 @@ func (client *Client) runClientLogic() error {
 
 			case rpc.StreamExecutionPayloadBidEvent:
 				client.executionPayloadBidDispatcher.Fire(evt.Data.(*rpc.SignedExecutionPayloadBid))
+			case rpc.StreamNativePTCEvent:
+				client.nativePTCDispatcher.Fire(evt.Data.(*rpc.NativePTCMessage))
 
 			case rpc.StreamInclusionListEvent:
 				client.inclusionListDispatcher.Fire(evt.Data.(*rpc.InclusionListEvent))
