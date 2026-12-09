@@ -54,4 +54,11 @@ func TestNativeSlotDoesNotReportDefaultLegacyPaymentColumnsAsFailedQuorum(t *tes
 			t.Fatal("legacy payment display was lost")
 		}
 	}
+	var missed bytes.Buffer
+	if err := view.ExecuteTemplate(&missed, "block_overview", &models.SlotPageData{Slot: 599}); err != nil {
+		t.Fatal("missed-slot overview requires no block", err)
+	}
+	if !strings.Contains(missed.String(), "Epoch number for the configured consensus preset") {
+		t.Fatal("missing-slot epoch tooltip invents a preset")
+	}
 }

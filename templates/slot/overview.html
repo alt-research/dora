@@ -1,7 +1,7 @@
 {{ define "block_overview" }}
   <div class="card-body px-0 py-1">
     <div class="row border-bottom p-2 mx-0">
-      <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="An epoch contains {{ .Block.SlotsPerEpoch }} slots">Epoch:</span></div>
+      <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="{{ if .Block }}An epoch contains {{ .Block.SlotsPerEpoch }} slots{{ else }}Epoch number for the configured consensus preset{{ end }}">Epoch:</span></div>
       <div class="col-md-10">
         <a href="/epoch/{{ .Epoch }}">{{ formatAddCommas .Epoch }}</a>
         <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="{{ .Epoch }}"></i></div>
