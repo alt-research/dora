@@ -422,3 +422,8 @@ Exact codef6e2ce0d and all successful/failed local attempts are recorded in
 values and historical assertions remain unchanged. This local evidence does not
 stand in for the pending native bid stream, actual source-bound deployment,
 all-page validation or hosted checks.
+
+Native bid SSE decoding still falls back from96-byte BLS to2404-byte XMSS and
+then discards the signature;1556-byte native bids are unhandled. Closing this
+transport/evidence gap without changing legacy bid keys, metadata or roots.
+Full native devnet/finality/8288 acceptance remains in progress.
