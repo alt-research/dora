@@ -1,3 +1,21 @@
+# Cloud RC2 published and deployed
+
+The public annotated source tag `pq8288-devnet-20261209-rc2` resolves to85ab9f5c.
+Its exact source-bound image is deployed on the independent native network.
+The final222 explorer probes have no transport/JSON/template errors; all18
+native overviews render the actual8-slot preset and an explicitly unindexed
+settlement statement. Genesis and missed-slot controls pass. Exact historical
+PTC seats,20 original transaction identities and71 original downloads are retained.
+All391 affected race test events and affected vet pass; no roots or vectors
+change. Fresh remote recursive checkout retrieves both exact client gitlinks.
+
+The matching EL cloud manifest contains service roles, source pins, a60-file
+scoped script/config SHA256 inventory and remaining gates. Whole-network,
+cloud-host and exact-head hosted-CI acceptance are separate and still required.
+The source tag remains fixed; this status-only follow-up does not move it.
+
+---
+
 # Native slot quorum display correction
 
 The actual browser audit found a generic slot overview reporting0% / Below quorum
