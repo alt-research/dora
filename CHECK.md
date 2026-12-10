@@ -1,3 +1,34 @@
+## Cloud RC2 and actual native overview
+
+- [x] Render the actual native/legacy overview and keep unindexed native settlement data null; preserve legacy payment rendering and actual epoch preset.
+- [x] Run the four affected packages with race detection:391 passing test events,0 skips/failures.
+- [x] Build the exact source image, deploy Dora with a complete retained backup and verify real HTML/JSON/PTC data before the cloud RC2 tag.
+
+## Expanded live RPC and native PTC display verification
+
+- [ ] Bind exact native PTC membership to the requested signed block header/state root and slot; retain unknown membership when unavailable and never substitute canonical duties for an orphan.
+- [ ] Correct native mode5/inline-PROOF overview wording, add meaningful RPC/display regression tests, and verify source-bound shipping and live pages without changing existing roots or signature history.
+
+## Live native inclusion-list event and retained display gap
+
+- [x] Observe the real native stream reject1556-byte IL signatures in the old96-byte-only decoder; preserve logs and existing old formats.
+- [x] Carry an explicitly selected native IL event/signature through the stream, dispatcher, cache and explorer without truncating/fabricating BLS bytes.
+- [x] Preserve complete native authentication through crash copy and retained slot metadata with a separate versioned extension; old bytes/roots must remain unchanged.
+- [ ] Deduplicate actual signed bytes correctly and retain conflicting same-validator native lists; show actual signature family/carried leaf and material availability.
+- [ ] Avoid applying the old Frame transaction exemption to native mode5 ILs; report actual canonical/EL satisfaction facts and unavailable data honestly.
+- [ ] Add native and historical codec/cache/restart/display controls, run builds/tests and verify actual native IL pages on the complete independent devnet before final CI/PR.
+
+## Native SDK022 / latest mode5 independent network
+
+- [x] Add separately typed1556-byte signatures, latest native bid/body/indexed/request/state/PTC32/8 views with explicit codec selection; preserve every historical type and root.
+- [x] Match all52 fixed CL/reference SSZ bytes and roots without replacing expected vectors.
+- [ ] Carry the explicit native profile through client spec, retained storage, hashing/JSON/downloads and all explorer pages.
+- [ ] Display mode5 dependencies, latest reserved/keyed PROOF hashes, actual proof5 commitments and authenticated service IPC3 observations.
+- [x] Distinguish real carried leaves from empty self-build signatures and unavailable individual aggregate leaves.
+- [x] Preserve the existing ETH2030 theme and old BLS/2404/private aggregation behavior; run full normal/race/lint/host-build controls.
+- [x] Build exact native-profile image and verify actual binary/source/profile identity.
+- [ ] Complete our own whole-network/page acceptance before final hosted CI and English PR.
+
 ## 2026-12-07: Detailed PQC and EIP-8288 explorer display
 
 Base: merged eth2030/5cb90fbe (includes genesis epoch0 fix). Previous EL/devnet/runbook work is published as PR194 after all19 exact-head checks passed. Follow its automatic reruns without changing that qualified source.
@@ -66,3 +97,42 @@ Base: merged eth2030/5cb90fbe (includes genesis epoch0 fix). Previous EL/devnet/
 - [x] Inspect real browser tabs, pagination, filters, downloads and dynamic summaries; record uncovered paths honestly.
 - [x] Reproduce any defects, fix within scope with regressions, and preserve histories, roots and existing implementations.
 - [x] Produce a detailed Chinese findings/requirements report with exact source pins and evidence, then build/test/commit all own changes.
+
+## Fresh-genesis transaction page cache recovery (2026-12-07)
+
+- [x] Reproduce the actual overview missing its canonical PQ link while a fresh frames tab resolves it.
+- [x] Bound incomplete/unfinalized transaction page caching and invalidate old long-lived entries.
+- [x] Test pending-to-finalized transitions and preserve finalized cache behavior; run full/race/vet/build checks.
+- [x] Build the exact source, cleanly upgrade only the new devnet Dora, reproduce cache recovery, and rerun complete public audits.
+- [ ] Publish English PR after local acceptance and hosted checks pass; preserve all maintained PQ implementations.
+
+## Native IL presentation and evaluation policy (2026-12-09)
+
+- [x] Display complete retained signature size/family/carried leaf as public byte facts, never as independent verification.
+- [x] Keep historical Frame exemptions while treating omitted native dependency transactions as unavailable until proof-aware appendability is known.
+- [x] Test actual inclusion/non-enforcement priority, profile gating, metadata persistence and empty/leaf-zero signatures; preserve existing expectations.
+- [ ] Run full affected suites, race/vet/build checks before source-bound shipping and real page acceptance.
+
+## 2026-12-09: Native builder bid authentication evidence
+
+- [x] Decode BLS96, historical XMSS2404 and native XMSS1556 without projecting away authentication; bound original signed JSON.
+- [x] Persist distinct signed bid observations and earliest client offsets independently of the legacy highest/message cache.
+- [x] Expose bounded public signature facts and exact signed JSON with explicit observation/verification distinction.
+- [x] Test legacy parsing, both native families, variants, durable restart and malformed/oversized controls; run full Go checks and shipping build.
+
+Basis: consensus780d3d1f PQ beacon-chain SignedExecutionPayloadBid and
+verify_execution_payload_bid_signature; p2p-interface native bid gossip. The
+explorer records observed wire evidence and does not claim independent SDK
+verification from successful JSON decoding. Existing legacy bid metadata and
+frozen roots remain unchanged. Prover tuning is outside this work.
+
+## 2026-12-09: Native all-page audit inputs
+
+- [x] Add explicit native campaign fixtures to the existing read-only surface audit; use the successful workload's actual slots, transactions and sender, preserving the historical path.
+- [ ] Independently bind native PQC details/downloads to both EL/CL retained canonical bodies, real carried signatures and the current witness-bound transaction IDs.
+- [ ] Qualify actual native builder bid/envelope/coverage and restart observations after the CL completion repair; keep transport success distinct from data/SDK acceptance.
+## Native PTC observation correctness (2026-12-09)
+
+- [x] Observe and durably retain full native PTC signed messages, their block root, slot, validator and observer; preserve legacy embedded aggregates.
+- [x] Show native same-slot committee positions and original XMSS authentication separately; absence of retained observations is unavailable, not zero participation or a non-voter claim.
+- [ ] Cover API/slot/PQC display and persistence, then verify actual signed bytes on both clients and after restart.

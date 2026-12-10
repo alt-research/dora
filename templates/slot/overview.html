@@ -1,7 +1,7 @@
 {{ define "block_overview" }}
   <div class="card-body px-0 py-1">
     <div class="row border-bottom p-2 mx-0">
-      <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Represents the number of 32 slots">Epoch:</span></div>
+      <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="{{ if .Block }}An epoch contains {{ .Block.SlotsPerEpoch }} slots{{ else }}Epoch number for the configured consensus preset{{ end }}">Epoch:</span></div>
       <div class="col-md-10">
         <a href="/epoch/{{ .Epoch }}">{{ formatAddCommas .Epoch }}</a>
         <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="{{ .Epoch }}"></i></div>
@@ -145,7 +145,7 @@
         <div class="row border-bottom p-2 mx-0">
           <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="The proposer's leanXMSS signature over the block">XMSS Signature:</span></div>
           <div class="col-md-10">
-            {{ len .Block.PQ.Signature }} bytes, leaf <span class="text-monospace">{{ .Block.PQ.SignatureLeafIndex }}</span>
+            {{ len .Block.PQ.Signature }} bytes{{ if .Block.PQ.SignatureLeafAvailable }}, leaf <span class="text-monospace">{{ .Block.PQ.SignatureLeafIndex }}</span>{{ else }}, signing leaf unavailable (empty signature){{ end }}
             {{ $hex := printf "%x" .Block.PQ.Signature }}
             <span class="text-monospace">0x{{ printf "%x" (slice .Block.PQ.Signature 0 8) }}…{{ printf "%x" (slice .Block.PQ.Signature (sub (len .Block.PQ.Signature) 8) (len .Block.PQ.Signature)) }}</span>
             <i class="fa fa-copy text-muted p-1" role="button" data-bs-toggle="tooltip" title="Copy to clipboard" data-clipboard-text="0x{{ $hex }}"></i>
@@ -334,7 +334,15 @@
             </div>
           {{ end }}
         {{ end }}
-        {{ if .Block.BuilderPayment }}
+        {{ if .Block.NativePTC }}
+          <div class="row border-bottom p-2 mx-0">
+            <div class="col-md-2">Native payload votes:</div>
+            <div class="col-md-10">
+              <a href="#ptcVotes">View retained same-slot PTC messages</a>.
+              <span class="text-muted">Payment quorum is not indexed for this native profile.</span>
+            </div>
+          </div>
+        {{ else if .Block.BuilderPayment }}
           {{ with .Block.BuilderPayment }}
           <div class="row border-bottom p-2 mx-0">
             <div class="col-md-2"><span data-bs-toggle="tooltip" data-bs-placement="top" title="Same-slot attester vote support versus the 60% per-slot quorum. For builder-built blocks, the builder&#39;s (delayed) payment settles only when the quorum is reached.">Payload Vote Quorum:</span></div>

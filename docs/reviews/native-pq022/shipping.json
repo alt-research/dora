@@ -1,0 +1,31 @@
+{
+  "source_revision": "7d3b78184b25370c6fbc2eea3ec8e10d42398ae1",
+  "image": "eth2030dora:native-7d3b78184b25",
+  "image_id": "sha256:c35de5e560ce80e063f1e049466ef534561dc5e78f62af8d269f2081d90cbbfc",
+  "architecture": "arm64",
+  "labels": {
+    "org.eth2030.pq.profile": "eip8288-7188434f-pq780d3d1f-il-v1",
+    "org.opencontainers.image.revision": "7d3b78184b25370c6fbc2eea3ec8e10d42398ae1"
+  },
+  "binary_sha256": "146b032d99fe2f83c8a271334c4e58845183bd175913f3e1bb02032de5706225",
+  "submodules": {
+    "go-eth2-client": "79989d2591dc7a964990097a1e048db49d4d3890",
+    "pq-go-eth2-client": "10a1cbd13eef796e77fccca1f9ab8cda7f0adaec"
+  },
+  "help_and_dynamic_links": "pass",
+  "embedded_version_and_release_match_source": true,
+  "archive_sha256": "c4bb7d75e6429385e47c4d1be600a8401bcabb077db5f810493342d52c56714d",
+  "scope": "exact production source-bound image with both actual submodules; no whole-network claim",
+  "logs": {
+    "shipping-build": {
+      "path": "docs/reviews/native-pq022/shipping-build.log.gz",
+      "sha256": "6a4d9f6ed6329016132b4a79fd67074e99afb0cc4d21371928080deece08e7f4",
+      "gzip_sha256": "38fb7402e2948668ccc84245a310b2dfbabf42da52b98bfb169a993cac3280a1"
+    },
+    "shipping-runtime": {
+      "path": "docs/reviews/native-pq022/shipping-runtime.log.gz",
+      "sha256": "e3ad05ca9261f7997c7fcfed3847f750f105ea386bf821f5c0c49bc7e0b2a7cb",
+      "gzip_sha256": "94aae2d953983c595b8267b00cd5fbcd40fc35aa5e6abec176b66a0415292e12"
+    }
+  }
+}

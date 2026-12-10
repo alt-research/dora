@@ -452,7 +452,7 @@ func (ctx *txProcessingContext) processTransaction(
 	// failed. The row keeps how many, which is the only part of the per-frame results the
 	// list pages have.
 	if isFrameTx {
-		result.revertReason = frameFailureSummary(result.frames)
+		result.revertReason = frameFailureSummary(result.frames, ctx.frameProfile())
 	}
 
 	// Store pending accounts for resolving IDs at commit time

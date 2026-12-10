@@ -43,15 +43,22 @@ type Declaration struct {
 }
 
 type Transaction struct {
-	Index        uint64         `json:"index"`
-	Hash         string         `json:"hash"`
-	WireBytes    uint64         `json:"wire_bytes"`
-	FrameCount   uint64         `json:"frame_count"`
-	Declarations []*Declaration `json:"declarations"`
-	Error        string         `json:"error,omitempty"`
+	SignatureHash   string         `json:"signature_hash,omitempty"`
+	Sender          string         `json:"sender,omitempty"`
+	NonceKeys       []string       `json:"nonce_keys,omitempty"`
+	NonceSeq        uint64         `json:"nonce_seq"`
+	AssertCount     uint64         `json:"assert_count"`
+	RecentRootCount uint64         `json:"recent_root_count"`
+	Index           uint64         `json:"index"`
+	Hash            string         `json:"hash"`
+	WireBytes       uint64         `json:"wire_bytes"`
+	FrameCount      uint64         `json:"frame_count"`
+	Declarations    []*Declaration `json:"declarations"`
+	Error           string         `json:"error,omitempty"`
 }
 
 type Aggregation struct {
+	Native                 bool           `json:"native"`
 	Profile                string         `json:"profile"`
 	Supported              bool           `json:"supported"`
 	Status                 string         `json:"status"`
@@ -76,7 +83,7 @@ type pair struct{ message, key common.Hash }
 // Analyze reports wire facts and a derived statement, never cryptographic
 // validity. Empty inline blocks and unavailable required proofs remain distinct.
 func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
-	a := &Aggregation{Profile: profile, Supported: profile == PrivateProfile, Status: "unsupported", ProofBytes: uint64(len(proof)), TransactionCount: uint64(len(wires)), Claims: []*Claim{}, Transactions: []*Transaction{}}
+	a := &Aggregation{Native: IsNativeProfile(profile), Profile: profile, Supported: IsSupportedProfile(profile), Status: "unsupported", ProofBytes: uint64(len(proof)), TransactionCount: uint64(len(wires)), Claims: []*Claim{}, Transactions: []*Transaction{}}
 	if !a.Supported {
 		return a
 	}
@@ -89,13 +96,17 @@ func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
 	missing := map[pair]bool{}
 	allDeclarations := []*Declaration{}
 	totalWire := uint64(0)
+	wireBudget := uint64(maxWireBytes)
+	if IsNativeProfile(profile) {
+		wireBudget = 64 << 20
+	}
 	for index, raw := range wires {
 		totalWire += uint64(len(raw))
-		if totalWire > maxWireBytes {
+		if totalWire > wireBudget {
 			a.Error = "Transaction wire exceeds the supported block display budget"
 			break
 		}
-		tx, err := decodeTransaction(raw)
+		tx, err := decodeProfileTransaction(profile, raw)
 		if err != nil {
 			a.Error = "A transaction could not be decoded for this private profile"
 		}
@@ -138,6 +149,12 @@ func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
 		ordered = append(ordered, p)
 	}
 	sort.Slice(ordered, func(i, j int) bool {
+		if IsNativeProfile(profile) {
+			if c := bytes.Compare(ordered[i].key[:], ordered[j].key[:]); c != 0 {
+				return c < 0
+			}
+			return bytes.Compare(ordered[i].message[:], ordered[j].message[:]) < 0
+		}
 		if c := bytes.Compare(ordered[i].message[:], ordered[j].message[:]); c != 0 {
 			return c < 0
 		}
@@ -145,8 +162,13 @@ func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
 	})
 	statement := make([]byte, 0, len(ordered)*64)
 	for _, p := range ordered {
-		statement = append(statement, p.message[:]...)
-		statement = append(statement, p.key[:]...)
+		if IsNativeProfile(profile) {
+			statement = append(statement, p.key[:]...)
+			statement = append(statement, p.message[:]...)
+		} else {
+			statement = append(statement, p.message[:]...)
+			statement = append(statement, p.key[:]...)
+		}
 		if len(a.Claims) < maxRows {
 			a.Claims = append(a.Claims, &Claim{Key: p.key.Hex(), Message: p.message.Hex()})
 		} else {
@@ -341,7 +363,7 @@ func PrivateHeaderHash(baseHeaderRLP []byte, a *Aggregation) (common.Hash, error
 // TransactionID reads the selected private profile's full/stripped shared ID.
 // Other EIP-2718 envelopes retain the hash of their exact opaque bytes.
 func TransactionID(profile string, wire []byte) (common.Hash, error) {
-	if profile != PrivateProfile {
+	if !IsSupportedProfile(profile) {
 		return common.Hash{}, fmt.Errorf("unsupported private profile")
 	}
 	if len(wire) == 0 {
@@ -350,7 +372,7 @@ func TransactionID(profile string, wire []byte) (common.Hash, error) {
 	if wire[0] != 6 {
 		return crypto.Keccak256Hash(wire), nil
 	}
-	tx, err := decodeTransaction(wire)
+	tx, err := decodeProfileTransaction(profile, wire)
 	if err != nil {
 		return common.Hash{}, err
 	}

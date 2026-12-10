@@ -1,9 +1,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/go-eth2-client/spec"
@@ -78,6 +81,37 @@ func APISlotPtcVotesV1(w http.ResponseWriter, r *http.Request) {
 	var resolvedRoot phase0.Root
 	copy(resolvedRoot[:], dbSlot.Root)
 	resolvedSlot := phase0.Slot(dbSlot.Slot)
+	chainState := services.GlobalBeaconService.GetChainState()
+	specs := chainState.GetSpecs()
+	if specs != nil && specs.IsNativePqActive(chainState.EpochOfSlot(resolvedSlot)) {
+		if r.URL.Query().Get("dependent_root") != "" || r.URL.Query().Get("block_root") != "" {
+			http.Error(w, "Native PTC observations use the requested block root", http.StatusBadRequest)
+			return
+		}
+		offset := uint64(0)
+		if raw := r.URL.Query().Get("offset"); raw != "" {
+			value, err := strconv.ParseUint(raw, 10, 64)
+			if err != nil {
+				http.Error(w, "Invalid offset", http.StatusBadRequest)
+				return
+			}
+			offset = value
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		view, err := services.GlobalBeaconService.GetNativePTCView(ctx, resolvedRoot, resolvedSlot, offset, true)
+		if err != nil {
+			http.Error(w, "Native PTC observations unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(struct {
+			Status string `json:"status"`
+			Data   any    `json:"data"`
+		}{"OK", view}); err != nil {
+			return
+		}
+		return
+	}
 
 	data := &APISlotPtcVotesData{
 		Slot:       uint64(resolvedSlot),
@@ -113,13 +147,10 @@ func APISlotPtcVotesV1(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	chainState := services.GlobalBeaconService.GetChainState()
-	specs := chainState.GetSpecs()
-
 	votedSlot := resolvedSlot - 1
 	votedEpoch := chainState.EpochOfSlot(votedSlot)
 	data.VotedSlot = uint64(votedSlot)
-	data.TotalPtcSize = specs.PtcSize
+	data.TotalPtcSize = specs.PtcSizeAtEpoch(votedEpoch)
 
 	depRoot, hasFork, ok := parseDutiesFork(r.Context(), w, r, votedEpoch)
 	if !ok {
@@ -153,7 +184,7 @@ func APISlotPtcVotesV1(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	votedPositions := make(map[uint64]bool, specs.PtcSize)
+	votedPositions := make(map[uint64]bool, specs.PtcSizeAtEpoch(votedEpoch))
 	totalVotes := uint64(0)
 
 	for _, pa := range payloadAttestations {
@@ -173,8 +204,8 @@ func APISlotPtcVotesV1(w http.ResponseWriter, r *http.Request) {
 		}
 
 		bitCount := uint64(len(pa.AggregationBits)) * 8
-		if bitCount > specs.PtcSize {
-			bitCount = specs.PtcSize
+		if bitCount > specs.PtcSizeAtEpoch(votedEpoch) {
+			bitCount = specs.PtcSizeAtEpoch(votedEpoch)
 		}
 		seenValidators := make(map[uint64]bool)
 		bitVoteCount := uint64(0)
@@ -237,13 +268,13 @@ func APISlotPtcVotesV1(w http.ResponseWriter, r *http.Request) {
 		for _, agg := range data.Aggregates {
 			agg.VotePercent = float64(agg.VoteCount) / float64(totalUniqueValidators) * 100
 		}
-	case specs.PtcSize > 0:
+	case specs.PtcSizeAtEpoch(votedEpoch) > 0:
 		totalVoted := uint64(len(votedPositions))
-		data.NonVoterCount = specs.PtcSize - totalVoted
-		data.Participation = float64(totalVoted) / float64(specs.PtcSize)
-		data.NonVoterPercent = float64(data.NonVoterCount) / float64(specs.PtcSize) * 100
+		data.NonVoterCount = specs.PtcSizeAtEpoch(votedEpoch) - totalVoted
+		data.Participation = float64(totalVoted) / float64(specs.PtcSizeAtEpoch(votedEpoch))
+		data.NonVoterPercent = float64(data.NonVoterCount) / float64(specs.PtcSizeAtEpoch(votedEpoch)) * 100
 		for _, agg := range data.Aggregates {
-			agg.VotePercent = float64(agg.VoteCount) / float64(specs.PtcSize) * 100
+			agg.VotePercent = float64(agg.VoteCount) / float64(specs.PtcSizeAtEpoch(votedEpoch)) * 100
 		}
 	}
 	data.VoteCount = totalVotes

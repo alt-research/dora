@@ -19,7 +19,7 @@ type BlockExport struct {
 }
 
 func BuildBlockExport(profile string, raw json.RawMessage, expected, bid common.Hash, wires [][]byte, proof []byte, withdrawals []*types.Withdrawal) (*BlockExport, error) {
-	if profile != PrivateProfile {
+	if !IsSupportedProfile(profile) {
 		return nil, fmt.Errorf("unsupported private profile")
 	}
 	a := Analyze(profile, wires, proof)

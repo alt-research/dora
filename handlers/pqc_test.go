@@ -60,6 +60,15 @@ func TestPQTemplatesExposeProvenanceWithoutClaimingCryptographicVerification(t *
 		if e != nil {
 			t.Fatal(e)
 		}
+		if tc.file == "pqc/block.html" {
+			partial, err := templates.Files.ReadFile("pqc/native_ptc.html")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = tmpl.Parse(string(partial)); err != nil {
+				t.Fatal(err)
+			}
+		}
 		var out bytes.Buffer
 		if e = tmpl.ExecuteTemplate(&out, "page", tc.data); e != nil {
 			t.Fatal(e)
@@ -82,6 +91,13 @@ func TestPQTemplatesExposeProvenanceWithoutClaimingCryptographicVerification(t *
 	tmpl, e := template.New("missing").Funcs(utils.GetTemplateFuncs()).Parse(string(raw))
 	if e != nil {
 		t.Fatal(e)
+	}
+	partial, err := templates.Files.ReadFile("pqc/native_ptc.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tmpl.Parse(string(partial)); err != nil {
+		t.Fatal(err)
 	}
 	var out bytes.Buffer
 	if e = tmpl.ExecuteTemplate(&out, "page", b); e != nil {

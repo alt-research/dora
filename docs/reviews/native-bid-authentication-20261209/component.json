@@ -1,0 +1,81 @@
+{
+  "source": "48affe911ac4416eef5b79d21f69f1f80b02b97d",
+  "consensus_spec": "780d3d1f6f2d70e54adf277ae124a53b95011bc2",
+  "sdk": "9d84a9bf3f07f812c6ad7b7126787defa8db61f4",
+  "checks": {
+    "whole_repo_race": "pass",
+    "whole_repo_vet": "pass",
+    "whole_repo_staticcheck": "pass",
+    "host_explorer_build": "pass",
+    "real_dockerfile_build_and_binary_smoke": "pass",
+    "local_sqlite_migration_and_restart": "pass",
+    "local_postgresql_execution": "not run; additive schema provided"
+  },
+  "production_deployed": true,
+  "new_live_builder_bid_acceptance": false,
+  "whole_devnet_and_hosted_ci_accepted": false,
+  "expected_roots_changed": false,
+  "prover_settings_changed": false,
+  "logs": {
+    "dora-native-bid-first.log": {
+      "sha256": "0f4f263730212cb5ee79a9287249e8c03e4574cd40b090cb923cb1416e8ff521",
+      "bytes": 403
+    },
+    "dora-native-bid-second.log": {
+      "sha256": "499ac71c9ac4e579cec4e278bd777decc615763d24c4fee85dcc82ac5bc2aad9",
+      "bytes": 503
+    },
+    "dora-native-bid-third.log": {
+      "sha256": "00245478bc3688a840c37d51e69f5fa37146c919f6e28d7de5330c188bd395fa",
+      "bytes": 267
+    },
+    "dora-native-bid-fourth.log": {
+      "sha256": "77cc17b2f2d64e5ac65213cd966bb2f0ae6875a40583dbb30efee49734028ff7",
+      "bytes": 275
+    },
+    "dora-native-bid-all-race.log": {
+      "sha256": "768cc8670946900e9df91468a9e9eb1880574ffd453b26040b818370382ac552",
+      "bytes": 2727
+    },
+    "dora-native-bid-all-race-second.log": {
+      "sha256": "2bd04b45d67f0a2ccf54f175f7a53a40375189ba067eb2937e1be644121db335",
+      "bytes": 2745
+    },
+    "dora-native-bid-all-vet.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "dora-native-bid-all-staticcheck.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "dora-native-bid-build.log": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "native-dora-bidauth-shipping.log": {
+      "sha256": "1fbe9be259c6ff7dc847d59f48929e3751d178132ca62016232b55efa13100e9",
+      "bytes": 843
+    },
+    "native-dora-bidauth-shipping-second.log": {
+      "sha256": "e330070968cd6998ff3a6ffcf01193dbe213407de8325053e433489cbdba54d8",
+      "bytes": 31660
+    },
+    "native-dora-bidauth-shipping-third.log": {
+      "sha256": "294ddc4860ac72de02d5bc90c5c7dd50ea8092897b3ecfaa0bd374816545e9af",
+      "bytes": 121659
+    },
+    "native-dora-bidauth-smoke.log": {
+      "sha256": "f909d7c52cee3846170cad5fa100f60927a1ef5e25e3dee26c54ecc25f516b46",
+      "bytes": 707
+    },
+    "native-dora-bidauth-smoke-second.log": {
+      "sha256": "3b9588b3e74d18b33093f5dae53bcbe07f3134f14707f9d93e023a72239c22e6",
+      "bytes": 23547
+    },
+    "native-dora-bidauth-upgrade.log": {
+      "sha256": "81c40ca3bac4f3867332cfd9087e1d97267263d8f8d021f06317878bfd67ec3f",
+      "bytes": 1066
+    }
+  }
+}

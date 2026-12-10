@@ -1,6 +1,7 @@
 package txindexer
 
 import (
+	"github.com/stretchr/testify/require"
 	"io"
 	"math/big"
 	"testing"
@@ -679,4 +680,22 @@ func TestFrameFailureSummaryCountsFailedFrames(t *testing.T) {
 	if got, want := frameFailureSummary(frames), "3 of 6 frames failed, the ASSERT frame among them (execution body reverted)"; got != want {
 		t.Errorf("summary = %q, want %q", got, want)
 	}
+}
+
+func TestClaimsProfileAssert4RollbackAndProof3FailureSummary(t *testing.T) {
+	tx := &txtypes.FrameTx{Frames: []*txtypes.Frame{{Mode: 3}, {Mode: 5}, {Mode: 1, Flags: 3}, {Mode: 2}, {Mode: 4}}}
+	extra := &txtypes.FrameReceiptExtra{Frames: []*txtypes.FrameReceipt{{Status: 1}, {Status: 1}, {Status: 1}, {Status: 1}, {Status: 0}}}
+	frames := make([]*pendingFrame, len(tx.Frames))
+	for i, frame := range tx.Frames {
+		frames[i] = &pendingFrame{mode: uint8(frame.Mode), hasResult: true, status: extra.Frames[i].Status}
+	}
+	markUndoneFrames(frames, extra, tx, "eip8288-7188434f-pq780d3d1f-il-v1")
+	require.False(t, frames[0].rolledBack)
+	require.False(t, frames[1].rolledBack)
+	require.False(t, frames[2].rolledBack)
+	require.True(t, frames[3].rolledBack)
+	require.Contains(t, frameFailureSummary(frames, "eip8288-7188434f-pq780d3d1f-il-v1"), "ASSERT")
+	frames[4].status = 1
+	frames[0].status = 0
+	require.NotContains(t, frameFailureSummary(frames, "eip8288-7188434f-pq780d3d1f-il-v1"), "ASSERT")
 }

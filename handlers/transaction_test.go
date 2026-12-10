@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"github.com/stretchr/testify/require"
 	"strings"
 	"testing"
 	"time"
@@ -996,4 +997,48 @@ func TestPrivateProofModeKeepsItsProfileMeaning(t *testing.T) {
 			t.Fatalf("profile %q changed the wire mode or selected the wrong interpretation", profile)
 		}
 	}
+}
+
+// Early requests must not freeze pending, reorgable or incompletely indexed
+// views for the 15/30-minute historical lifetime. This was reproduced on a real
+// PQ transaction: overview held a zero root, while a fresh tab found its proof.
+func TestTransactionCacheRechecksUntilReceiptAndBeaconFinality(t *testing.T) {
+	root := common.HexToHash("0x1234").Bytes()
+	for name, page := range map[string]*models.TransactionPageData{
+		"not found":                          {TxNotFound: true},
+		"pending":                            {},
+		"receipt awaiting beacon indexing":   {HasReceipt: true},
+		"reorgable inclusion":                {HasReceipt: true, BlockRoot: root},
+		"zero root cannot be final evidence": {HasReceipt: true, TxFinalized: true, BlockRoot: make([]byte, 32)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if ttl := transactionPageCacheTimeout(page, 30*time.Minute); ttl > 5*time.Second || ttl <= 0 {
+				t.Fatalf("unstable page cached for %v", ttl)
+			}
+		})
+	}
+	page := &models.TransactionPageData{HasReceipt: true, BlockRoot: root}
+	if got := transactionPageCacheTimeout(page, time.Second); got != time.Second {
+		t.Fatalf("extended an existing shorter TTL to %v", got)
+	}
+	// The same transaction becomes stable only after the receipt's inclusion is
+	// finalized and its actual beacon root is available.
+	page.TxFinalized = true
+	if got := transactionPageCacheTimeout(page, 30*time.Minute); got != 30*time.Minute {
+		t.Fatalf("finalized historical cache changed to %v", got)
+	}
+}
+
+func TestClaimsProfileMarksMode4AssertionRollbackWithoutTreatingProofAsAssert(t *testing.T) {
+	page := &models.TransactionPageData{FrameConsensusProfile: "eip8288-7188434f-pq780d3d1f-il-v1", Frames: []*models.TransactionPageDataFrame{{Mode: 3}, {Mode: 5}, {Mode: 1, Flags: 3}, {Mode: 2}, {Mode: 4}}}
+	results := []bdbtypes.FrameReceiptEntry{{Status: 1}, {Status: 1}, {Status: 1}, {Status: 1}, {Status: 0}}
+	applyFrameResults(page, results)
+	require.True(t, page.FrameBodyReverted)
+	require.True(t, page.Frames[3].RolledBack)
+	require.False(t, page.Frames[0].RolledBack)
+	results[0].Status = 0
+	results[4].Status = 1
+	applyFrameResults(page, results)
+	require.False(t, page.FrameBodyReverted)
+	require.False(t, page.Frames[3].RolledBack)
 }

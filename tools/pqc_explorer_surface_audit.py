@@ -122,6 +122,35 @@ def read_response(base, path, output):
     return record
 
 
+def transaction_fixtures(campaign, native=False):
+    """Select actual public workload identities without inventing bootstrap rows."""
+    if not native:
+        return json.loads((campaign/'bootstrap/transactions.json').read_text()), 363
+    metadata = json.loads((campaign/'native-campaign.json').read_text())
+    report = json.loads((campaign/'captures/native-workload-v1/workload-report.json').read_text())
+    binding = json.loads((campaign/'captures/native-workload-v1/binding.json').read_text())
+    profile = 'eip8288-7188434f-pq780d3d1f-il-v1'
+    sdk = '9d84a9bf3f07f812c6ad7b7126787defa8db61f4'
+    if (metadata.get('profile') != profile or metadata.get('sdk') != sdk
+            or report.get('profile') != profile or report.get('sdk') != sdk
+            or report.get('native_transaction_workload_passed') is not True
+            or binding.get('genesis_validators_root') != metadata.get('genesis_validators_root')):
+        raise ValueError('native surface audit requires the successful bound SDK022 workload')
+    rows = report.get('cases', [])
+    if not rows:
+        raise ValueError('native workload has no actual transaction fixtures')
+    transactions = []
+    for row in rows:
+        identity, sender, slot = row.get('id', ''), row.get('receipt', {}).get('from', ''), row.get('slot')
+        if (not re.fullmatch(r'0x[0-9a-fA-F]{64}', identity)
+                or not re.fullmatch(r'0x[0-9a-fA-F]{40}', sender)
+                or type(slot) is not int or not 0 < slot < 2**64
+                or row.get('both_el_canonical_and_state_checked') is not True):
+            raise ValueError('incomplete native canonical transaction fixture')
+        transactions.append({'id': identity, 'sender': sender})
+    return transactions, rows[0]['slot']
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dora', required=True)
@@ -129,15 +158,25 @@ def main():
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--campaign', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--native', action='store_true', help='Use our successful source-bound native022 workload')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / 'responses').mkdir(exist_ok=True)
-    transactions = json.loads((args.campaign / 'bootstrap/transactions.json').read_text())
+    transactions, sample_slot = transaction_fixtures(args.campaign, args.native)
     with urllib.request.urlopen(args.cl + '/eth/v1/node/identity', timeout=10) as r:
         peer = json.load(r)['data']['peer_id']
     with urllib.request.urlopen(args.cl + '/eth/v1/beacon/states/head/validators', timeout=20) as r:
         validators = json.load(r)['data']
-    params = dict(slotOrHash='363', slot='363', epoch='1', root='0x' + '00' * 32,
+    sample_root, sample_epoch = '0x'+'00'*32, 1
+    if args.native:
+        with urllib.request.urlopen(args.cl+'/eth/v1/beacon/headers/'+str(sample_slot), timeout=20) as response:
+            sample_root = json.load(response)['data']['root']
+        with urllib.request.urlopen(args.cl+'/eth/v1/config/spec', timeout=20) as response:
+            slots_per_epoch = int(json.load(response)['data']['SLOTS_PER_EPOCH'])
+        if slots_per_epoch <= 0:
+            raise ValueError('actual consensus epoch length is invalid')
+        sample_epoch = sample_slot // slots_per_epoch
+    params = dict(slotOrHash=str(sample_slot), slot=str(sample_slot), epoch=str(sample_epoch), root=sample_root,
                   numberOrHash='1', address=transactions[0]['sender'],
                   hash=transactions[0]['id'], idxOrPubKey='0', indexOrPubkey='0',
                   index='0', type='slots', clientName='el-1', peerId=peer,
@@ -164,8 +203,10 @@ def main():
                     '/validators/withdrawal-dashboard?json', '/validators?p=2',
                     '/validators?p=3', '/transactions?p=2', '/transactions?p=3',
                     '/pqc?before=1', '/pqc?before=bad', '/slot/0', '/epoch/0',
-                    '/slot/363?download=payload-json', '/slot/363?download=header-json',
-                    '/slot/363?download=header-ssz'))
+                    f'/slot/{sample_slot}?download=payload-json', f'/slot/{sample_slot}?download=header-json',
+                    f'/slot/{sample_slot}?download=header-ssz'))
+    if args.native:
+        targets.add(f'/slot/{sample_slot}/bidseen?authentication=1')
     targets.update('/validator/' + v['index'] for v in validators)
     targets.update('/api/v1/validator/' + v['index'] for v in validators)
     targets.update('/validator/' + v['validator']['pubkey'] for v in validators)

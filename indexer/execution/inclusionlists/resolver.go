@@ -219,6 +219,7 @@ func (r *Resolver) resolveTarget(ctx context.Context, slot phase0.Slot, block *b
 	}
 
 	specs := chainState.GetSpecs()
+	input.profile = specs.ConsensusProfile
 	if specs.InclusionListDueBPS > 0 {
 		input.dueMs = int32(uint64(chainState.GetSlotDuration(slot).Milliseconds()) * specs.InclusionListDueBPS / 10000)
 	}

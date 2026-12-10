@@ -45,3 +45,23 @@ func TestHeaderDownloadsRetainFullPQSignatureAndLegacyWire(t *testing.T) {
 		require.Equal(t, want, got, "legacy header encoding changed")
 	}
 }
+
+func TestNativeHeaderDownloadsPreserveEntire1556ByteSignature(t *testing.T) {
+	b := &services.CombinedBlockResponse{Header: &phase0.SignedBeaconBlockHeader{Message: &phase0.BeaconBlockHeader{Slot: 363, ProposerIndex: 98}}, Block: &all.SignedBeaconBlock{Version: spec.DataVersionPQ}}
+	b.Block.NativeXMSSSignature[0] = 0x34
+	b.Block.NativeXMSSSignature[1] = 0x12
+	b.Block.NativeXMSSSignature[1555] = 0x99
+	for _, ssz := range []bool{false, true} {
+		raw, err := marshalDownloadedHeader(b, ssz, "eip8288-7188434f-pq780d3d1f-il-v1")
+		require.NoError(t, err)
+		var view pq.SignedBeaconBlockHeaderV022
+		if ssz {
+			require.Len(t, raw, 112+1556)
+			require.NoError(t, view.UnmarshalSSZ(raw))
+		} else {
+			require.NoError(t, view.UnmarshalJSON(raw))
+		}
+		require.Equal(t, b.Block.NativeXMSSSignature, view.NativeXMSSSignature)
+		require.Equal(t, b.Header.Message, view.Message)
+	}
+}

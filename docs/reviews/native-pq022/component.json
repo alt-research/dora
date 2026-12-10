@@ -1,0 +1,111 @@
+{
+  "scope": "locally qualified native explorer source; own full network, exact shipping image and hosted CI remain open",
+  "client_revision": "10a1cbd13eef796e77fccca1f9ab8cda7f0adaec",
+  "legacy_client_revision": "79989d2591dc7a964990097a1e048db49d4d3890",
+  "sources": {
+    "eip8288": "7188434ff8a816c192663fb8b150ae344ad52fa3",
+    "eip8141": "d44d2fd4d748a6b5620529e377349d865e9fc7f0",
+    "pq": "780d3d1f6f2d70e54adf277ae124a53b95011bc2",
+    "sdk022": "9d84a9bf3f07f812c6ad7b7126787defa8db61f4"
+  },
+  "checks": {
+    "full_normal_before_final_followup": 355,
+    "full_race_before_final_followup": 355,
+    "original_external_skips": [
+      "TestVerifiersOverhead",
+      "TestVerifiersFixtures",
+      "TestSpecVectors"
+    ],
+    "final_affected_race": 140,
+    "final_vet": "pass",
+    "final_staticcheck": "pass",
+    "host_build": "pass; development build, not the source-bound shipping image",
+    "api_docs": "pass; no generated diff",
+    "theme": "pass",
+    "read_only_audit": 5,
+    "production_ui": "pass; existing webpack warnings retained"
+  },
+  "source_sha256": {
+    "pqc/aggregation.go": "cd9bd48da6c0070bb5b8e52630af5c40082ce6e79b95b246802811a89e8ac180",
+    "pqc/native_transaction.go": "aa327236fcd405f1ca98e547e34855311f1c9a850b9c68a61c8397206b831438",
+    "pqc/profile.go": "477c2ec447add05b4dee2f02e03a13ebd49b7b90db7fcac8d0bb487d32c1dfe6",
+    "pqc/frame_receipt.go": "634f84d9baabc7b1e91db3b0aedcc9c297cdcbfd55e3acf47e9c4806161f9f5b",
+    "pqc/service.go": "a6ab122dd0bd351de5881c0d1443ef7a409d340fac979e3f709609107aa0b94e",
+    "services/chainservice_pqc.go": "437bd764684776fec6bc0f6e33abbb120af61622b7ff4320be68e9f319dbbb9d",
+    "clients/consensus/chainspec.go": "f5324faeca01eed1ca50e734f3c03038a3eeb8a400863a60ef06e8c9009ce5be",
+    "handlers/transaction.go": "c2e077efdbda6bcdd4777c5614a9690958457843931166edb327627b5b822f5f",
+    "handlers/slot_download.go": "552ad86057169cfbf87989353a466f973def499503f742ce22295d084d93912c",
+    "indexer/execution/txindexer/process_frames.go": "0019ba014cfcc68a4c3f642cd8e9e9ff3dfe969987551ab632e25f791d88cf6e",
+    "Dockerfile": "a9102272bdb31cd23ade1057bc5a0a009736085756d6be3b475755de8d50a214"
+  },
+  "fixture_sha256": {
+    "pqc/testdata/dependency8288-independent.json": "5cf16ee018d243937baca24a3245236bda2406d982797aae7515a0c0dff0677e",
+    "pqc/testdata/eip8141-d44d2fd4.json": "3a5360d7a05b1139e922e84ea5a9d1f4efe0c6f032a3a99df54b395c5316200d",
+    "pqc/testdata/native-header.json": "a9050b6bf41186a7bd50bb74d98e0a622609fbec309f6e5f657b3dfe68353f12",
+    "pqc/testdata/private-aggregate.json": "90f5f2d5bdf22bda957cd5c9a80284d02f6c8e55dffd85bae05167e5d345a396",
+    "pqc/testdata/private-inline.json": "2a713f3afb095ee0a6f89238be31a69ea77ac91274337e5594746a93dfd8440e"
+  },
+  "logs": {
+    "normal": {
+      "path": "docs/reviews/native-pq022/normal.log.gz",
+      "sha256": "25ee8856fe97cfc0c0682a9b89301e66f12daa65d694ea71c86f480575021d59",
+      "gzip_sha256": "fd4fec72aee38bc2ddda42c7b8eec0723f2b5a5edf1f948dacdd63c7bb2c77c8"
+    },
+    "race": {
+      "path": "docs/reviews/native-pq022/race.log.gz",
+      "sha256": "68e08278dfa5d4b3615a46ed33416ba790a470e1869826cd48a892d72ef8a66e",
+      "gzip_sha256": "eaee0675ef87cdf08a6ae6e0541cb4f62115eede4ed47759e75d8b319e91ab92"
+    },
+    "final-controls": {
+      "path": "docs/reviews/native-pq022/final-controls.log.gz",
+      "sha256": "f6d3dd3d5a9cd8d3909c1645f80ae143983049d906b52876eddd4e58563259a9",
+      "gzip_sha256": "1e085ce8e3a9fc15c0dfc36a493eb9bd2aab9da9e7b5dcb494a3f3d0df37ec9a"
+    },
+    "final-controls-race": {
+      "path": "docs/reviews/native-pq022/final-controls-race.log.gz",
+      "sha256": "ce7e779bec95cb8528448347409ee5543e140c9f7da3efdbf3018596f13ec40c",
+      "gzip_sha256": "bbbf2b8a43cddd6d3f09fab7f2b5f202bdc58adc6e51e0d562eda234c9d43608"
+    },
+    "vet": {
+      "path": "docs/reviews/native-pq022/vet.log.gz",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "gzip_sha256": "9ceffb7310338057cfe71a4ae1e2c98d2c485d81cdef906532a801f457a38d64"
+    },
+    "staticcheck": {
+      "path": "docs/reviews/native-pq022/staticcheck.log.gz",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "gzip_sha256": "9ceffb7310338057cfe71a4ae1e2c98d2c485d81cdef906532a801f457a38d64"
+    },
+    "host-build": {
+      "path": "docs/reviews/native-pq022/host-build.log.gz",
+      "sha256": "9b002886d235d9aa2b5fc86c198d6a79598a8bbe9ee0e8de20b2c0cd888204b6",
+      "gzip_sha256": "6af36da40dc85590c04f5ef9a8468bec42a1934900a06d53560a3c631fd0053f"
+    },
+    "theme": {
+      "path": "docs/reviews/native-pq022/theme.log.gz",
+      "sha256": "3a74edea66e56b55d8d1d3837b0003747079881c991d4fee06d7e4d81a514096",
+      "gzip_sha256": "b0956392af07e5be31cb94b07e0a305bafee1a4120d74b00f5aac746302cf359"
+    },
+    "surface": {
+      "path": "docs/reviews/native-pq022/surface.log.gz",
+      "sha256": "533131dad8973c589ae697ab1dd346cc55caa134cd1e536cedf26f1b057c0f1f",
+      "gzip_sha256": "582647e4b49dcaea26785ef6ee5cea950707c0a0388cf4bff665c605cdf48923"
+    },
+    "api-docs": {
+      "path": "docs/reviews/native-pq022/api-docs.log.gz",
+      "sha256": "800b333dd9291257d3cdd06190a64129c7bd4336cf9963e852ab2e36899c6a37",
+      "gzip_sha256": "2c2aa5767f2d808d1ca0e6e7ae09302e05f979faf3ef1e6e6c1db90672011002"
+    },
+    "ui-build": {
+      "path": "docs/reviews/native-pq022/ui-build.log.gz",
+      "sha256": "f5f7851acf8c3217dd95a588188345d72ec17719f3c0fa9200da824338e83fd2",
+      "gzip_sha256": "7482c7b41395fdb530d250ee5c56abc2bf3f7e80cc631547511d2c377f6dfe64"
+    }
+  },
+  "not_claimed": [
+    "cryptographic validity of dummy independent header/proof encoding fixtures",
+    "complete live native signer/finality/builder acceptance",
+    "old fixture root replacement",
+    "prover performance optimization"
+  ]
+}

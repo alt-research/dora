@@ -396,6 +396,12 @@
         html += '<span class="text-muted small"' + tooltipAttrs('The signature of the committee member over this list: ' + list.signature) + '>signature ' +
           '<span class="text-monospace">' + escapeHtml(shortHex(list.signature, 8)) + '</span>' +
           ' <i class="fa fa-copy p-1" role="button" data-clipboard-text="' + escapeHtml(list.signature) + '"></i></span>';
+        if (list.authentication) {
+          var auth = list.authentication;
+          html += '<span class="badge bg-primary-subtle text-primary-emphasis"' + tooltipAttrs('Facts decoded from retained signature bytes; not an independent cryptographic verification') + '>' +
+            escapeHtml(auth.family) + ' · ' + auth.bytes + ' bytes' +
+            (auth.leaf !== null && auth.leaf !== undefined ? ' · leaf ' + auth.leaf : (auth.empty ? ' · empty' : '')) + '</span>';
+        }
         html += '<a class="badge bg-secondary text-decoration-none il-copy-json" role="button" data-list-idx="' + listIdx + '"' +
           tooltipAttrs('Copy the signed inclusion list as JSON') + '><i class="fa fa-copy me-1"></i>JSON</a>';
         html += '</div>';

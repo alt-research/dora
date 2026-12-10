@@ -14,9 +14,7 @@ import (
 	"time"
 
 	v1 "github.com/ethpandaops/go-eth2-client/api/v1"
-	"github.com/ethpandaops/go-eth2-client/spec/gloas"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
-	"github.com/ethpandaops/go-eth2-client/spec/pq"
 	"github.com/sirupsen/logrus"
 
 	"github.com/ethpandaops/dora/clients/consensus/rpc/eventstream"
@@ -32,6 +30,7 @@ const (
 	StreamFastConfirmationEvent    uint16 = 0x40
 	StreamExecutionProofEvent      uint16 = 0x80
 	StreamSingleAttestationEvent   uint16 = 0x100
+	StreamNativePTCEvent           uint16 = 0x200
 )
 
 type BeaconStreamEvent struct {
@@ -245,6 +244,7 @@ func (bs *BeaconStream) ensureAncillaryStreams(events uint16) {
 
 	attestationEvents := events & StreamSingleAttestationEvent
 	bs.startAncillaryStream(attestationEvents)
+	bs.startAncillaryStream(events & StreamNativePTCEvent)
 }
 
 func (bs *BeaconStream) startAncillaryStream(events uint16) {
@@ -265,7 +265,7 @@ func (bs *BeaconStream) startAncillaryStream(events uint16) {
 
 func (bs *BeaconStream) runAncillaryStream(events uint16) {
 	// streams carrying only optional topics give up when the node rejects the topic
-	optional := events&^(StreamFastConfirmationEvent|StreamExecutionProofEvent|StreamSingleAttestationEvent) == 0
+	optional := events&^(StreamFastConfirmationEvent|StreamExecutionProofEvent|StreamSingleAttestationEvent|StreamNativePTCEvent) == 0
 
 	stream := bs.subscribeStream(bs.client.endpoint, events, optional)
 	if stream == nil {
@@ -291,6 +291,8 @@ func (bs *BeaconStream) runAncillaryStream(events uint16) {
 				bs.processExecutionProofEvent(evt)
 			case "single_attestation":
 				bs.processSingleAttestationEvent(evt)
+			case "payload_attestation_message":
+				bs.processNativePTCEvent(evt)
 			}
 		case <-stream.Ready:
 		case err := <-stream.Errors:
@@ -429,6 +431,13 @@ func (bs *BeaconStream) subscribeStream(endpoint string, events uint16, optional
 
 		topicsCount++
 	}
+	if events&StreamNativePTCEvent > 0 {
+		if topicsCount > 0 {
+			fmt.Fprintf(&topics, ",")
+		}
+		fmt.Fprintf(&topics, "payload_attestation_message")
+		topicsCount++
+	}
 
 	if topicsCount == 0 {
 		return nil
@@ -527,30 +536,6 @@ func (bs *BeaconStream) processExecutionPayloadAvailableEvent(evt eventstream.St
 	}
 }
 
-// parseExecutionPayloadBidEvent decodes an execution_payload_bid stream event.
-// Most clients wrap the event in a versioned envelope ({"version":"gloas","data":{...}}),
-// but Nimbus sends the bare SignedExecutionPayloadBid container. The envelope is
-// unwrapped when present, otherwise the raw payload is decoded directly.
-func parseExecutionPayloadBidEvent(data []byte) (*gloas.SignedExecutionPayloadBid, error) {
-	var envelope struct {
-		Data json.RawMessage `json:"data"`
-	}
-	if err := json.Unmarshal(data, &envelope); err == nil && len(envelope.Data) > 0 && string(envelope.Data) != "null" {
-		data = envelope.Data
-	}
-
-	parsed := &gloas.SignedExecutionPayloadBid{}
-	if err := json.Unmarshal(data, parsed); err != nil {
-		xmssSigned := &pq.SignedExecutionPayloadBid{}
-		if pqErr := json.Unmarshal(data, xmssSigned); pqErr != nil {
-			return nil, err
-		}
-
-		return &gloas.SignedExecutionPayloadBid{Message: xmssSigned.Message}, nil
-	}
-	return parsed, nil
-}
-
 func (bs *BeaconStream) processExecutionPayloadBidEvent(evt eventstream.StreamEvent) {
 	parsed, err := parseExecutionPayloadBidEvent([]byte(evt.Data()))
 	if err != nil {
@@ -580,9 +565,7 @@ func (bs *BeaconStream) processFastConfirmationEvent(evt eventstream.StreamEvent
 }
 
 func (bs *BeaconStream) processInclusionListEvent(evt eventstream.StreamEvent) {
-	var parsed v1.InclusionListEvent
-
-	err := json.Unmarshal([]byte(evt.Data()), &parsed)
+	parsed, err := parseInclusionListEvent([]byte(evt.Data()))
 	if err != nil {
 		bs.logger.Warnf("beacon block stream failed to decode inclusion_list event: %v", err)
 		return
@@ -590,7 +573,7 @@ func (bs *BeaconStream) processInclusionListEvent(evt eventstream.StreamEvent) {
 
 	bs.EventChan <- &BeaconStreamEvent{
 		Event: StreamInclusionListEvent,
-		Data:  &parsed,
+		Data:  parsed,
 	}
 }
 

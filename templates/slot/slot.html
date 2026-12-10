@@ -80,9 +80,9 @@
         <li class="nav-item">
           <a class="nav-link" id="attestations-tab" data-bs-toggle="tab" href="#attestations" role="tab" aria-controls="attestations" aria-selected="false">Attestations <span class="badge bg-secondary text-white">{{ .Block.AttestationsCount }}</span></a>
         </li>
-        {{ if gt .Block.PtcVotesCount 0 }}
+        {{ if or .Block.NativePTC (gt .Block.PtcVotesCount 0) }}
           <li class="nav-item">
-            <a class="nav-link" id="ptcVotes-tab" data-bs-toggle="tab" href="#ptcVotes" role="tab" aria-controls="ptcVotes" aria-selected="false">PTC Votes <span class="badge bg-secondary text-white">{{ .Block.PtcVotesCount }}</span></a>
+            <a class="nav-link" id="ptcVotes-tab" data-bs-toggle="tab" href="#ptcVotes" role="tab" aria-controls="ptcVotes" aria-selected="false">PTC Votes <span class="badge bg-secondary text-white">{{ if .Block.NativePTC }}{{ .Block.NativePTC.Status }}{{ else }}{{ .Block.PtcVotesCount }}{{ end }}</span></a>
           </li>
         {{ end }}
         {{ if gt .Block.DepositsCount 0 }}
@@ -372,12 +372,12 @@
             </div>
           </div>
         {{ end }}
-        {{ if gt .Block.PtcVotesCount 0 }}
+        {{ if or .Block.NativePTC (gt .Block.PtcVotesCount 0) }}
           <div class="tab-pane fade show active" id="ptcVotes" role="tabpanel" aria-labelledby="ptcVotes-tab">
             <div class="card block-card">
               <div style="margin-bottom: -.25rem;" class="card-body px-0 py-1">
                 <div class="row p-1 mx-0">
-                  <h3 class="h5 col-md-12 text-center"><b>Showing {{ .Block.PtcVotesCount }} PTC Votes (for slot {{ .Block.PtcVotes.VotedSlot }})</b></h3>
+                  <h3 class="h5 col-md-12 text-center"><b>{{ if .Block.NativePTC }}Native same-slot PTC observations{{ else }}Showing {{ .Block.PtcVotesCount }} PTC Votes (for slot {{ .Block.PtcVotes.VotedSlot }}){{ end }}</b></h3>
                 </div>
               </div>
               {{ template "block_ptc_votes" . }}

@@ -2,6 +2,7 @@ package txindexer
 
 import (
 	"fmt"
+	"github.com/ethpandaops/dora/pqc"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -102,7 +103,11 @@ func (f *pendingFrame) succeeded() bool {
 // reverts the whole execution body rather than one atomic batch. The summary is stored as
 // the transaction's revert reason: the frames' own results live only in blockdb, and this
 // is what every listing of the transaction has to say about them.
-func frameFailureSummary(frames []*pendingFrame) string {
+func frameFailureSummary(frames []*pendingFrame, profiles ...string) string {
+	profile := ""
+	if len(profiles) > 0 {
+		profile = profiles[0]
+	}
 	failed := 0
 	assertFailed := false
 
@@ -113,7 +118,7 @@ func frameFailureSummary(frames []*pendingFrame) string {
 
 		failed++
 
-		if frame.mode == uint8(txtypes.FrameModeAssert) {
+		if frame.mode == pqc.AssertMode(profile) {
 			assertFailed = true
 		}
 	}
@@ -172,7 +177,7 @@ func (ctx *txProcessingContext) resolveFrames(
 			pending.value = frame.Value.ToBig()
 		}
 
-		if len(frame.Data) >= 4 {
+		if len(frame.Data) >= 4 && !(uint8(frame.Mode) == 5 && pqc.IsNativeProfile(ctx.frameProfile())) {
 			pending.methodID = frame.Data[:4]
 		}
 
@@ -198,7 +203,7 @@ func (ctx *txProcessingContext) resolveFrames(
 		frames = append(frames, pending)
 	}
 
-	markUndoneFrames(frames, extra, frameTx)
+	markUndoneFrames(frames, extra, frameTx, ctx.frameProfile())
 
 	return frames
 }
@@ -209,12 +214,16 @@ func (ctx *txProcessingContext) resolveFrames(
 // that fails is unrolled, and a failing ASSERT frame reverts the whole execution body.
 // Both rules live in txtypes, which owns them, so the answer is asked for rather than
 // restated here.
-func markUndoneFrames(frames []*pendingFrame, extra *txtypes.FrameReceiptExtra, frameTx *txtypes.FrameTx) {
+func markUndoneFrames(frames []*pendingFrame, extra *txtypes.FrameReceiptExtra, frameTx *txtypes.FrameTx, profiles ...string) {
 	if extra == nil {
 		return
 	}
 
-	durable := extra.DurableFrames(frameTx)
+	profile := ""
+	if len(profiles) > 0 {
+		profile = profiles[0]
+	}
+	durable := pqc.DurableFrames(profile, frameTx, extra)
 
 	for i, frame := range frames {
 		if i >= len(durable) {
@@ -372,4 +381,14 @@ func frameTraceRoots(frames []*pendingFrame, sender common.Address, roots []*exe
 	}
 
 	return executed
+}
+
+func (ctx *txProcessingContext) frameProfile() string {
+	if ctx == nil || ctx.indexer == nil || ctx.indexer.indexerCtx == nil || ctx.indexer.indexerCtx.ChainState == nil {
+		return ""
+	}
+	if specs := ctx.indexer.indexerCtx.ChainState.GetSpecs(); specs != nil {
+		return specs.ConsensusProfile
+	}
+	return ""
 }

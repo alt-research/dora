@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/ethpandaops/dora/pqc"
 	"time"
 
 	"github.com/ethpandaops/dora/types"
@@ -62,6 +63,7 @@ const (
 
 type SlotPagePQData struct {
 	Signature                      []byte `json:"signature"`
+	SignatureLeafAvailable         bool   `json:"signature_leaf_available"`
 	SignatureLeafIndex             uint64 `json:"signature_leaf_index"`
 	VRFLeaf                        []byte `json:"vrf_leaf"`
 	VRFProof                       []byte `json:"vrf_proof"`
@@ -72,6 +74,9 @@ type SlotPagePQData struct {
 }
 
 type SlotPageBlockData struct {
+	BidAuthentications      []*BidAuthentication `json:"bid_authentications"`
+	BidAuthenticationsMore  bool                 `json:"bid_authentications_more"`
+	BidAuthenticationsError string               `json:"bid_authentications_error,omitempty"`
 	// FOCIL (EIP-7805) fields - only populated for Heze fork blocks
 	InclusionListBits         []byte                   `json:"inclusion_list_bits"`  // BitVector[16] - 2 bytes
 	InclusionListCount        uint64                   `json:"inclusion_list_count"` // Number of ILs for previous slot
@@ -127,23 +132,24 @@ type SlotPageBlockData struct {
 	Sizes                  *SlotPageBlockSizes    `json:"sizes,omitempty" ssz-type:"optional"`
 	PayloadDataUnavailable bool                   `json:"payload_data_unavailable"`
 
-	Attestations              []*SlotPageAttestation           `json:"attestations"`                        // Attestations included in this block
-	Deposits                  []*SlotPageDeposit               `json:"deposits"`                            // Deposits included in this block
-	VoluntaryExits            []*SlotPageVoluntaryExit         `json:"voluntary_exits"`                     // Voluntary Exits included in this block
-	AttesterSlashings         []*SlotPageAttesterSlashing      `json:"attester_slashings"`                  // Attester Slashings included in this block
-	ProposerSlashings         []*SlotPageProposerSlashing      `json:"proposer_slashings"`                  // Proposer Slashings included in this block
-	BLSChanges                []*SlotPageBLSChange             `json:"bls_changes"`                         // BLSChanges included in this block
-	Withdrawals               []*SlotPageWithdrawal            `json:"withdrawals"`                         // Withdrawals included in this block
-	Blobs                     []*SlotPageBlob                  `json:"blobs"`                               // Blob sidecars included in this block
-	Transactions              []*SlotPageTransaction           `json:"transactions"`                        // Transactions included in this block
-	DepositRequests           []*SlotPageDepositRequest        `json:"deposit_receipts"`                    // DepositRequests included in this block
-	WithdrawalRequests        []*SlotPageWithdrawalRequest     `json:"withdrawal_requests"`                 // WithdrawalRequests included in this block
-	ConsolidationRequests     []*SlotPageConsolidationRequest  `json:"consolidation_requests"`              // ConsolidationRequests included in this block
-	BuilderDepositRequests    []*SlotPageBuilderDepositRequest `json:"builder_deposit_requests"`            // Builder deposit requests processed by this block (Gloas)
-	BuilderExitRequests       []*SlotPageBuilderExitRequest    `json:"builder_exit_requests"`               // Builder exit requests processed by this block (Gloas)
-	Bids                      []*SlotPageBid                   `json:"bids"`                                // Execution payload bids for this block (ePBS)
-	HasGossipBids             bool                             `json:"has_gossip_bids"`                     // At least one bid came from an external builder (self-built bids are not gossiped)
-	PtcVotes                  *SlotPagePtcVotes                `json:"ptc_votes" ssz-type:"optional"`       // PTC votes included in this block (for previous slot)
+	Attestations              []*SlotPageAttestation           `json:"attestations"`                  // Attestations included in this block
+	Deposits                  []*SlotPageDeposit               `json:"deposits"`                      // Deposits included in this block
+	VoluntaryExits            []*SlotPageVoluntaryExit         `json:"voluntary_exits"`               // Voluntary Exits included in this block
+	AttesterSlashings         []*SlotPageAttesterSlashing      `json:"attester_slashings"`            // Attester Slashings included in this block
+	ProposerSlashings         []*SlotPageProposerSlashing      `json:"proposer_slashings"`            // Proposer Slashings included in this block
+	BLSChanges                []*SlotPageBLSChange             `json:"bls_changes"`                   // BLSChanges included in this block
+	Withdrawals               []*SlotPageWithdrawal            `json:"withdrawals"`                   // Withdrawals included in this block
+	Blobs                     []*SlotPageBlob                  `json:"blobs"`                         // Blob sidecars included in this block
+	Transactions              []*SlotPageTransaction           `json:"transactions"`                  // Transactions included in this block
+	DepositRequests           []*SlotPageDepositRequest        `json:"deposit_receipts"`              // DepositRequests included in this block
+	WithdrawalRequests        []*SlotPageWithdrawalRequest     `json:"withdrawal_requests"`           // WithdrawalRequests included in this block
+	ConsolidationRequests     []*SlotPageConsolidationRequest  `json:"consolidation_requests"`        // ConsolidationRequests included in this block
+	BuilderDepositRequests    []*SlotPageBuilderDepositRequest `json:"builder_deposit_requests"`      // Builder deposit requests processed by this block (Gloas)
+	BuilderExitRequests       []*SlotPageBuilderExitRequest    `json:"builder_exit_requests"`         // Builder exit requests processed by this block (Gloas)
+	Bids                      []*SlotPageBid                   `json:"bids"`                          // Execution payload bids for this block (ePBS)
+	HasGossipBids             bool                             `json:"has_gossip_bids"`               // At least one bid came from an external builder (self-built bids are not gossiped)
+	PtcVotes                  *SlotPagePtcVotes                `json:"ptc_votes" ssz-type:"optional"` // PTC votes included in this block (for previous slot)
+	NativePTC                 *pqc.NativePTCView               `json:"native_ptc" ssz-type:"optional"`
 	BuilderPayment            *SlotPageBuilderPayment          `json:"builder_payment" ssz-type:"optional"` // Gloas builder-payment vote quorum for this slot
 	InclusionListsUnsatisfied int64                            `json:"inclusion_lists_unsatisfied"`         // Transactions of the previous slot's inclusion lists this block's payload left unsatisfied (-1 = not evaluated)
 }

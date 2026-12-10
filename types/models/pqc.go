@@ -13,6 +13,7 @@ type PQCPageData struct {
 	Service           *pqc.ServiceStatus `json:"service,omitempty" ssz-type:"optional"`
 	Profile           string             `json:"profile"`
 	SDKRevision       string             `json:"sdk_revision"`
+	Native            bool               `json:"native"`
 	Supported         bool               `json:"supported"`
 	Blocks            []*pqc.Block       `json:"blocks"`
 	AggregateBlocks   uint64             `json:"aggregate_blocks"`

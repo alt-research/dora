@@ -64,6 +64,7 @@ func Slot(w http.ResponseWriter, r *http.Request) {
 		"slot/arrival.html",
 		"_shared/arrival_chart.html",
 		"slot/ptc_votes.html",
+		"pqc/native_ptc.html",
 		"slot/inclusion_lists.html",
 		"slot/heze_inclusion_history.html",
 		"slot/block_access_list.html",
@@ -196,7 +197,7 @@ func SlotBlob(w http.ResponseWriter, r *http.Request) {
 
 func getSlotPageData(blockSlot int64, blockRoot []byte) (*models.SlotPageData, error) {
 	pageData := &models.SlotPageData{}
-	pageCacheKey := fmt.Sprintf("slot:v3:%v:%x", blockSlot, blockRoot)
+	pageCacheKey := fmt.Sprintf("slot:v5:%v:%x", blockSlot, blockRoot)
 	pageRes, pageErr := services.GlobalFrontendCache.ProcessCachedPage(pageCacheKey, true, pageData, func(pageCall *services.FrontendCacheProcessingPage) interface{} {
 		pageData, cacheTimeout := buildSlotPageData(pageCall.CallCtx, blockSlot, blockRoot)
 		pageCall.CacheTimeout = cacheTimeout
@@ -574,7 +575,7 @@ func getSlotPageBlockData(ctx context.Context, blockData *services.CombinedBlock
 	}
 
 	if blockData.Block.Version == spec.DataVersionPQ {
-		signature := blockData.Block.XMSSSignature
+		signature, leaf := pqc.BlockSignature(specs.ConsensusProfile, blockData.Block)
 		vrfProof := make([]byte, 0, pq.VRFProofLength*32)
 
 		for i := range body.VRFReveal {
@@ -582,11 +583,15 @@ func getSlotPageBlockData(ctx context.Context, blockData *services.CombinedBlock
 		}
 
 		pageData.PQ = &models.SlotPagePQData{
-			Signature:            signature[:],
-			SignatureLeafIndex:   uint64(signature.LeafIndex()),
-			VRFLeaf:              body.VRFReveal[0][:],
-			VRFProof:             vrfProof,
-			AttestationProofSize: uint64(len(body.AttestationProof)),
+			Signature:              signature,
+			SignatureLeafAvailable: leaf != nil,
+			VRFLeaf:                body.VRFReveal[0][:],
+			VRFProof:               vrfProof,
+			AttestationProofSize:   uint64(len(body.AttestationProof)),
+		}
+
+		if leaf != nil {
+			pageData.PQ.SignatureLeafIndex = *leaf
 		}
 
 		if requests := body.ParentExecutionRequests; requests != nil {
@@ -1196,7 +1201,7 @@ func getSlotPageBlockData(ctx context.Context, blockData *services.CombinedBlock
 	// Load execution payload bids for ePBS (gloas+) blocks
 	if blockData.Block.Version >= spec.DataVersionGloas {
 		getSlotPageBids(ctx, pageData, blockData.Header.Message.Slot)
-		getSlotPagePtcVotes(pageData, blockData, blockData.Header.Message.Slot)
+		getSlotPagePtcVotes(ctx, pageData, blockData, blockData.Header.Message.Slot)
 	}
 
 	getSlotPageHezeInclusionHistory(ctx, pageData, blockData)
@@ -1534,6 +1539,13 @@ func getSlotPageBuilderExits(ctx context.Context, pageData *models.SlotPageBlock
 }
 
 func getSlotPageBids(ctx context.Context, pageData *models.SlotPageBlockData, blockSlot phase0.Slot) {
+	facts, more, authErr := getBidAuthenticationFacts(ctx, uint64(blockSlot), 0, false)
+	pageData.BidAuthentications = facts
+	pageData.BidAuthenticationsMore = more
+	if authErr != nil {
+		pageData.BidAuthenticationsError = "Signed bid observations unavailable"
+	}
+
 	bids := services.GlobalBeaconService.GetSlotBidsClassified(ctx, blockSlot, phase0.Root(pageData.ParentRoot))
 
 	pageData.Bids = make([]*models.SlotPageBid, 0, len(bids))
@@ -1666,7 +1678,16 @@ func describeBidClass(bid *services.ClassifiedBlockBid) (label, color, title str
 
 // getSlotPagePtcVotes extracts PTC (Payload Timeliness Committee) votes from a Gloas block.
 // PTC votes are included in blocks as payload attestations for the PREVIOUS slot.
-func getSlotPagePtcVotes(pageData *models.SlotPageBlockData, blockData *services.CombinedBlockResponse, blockSlot phase0.Slot) {
+func getSlotPagePtcVotes(ctx context.Context, pageData *models.SlotPageBlockData, blockData *services.CombinedBlockResponse, blockSlot phase0.Slot) {
+	state := services.GlobalBeaconService.GetChainState()
+	if specs := state.GetSpecs(); specs != nil && specs.IsNativePqActive(state.EpochOfSlot(blockSlot)) {
+		view, err := services.GlobalBeaconService.GetNativePTCView(ctx, blockData.Root, blockSlot, 0, false)
+		if err != nil {
+			view = &pqc.NativePTCView{Native: true, Slot: uint64(blockSlot), BlockRoot: fmt.Sprintf("0x%x", blockData.Root[:]), Status: "unavailable", Note: "Retained native PTC observations unavailable; no non-voter conclusion is made."}
+		}
+		applyNativePTCView(pageData, view)
+		return
+	}
 	// Only Gloas+ blocks have payload attestations
 	if blockData.Block.Version < spec.DataVersionGloas {
 		return
@@ -1691,7 +1712,7 @@ func getSlotPagePtcVotes(pageData *models.SlotPageBlockData, blockData *services
 	// PTC_SIZE is a spec constant (512). The Bitvector is always PTC_SIZE bits.
 	// On small validator sets, validators appear multiple times in PTC duties
 	// via weighted selection, but voting is tracked by bit position.
-	ptcSize := specs.PtcSize
+	ptcSize := specs.PtcSizeAtEpoch(chainState.EpochOfSlot(votedSlot))
 
 	// Build PTC votes structure
 	ptcVotes := &models.SlotPagePtcVotes{
@@ -1757,6 +1778,15 @@ func getSlotPagePtcVotes(pageData *models.SlotPageBlockData, blockData *services
 
 	pageData.PtcVotes = ptcVotes
 	pageData.PtcVotesCount = totalVotes
+}
+
+func applyNativePTCView(pageData *models.SlotPageBlockData, view *pqc.NativePTCView) {
+	pageData.NativePTC = view
+	if view != nil && view.Native {
+		// The historical payment-weight columns do not index native same-slot
+		// PTC settlement. Zero/default columns are unavailable, not a failed quorum.
+		pageData.BuilderPayment = nil
+	}
 }
 
 // handleSlotParseAccessList accepts RLP-encoded BAL bytes and returns the
@@ -1904,7 +1934,7 @@ func getSlotPageBlockSizes(ctx context.Context, blockData *services.CombinedBloc
 		}
 	}
 
-	if downloadProfile() == pqc.PrivateProfile {
+	if pqc.IsSupportedProfile(downloadProfile()) {
 		body, err := resolvePrivateBlockDownload(ctx, blockData)
 		if err != nil {
 			sizes.BlockDownloadError = err.Error()

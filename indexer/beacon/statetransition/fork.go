@@ -193,7 +193,7 @@ func initializePtcWindow(s *stateAccessor) [][]phase0.ValidatorIndex {
 
 	// empty_previous_epoch
 	for i := uint64(0); i < slotsPerEpoch; i++ {
-		window = append(window, make([]phase0.ValidatorIndex, s.specs.PtcSize))
+		window = append(window, make([]phase0.ValidatorIndex, s.specs.PtcSizeAtEpoch(s.currentEpoch())))
 	}
 
 	currentEpoch := s.currentEpoch()

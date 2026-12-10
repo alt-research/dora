@@ -1,0 +1,24 @@
+{
+  "source_revision": "94d34815ab3af08e0f1d8ea277549f1aa50b9824",
+  "submodules": {
+    "go-eth2-client": "79989d2591dc7a964990097a1e048db49d4d3890",
+    "pq-go-eth2-client": "10a1cbd13eef796e77fccca1f9ab8cda7f0adaec"
+  },
+  "archive_sha256": {
+    "dora": "22ab3f816bc25035e09b237220df7d8ef23b13ff7bac724fdcb28f8bdb725edc",
+    "go-eth2-client": "6c73faf87d975959ba92267e61fbe34ed20eba35095949ff5b87521fbe6dd7b4",
+    "pq-go-eth2-client": "8b4b058131dbd963e16bfbb43186c2611856ed816d3af2780d108ba10e4c502a"
+  },
+  "context": "/Users/fy/Projects/.eth2030-mode5-sdk-build/native-dora-ptc-94d34815ab3a",
+  "image": "eth2030dora:native-ptc-94d34815ab3a",
+  "image_id": "sha256:914fce90f2804149bb798ed1f31b85640e35aae3e026725b591bf012bb9cb65a",
+  "architecture": "arm64",
+  "binary_sha256": "9729e48d4a3f9835bff565cd232b852bf6d52357bfb42df3653e8c60c61ecf7e",
+  "labels": {
+    "org.eth2030.pq.profile": "eip8288-7188434f-pq780d3d1f-il-v1",
+    "org.opencontainers.image.revision": "94d34815ab3af08e0f1d8ea277549f1aa50b9824"
+  },
+  "embedded_source_and_release_verified": true,
+  "help_and_dynamic_links_verified": true,
+  "build_log_sha256": "47555078d0ecce90948277bc0f704b4db45eaf2d793cff47364ce5c965b8e4e0"
+}

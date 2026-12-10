@@ -72,7 +72,7 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 	case "header-ssz":
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=header-%d-%x.ssz", blockData.Header.Message.Slot, blockData.Root[:]))
-		headerSSZ, err := marshalDownloadedHeader(blockData, true)
+		headerSSZ, err := marshalDownloadedHeader(blockData, true, downloadProfile())
 		if err != nil {
 			return fmt.Errorf("error serializing header: %v", err)
 		}
@@ -82,7 +82,7 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 	case "header-json":
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=header-%d-%x.json", blockData.Header.Message.Slot, blockData.Root[:]))
-		jsonRes, err := marshalDownloadedHeader(blockData, false)
+		jsonRes, err := marshalDownloadedHeader(blockData, false, downloadProfile())
 		if err != nil {
 			return fmt.Errorf("error serializing header: %v", err)
 		}
@@ -155,11 +155,22 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 
 // The fork-agnostic header cache carries a BLS-sized signature field. PQ
 // downloads must use the full retained XMSS signature from the signed block.
-func marshalDownloadedHeader(block *services.CombinedBlockResponse, ssz bool) ([]byte, error) {
+func marshalDownloadedHeader(block *services.CombinedBlockResponse, ssz bool, profiles ...string) ([]byte, error) {
 	if block == nil || block.Header == nil || block.Header.Message == nil {
 		return nil, fmt.Errorf("block header is unavailable")
 	}
 	if block.Block != nil && block.Block.Version == spec.DataVersionPQ {
+		profile := pqc.PrivateProfile
+		if len(profiles) > 0 {
+			profile = profiles[0]
+		}
+		if pqc.IsNativeProfile(profile) {
+			header := &pq.SignedBeaconBlockHeaderV022{Message: block.Header.Message, NativeXMSSSignature: block.Block.NativeXMSSSignature}
+			if ssz {
+				return dynssz.GetGlobalDynSsz().MarshalSSZ(header)
+			}
+			return header.MarshalJSON()
+		}
 		header := &pq.SignedBeaconBlockHeader{Message: block.Header.Message, XMSSSignature: block.Block.XMSSSignature}
 		if ssz {
 			return header.MarshalSSZ()
@@ -246,7 +257,7 @@ func verifyExecutionBlock(blockData *services.CombinedBlockResponse, executionPa
 // handleBlockBodyRlpDownload returns the reconstructed execution block RLP encoded,
 // as served by debug_getRawBlock (the BAL is not part of it).
 func handleBlockBodyRlpDownload(ctx context.Context, w http.ResponseWriter, blockData *services.CombinedBlockResponse) error {
-	if downloadProfile() == pqc.PrivateProfile {
+	if pqc.IsSupportedProfile(downloadProfile()) {
 		body, err := resolvePrivateBlockDownload(ctx, blockData)
 		if err != nil {
 			return err
@@ -274,7 +285,7 @@ func handleBlockBodyRlpDownload(ctx context.Context, w http.ResponseWriter, bloc
 // handleBlockBodyDownload returns the execution block reconstructed from the beacon
 // block's execution payload, in go-ethereum's JSON encoding of its header and body.
 func handleBlockBodyDownload(ctx context.Context, w http.ResponseWriter, blockData *services.CombinedBlockResponse) error {
-	if downloadProfile() == pqc.PrivateProfile {
+	if pqc.IsSupportedProfile(downloadProfile()) {
 		body, err := resolvePrivateBlockDownload(ctx, blockData)
 		if err != nil {
 			return err
@@ -446,7 +457,7 @@ func buildReceiptsFromFullBlob(
 
 	for i, txBytes := range transactions {
 		var txHash common.Hash
-		if len(profiles) > 0 && profiles[0] == pqc.PrivateProfile {
+		if len(profiles) > 0 && pqc.IsSupportedProfile(profiles[0]) {
 			txHash, err = pqc.TransactionID(profiles[0], txBytes)
 		} else {
 			var tx *txtypes.Transaction
