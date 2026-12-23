@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Regression gates for the GAR workflow's source and publication boundaries."""
 import pathlib
+import subprocess
+import tempfile
 import unittest
 import yaml
 
@@ -64,6 +66,36 @@ class GARWorkflowTests(unittest.TestCase):
                         if step.get("uses", "").startswith("actions/checkout@"))
         self.assertNotIn("ref", checkout.get("with", {}))
         self.assertEqual(self.job["needs"], "validate")
+
+    def test_checked_out_codec_selects_the_profile_for_build_and_pull(self):
+        script = self.step("Source revision")["run"]
+        script = script[script.index("codec=clients/"):script.index('ref="$SOURCE_REF"')]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            codec = root / "clients/consensus/rc3/envelope.go"
+            codec.parent.mkdir(parents=True)
+            output = root / "outputs"
+
+            def select(ref):
+                output.write_text("")
+                result = subprocess.run(["bash", "-ec", script], cwd=root,
+                                        env={"SOURCE_REF": ref, "GITHUB_OUTPUT": str(output)},
+                                        capture_output=True, text=True)
+                return result.returncode, output.read_text().strip()
+
+            self.assertEqual(select("pq8288-devnet-20261209-rc2"),
+                             (0, "profile=eip8288-7188434f-pq780d3d1f-il-v1"))
+            self.assertNotEqual(select("pq8288-devnet-20261223-rc3")[0], 0)
+            codec.write_bytes((ROOT / codec.relative_to(root)).read_bytes())
+            self.assertEqual(select("eth2030"), (0, "profile=eth2030-8288-p0-v6"))
+            codec.write_text("unexpected")
+            self.assertNotEqual(select("eth2030")[0], 0)
+        profile = "${{ steps.src.outputs.profile }}"
+        self.assertIn("PQ_PROFILE=" + profile, self.step("Build image")["with"]["build-args"])
+        for step in ("Smoke test image", "Push and verify image"):
+            self.assertEqual(self.step(step)["env"]["PQ_PROFILE"], profile)
+            self.assertIn("org.eth2030.pq.profile", self.step(step)["run"])
+            self.assertIn('= "$PQ_PROFILE"', self.step(step)["run"])
 
     def test_source_ref_is_passed_as_data_to_the_shell(self):
         step = self.step("Source revision")

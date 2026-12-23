@@ -1,3 +1,7 @@
+## Public-01 GAR RC3 candidate
+
+The release branch starts at the merged PR #14 revision `e537af0e`. No explorer code or client pins changed. The workflow uses the checked-out codec for its image metadata. All seven workflow checks passed locally. Registry verification is recorded separately after publication.
+
 # Public-01 RC3 explorer (2026-12-23)
 
 PR #14 review bound the Gloas bid to the parent identities, gas limit, randomness and execution requests root. A controlled HTTP and SSZ replay with the P0 proof passed. The opt-in live comparison remains pending access to Lighthouse. The review also regenerated the Swagger authentication schema with swag v1.16.3. The full Go race suite, staticcheck and seven theme checks passed. The public RPC returned 16 full transactions and receipts for finalized height 15711 by number, but denied the new proof method with -32601.

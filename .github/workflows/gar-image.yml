@@ -88,6 +88,17 @@ jobs:
         run: |
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "short=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+          # Manual dispatch can target RC2. Identify the actual checked-out codec.
+          codec=clients/consensus/rc3/envelope.go
+          profile=eip8288-7188434f-pq780d3d1f-il-v1
+          if [[ -f "$codec" ]]; then
+            grep -Fxq 'const Profile = "eth2030-8288-p0-v6"' "$codec" || exit 1
+            profile=eth2030-8288-p0-v6
+          elif [[ "$SOURCE_REF" == pq8288-devnet-*-rc3 ]]; then
+            echo "::error::RC3 requires the public v6 envelope codec"
+            exit 1
+          fi
+          echo "profile=$profile" >> "$GITHUB_OUTPUT"
           ref="$SOURCE_REF"
           echo "ref=${ref//\//-}" >> "$GITHUB_OUTPUT"
 
@@ -116,7 +127,7 @@ jobs:
           platforms: ${{ env.PLATFORM }}
           build-args: |
             SOURCE_REVISION=${{ steps.src.outputs.sha }}
-            PQ_PROFILE=eip8288-7188434f-pq780d3d1f-il-v1
+            PQ_PROFILE=${{ steps.src.outputs.profile }}
             release=${{ steps.src.outputs.sha }}
           push: false
           load: true
@@ -130,12 +141,13 @@ jobs:
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
           SOURCE_REVISION: ${{ steps.src.outputs.sha }}
+          PQ_PROFILE: ${{ steps.src.outputs.profile }}
         run: |
           image="${TAGS%%$'\n'*}"
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = amd64
           test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$SOURCE_REVISION"
           docker run --rm --network none "$image" --help
-          test "$(docker image inspect --format '{{index .Config.Labels "org.eth2030.pq.profile"}}' "$image")" = eip8288-7188434f-pq780d3d1f-il-v1
+          test "$(docker image inspect --format '{{index .Config.Labels "org.eth2030.pq.profile"}}' "$image")" = "$PQ_PROFILE"
 
       - name: Authenticate to GCP
         if: env.PUBLISH == 'true'
@@ -159,6 +171,7 @@ jobs:
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
           SOURCE_REVISION: ${{ steps.src.outputs.sha }}
+          PQ_PROFILE: ${{ steps.src.outputs.profile }}
         run: |
           while IFS= read -r tag; do
             docker push "$tag"
@@ -168,6 +181,7 @@ jobs:
           [[ "$published" == "${GAR_IMAGE}@sha256:"* ]]
           docker pull "$published"
           test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$published")" = "$SOURCE_REVISION"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.eth2030.pq.profile"}}' "$published")" = "$PQ_PROFILE"
           echo "digest=${published#*@}" >> "$GITHUB_OUTPUT"
           echo "image=$published" >> "$GITHUB_OUTPUT"
 

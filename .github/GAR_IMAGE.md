@@ -9,6 +9,14 @@ Source checkout uses `source/`. The cloud authentication action runs after the
 build/cache export and writes outside that directory. This also protects builds
 of older tags whose Docker ignore files have not been updated.
 
+## Public-01 RC3
+
+Use the annotated source tag `pq8288-devnet-20261223-rc3`. The image targets Linux amd64.
+The workflow derives the profile label from the checked-out source and checks
+`org.eth2030.pq.profile=eth2030-8288-p0-v6` before publication and after pulling by digest.
+Legacy RC2 dispatches retain their native profile. The image label describes the
+release target. Dora still selects its runtime codec from the Beacon API.
+
 ## First run on the release branch
 
 While this file is absent from the repository's default branch, push a commit
