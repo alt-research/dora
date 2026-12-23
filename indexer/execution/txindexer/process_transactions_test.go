@@ -68,7 +68,7 @@ func frameTxReceipt(txHash common.Hash) *txtypes.Receipt {
 // derives a CREATE address for a contract that was never deployed, files the transaction
 // against it, and marks the address a contract on every page that lists it.
 func TestProcessTransactionNeverCreatesAContractForAFrameTx(t *testing.T) {
-	tx, _, err := decodeBlockTransaction(json.RawMessage(gethStyleFrameTxJSON))
+	tx, _, err := decodeBlockTransaction("", json.RawMessage(gethStyleFrameTxJSON))
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestProcessTransactionNeverCreatesAContractForAFrameTx(t *testing.T) {
 // sender's account nonce. One that arrived without its frames does not say which key it
 // used, so its sequence must not be recorded as an account nonce.
 func TestProcessTransactionSkipsTheNonceOfAFrameTxWithoutFrames(t *testing.T) {
-	tx, _, err := decodeBlockTransaction(json.RawMessage(gethStyleFrameTxJSON))
+	tx, _, err := decodeBlockTransaction("", json.RawMessage(gethStyleFrameTxJSON))
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestProcessTransactionStillReadsFramesAndCreations(t *testing.T) {
 		t.Errorf("frames = %d, want %d", got, len(sampleFrameTx().Frames))
 	}
 
-	creation, _, err := decodeBlockTransaction(creationTx("null"))
+	creation, _, err := decodeBlockTransaction("", creationTx("null"))
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
@@ -390,8 +390,8 @@ func FuzzTransferBatch(f *testing.F) {
 func TestProcessTransactionNeverCreatesAContractForAnUndecodedType(t *testing.T) {
 	for _, txType := range []string{"0x3", "0x4"} {
 		t.Run(txType, func(t *testing.T) {
-			tx, _, err := decodeBlockTransaction(json.RawMessage(`{
-				"type": "` + txType + `",
+			tx, _, err := decodeBlockTransaction("", json.RawMessage(`{
+				"type": "`+txType+`",
 				"hash": "0x1b3b4dcee1b05d2a4c1c0d2f8d38a0dcf30e6f1d1e6d1a3c1f0e1d2c3b4a5968",
 				"from": "0x846c1aa48ca796975ebffde156a076c520b356ea",
 				"to": null,

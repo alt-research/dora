@@ -16,6 +16,7 @@ import (
 	"github.com/ethpandaops/dora/clients/execution"
 	exerpc "github.com/ethpandaops/dora/clients/execution/rpc"
 	"github.com/ethpandaops/dora/indexer/beacon"
+	"github.com/ethpandaops/dora/pqc"
 	"github.com/ethpandaops/dora/utils"
 	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/spamoor/txtypes"
@@ -400,11 +401,15 @@ func (t *TxIndexer) fetchBlockTransactions(
 		return nil, 0, common.Hash{}, nil, common.Address{}, nil, fmt.Errorf("block is %s, not %s", block.Hash.Hex(), hash.Hex())
 	}
 
+	var profile string
+	if specs := t.indexerCtx.ChainState.GetSpecs(); specs != nil {
+		profile = specs.ConsensusProfile
+	}
 	transactions := make([]*txtypes.Transaction, 0, len(block.Transactions))
 	for idx, rawTx := range block.Transactions {
-		tx, derived, err := decodeBlockTransaction(rawTx)
-		if err != nil {
-			t.logger.WithError(err).WithFields(logrus.Fields{
+		tx, derived, checkErr := decodeBlockTransaction(profile, rawTx)
+		if tx == nil {
+			t.logger.WithError(checkErr).WithFields(logrus.Fields{
 				"blockHash": hash.Hex(),
 				"txIndex":   idx,
 			}).Debug("skipping transaction")
@@ -421,7 +426,13 @@ func (t *TxIndexer) fetchBlockTransactions(
 			}
 		}
 
-		if derived != (common.Hash{}) {
+		if checkErr != nil {
+			t.logger.WithError(checkErr).WithFields(logrus.Fields{
+				"blockHash": hash.Hex(),
+				"txIndex":   idx,
+				"reported":  tx.Hash().Hex(),
+			}).Warn("cannot verify P0 Frame transaction ID, indexing it as reported")
+		} else if derived != (common.Hash{}) {
 			t.logger.WithFields(logrus.Fields{
 				"blockHash": hash.Hex(),
 				"txIndex":   idx,
@@ -479,18 +490,28 @@ func (t *TxIndexer) fetchBlockTransactions(
 //
 // A transaction of a type this build has no decoder for carries only the generic fields
 // the node reported and cannot be re-encoded, so there is nothing to compare.
-func decodeBlockTransaction(rawTx json.RawMessage) (*txtypes.Transaction, common.Hash, error) {
+// A non-nil transaction with an error means its P0 ID could not be checked.
+// Keep its reported identity and receipt position while surfacing the error.
+func decodeBlockTransaction(profile string, rawTx json.RawMessage) (*txtypes.Transaction, common.Hash, error) {
 	tx, err := exerpc.DecodeReportedTransaction(rawTx)
 	if err != nil {
 		return nil, common.Hash{}, fmt.Errorf("unmarshal transaction: %w", err)
 	}
 
-	encoded, err := tx.MarshalBinary()
-	if err != nil {
-		return tx, common.Hash{}, nil
+	var derived common.Hash
+	if profile == pqc.PublicProfile && tx.Type() == txtypes.FrameTxType {
+		derived, err = pqc.PublicFrameRPCID(rawTx)
+		if err != nil {
+			return tx, common.Hash{}, err
+		}
+	} else {
+		encoded, err := tx.MarshalBinary()
+		if err != nil {
+			return tx, common.Hash{}, nil
+		}
+		derived = crypto.Keccak256Hash(encoded)
 	}
-
-	if derived := crypto.Keccak256Hash(encoded); derived != tx.Hash() {
+	if derived != tx.Hash() {
 		return tx, derived, nil
 	}
 

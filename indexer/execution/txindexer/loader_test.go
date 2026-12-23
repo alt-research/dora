@@ -41,7 +41,7 @@ func creationTx(to string) json.RawMessage {
 }
 
 func TestDecodeBlockTransactionAcceptsContractCreation(t *testing.T) {
-	tx, derived, err := decodeBlockTransaction(creationTx("null"))
+	tx, derived, err := decodeBlockTransaction("", creationTx("null"))
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestDecodeBlockTransactionAcceptsContractCreation(t *testing.T) {
 // the hash the chain knows it by; the re-encoded hash is reported so the client's defect
 // is not silent.
 func TestDecodeBlockTransactionReportsZeroAddressCreation(t *testing.T) {
-	tx, derived, err := decodeBlockTransaction(creationTx(`"0x0000000000000000000000000000000000000000"`))
+	tx, derived, err := decodeBlockTransaction("", creationTx(`"0x0000000000000000000000000000000000000000"`))
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
@@ -96,9 +96,9 @@ func TestDecodeBlockTransactionReportsZeroAddressCreation(t *testing.T) {
 func TestDecodeBlockTransactionKeepsUnsupportedType(t *testing.T) {
 	const unknownHash = "0x1111111111111111111111111111111111111111111111111111111111111111"
 
-	tx, _, err := decodeBlockTransaction(json.RawMessage([]byte(`{
+	tx, _, err := decodeBlockTransaction("", json.RawMessage([]byte(`{
 		"type": "0x7f",
-		"hash": "` + unknownHash + `",
+		"hash": "`+unknownHash+`",
 		"nonce": "0x642",
 		"gas": "0x7245c",
 		"to": "0x30592ef78d262bc79f0fe46355e07a51d685e382",
@@ -126,7 +126,7 @@ func TestDecodeBlockTransactionKeepsUnsupportedType(t *testing.T) {
 // everything else by, so a response that omits it is rejected rather than indexed under a
 // hash derived from fields that may not be what was signed.
 func TestDecodeBlockTransactionRequiresReportedHash(t *testing.T) {
-	_, _, err := decodeBlockTransaction(json.RawMessage([]byte(`{
+	_, _, err := decodeBlockTransaction("", json.RawMessage([]byte(`{
 		"type": "0x0", "nonce": "0x642", "gasPrice": "0x4a817c800", "gas": "0x7245c",
 		"to": null, "value": "0x0", "input": "0x"
 	}`)))
@@ -249,7 +249,7 @@ func TestDecodeBlockTransactionAcceptsFrameTransactionJSON(t *testing.T) {
 		t.Error("frame transaction object is missing its frames")
 	}
 
-	tx, _, err := decodeBlockTransaction(rawTx)
+	tx, _, err := decodeBlockTransaction("", rawTx)
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
@@ -468,7 +468,7 @@ func TestMissingFrameResultsSpotsAReceiptWithoutFrames(t *testing.T) {
 // An ordinary transaction has no frames to report, so no client's receipt for it is ever
 // reason to ask another one.
 func TestMissingFrameResultsIgnoresOrdinaryTransactions(t *testing.T) {
-	tx, _, err := decodeBlockTransaction(creationTx("null"))
+	tx, _, err := decodeBlockTransaction("", creationTx("null"))
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
@@ -521,7 +521,7 @@ func TestUndecodedTransactionsSpotsAFrameTxWithoutFrames(t *testing.T) {
 	decode := func(raw string) *txtypes.Transaction {
 		t.Helper()
 
-		tx, _, err := decodeBlockTransaction(json.RawMessage(raw))
+		tx, _, err := decodeBlockTransaction("", json.RawMessage(raw))
 		if err != nil {
 			t.Fatalf("decode failed: %v", err)
 		}
