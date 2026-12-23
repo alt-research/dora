@@ -222,10 +222,22 @@ func ValidatePublicEnvelope(b *CombinedBlockResponse) error {
 	}
 	block, env := b.Block.Message, b.Payload.Message
 	bid := block.Body.SignedExecutionPayloadBid
-	if env.BeaconBlockRoot != b.Root || env.ParentBeaconBlockRoot != block.ParentRoot || env.Payload.DependencyProof == nil ||
-		env.Payload.SlotNumber != uint64(block.Slot) || bid == nil || bid.Message == nil || bid.Message.Slot != block.Slot ||
-		bid.Message.BuilderIndex != env.BuilderIndex || bid.Message.BlockHash != env.Payload.BlockHash {
+	if env.BeaconBlockRoot != b.Root || env.ParentBeaconBlockRoot != block.ParentRoot ||
+		env.Payload.DependencyProof == nil || env.Payload.SlotNumber != uint64(block.Slot) ||
+		bid == nil || bid.Message == nil || bid.Message.Slot != block.Slot ||
+		bid.Message.BuilderIndex != env.BuilderIndex || bid.Message.BlockHash != env.Payload.BlockHash ||
+		bid.Message.ParentBlockRoot != block.ParentRoot || bid.Message.ParentBlockHash != env.Payload.ParentHash ||
+		bid.Message.PrevRandao != env.Payload.PrevRandao || bid.Message.GasLimit != env.Payload.GasLimit {
 		return fmt.Errorf("RC3 envelope, slot, parent or bid does not match the selected beacon block")
+	}
+	// Gloas execution requests are progressive lists. Hash the original
+	// requests before the presentation layer reduces them to visible rows.
+	if env.ExecutionRequests == nil || env.ExecutionRequests.Version != spec.DataVersionGloas {
+		return fmt.Errorf("missing Gloas execution requests")
+	}
+	root, err := env.ExecutionRequests.HashTreeRoot()
+	if err != nil || root != bid.Message.ExecutionRequestsRoot {
+		return fmt.Errorf("execution requests do not match the RC3 bid")
 	}
 	return nil
 }

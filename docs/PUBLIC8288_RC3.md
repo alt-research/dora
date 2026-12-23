@@ -79,3 +79,18 @@ go vet -mod=readonly ./...
 uv run --with rlp --with 'eth-hash[pycryptodome]' python -m unittest discover -s tools -p 'test_pqc_*.py'
 uv run --with pyyaml python .github/scripts/test_gar_image.py
 ```
+
+## Read-only public-01 comparison
+
+PR #14 adds an opt-in test against a running client pair. Supply the private Beacon REST URL and the EL JSON-RPC URL through existing local listeners or SSH tunnels. Example ports below are local forwards. The test does not use Engine credentials, alter the chain or submit transactions.
+
+```sh
+DORA_RC3_BEACON_URL=http://127.0.0.1:5052 \
+DORA_RC3_EL_URL=http://127.0.0.1:8545 \
+DORA_RC3_SLOT=15711 \
+go test -mod=readonly -count=1 -v ./services -run '^TestPublic01LiveEnvelope$'
+```
+
+Run against both client pairs for the same retained nonempty finalized slot. Compare the logged beacon root, execution hash, RLP size, transaction and unique claim counts, proof length and hash. The test checks both genesis identities, finality, the canonical header, the bid and the signed envelope. It compares the JSON projection with Lighthouse's original SSZ bytes, including the signature. Block export recomputes the transaction trie, transaction IDs, withdrawals root and proof commitments. The summary may be unavailable on the original EL with error -32601. When present, it must agree. This check does not independently verify BLS or run the v6 signature verifier.
+
+On 2026-12-23 at 06:51 UTC, the public gateway returned 16 successful transactions at slot 15711 with execution hash `0x7069c7a7eea0b11c8eeb38239836caa4460584b991f7e8de03560b82cf55e92d` and proof commitment `0x9dd5e2ba90cb9e2643761003161a8377d956d07f8a20e31557531bf8af43dc11`. It returned -32601 for the summary. The live test requires Beacon access and skips when no endpoints or slot are set. The always-on test `TestPublic8288PinnedEnvelopeReplay` uses a controlled HTTP response and the pinned proof. It exercises JSON, SSZ and analysis without making a live network claim.
