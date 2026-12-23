@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/ethpandaops/dora/clients/consensus/rc3"
 	"github.com/ethpandaops/dora/dbtypes"
 	"io"
 	nethttp "net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	eth2client "github.com/ethpandaops/go-eth2-client"
@@ -31,6 +33,7 @@ import (
 )
 
 type BeaconClient struct {
+	public8288 atomic.Bool
 	name       string
 	endpoint   string
 	headers    map[string]string
@@ -302,9 +305,31 @@ func (bc *BeaconClient) GetConfigSpecs(ctx context.Context) (map[string]interfac
 		return nil, fmt.Errorf("specs data is not an object (got %T)", specs["data"])
 	}
 
-	parsedSpecs := utils.ParseSpecMap(dataMap)
+	public, err := public8288Spec(dataMap)
+	if err != nil {
+		return nil, err
+	}
+	bc.public8288.Store(public)
+	return utils.ParseSpecMap(dataMap), nil
+}
 
-	return parsedSpecs, nil
+// Match Lighthouse validate_consensus_profile before selecting the envelope codec.
+func public8288Spec(spec map[string]any) (bool, error) {
+	public := spec["CONSENSUS_PROFILE"] == rc3.Profile
+	version := spec["GLOAS_FORK_VERSION"] == "0x82880006"
+	if !public && !version {
+		return false, nil
+	}
+	if !public || !version || fmt.Sprint(spec["GLOAS_FORK_EPOCH"]) != "0" ||
+		fmt.Sprint(spec["DEPOSIT_CHAIN_ID"]) != "8288002" || fmt.Sprint(spec["DEPOSIT_NETWORK_ID"]) != "8288002" {
+		return false, fmt.Errorf("public v6 requires isolated Gloas genesis 0x82880006 on 8288002")
+	}
+	for _, name := range []string{"HEZE_FORK_EPOCH", "EIP7805_FORK_EPOCH", "EIP8483_FORK_EPOCH", "PQ_FORK_EPOCH"} {
+		if epoch := spec[name]; epoch != nil && fmt.Sprint(epoch) != "18446744073709551615" {
+			return false, fmt.Errorf("public v6 conflicts with %s", name)
+		}
+	}
+	return true, nil
 }
 
 func (bc *BeaconClient) GetLatestBlockHead(ctx context.Context) (*v1.BeaconBlockHeader, error) {
@@ -410,6 +435,9 @@ func (bc *BeaconClient) GetBlockBodyByBlockroot(ctx context.Context, blockroot p
 }
 
 func (bc *BeaconClient) GetExecutionPayloadByBlockroot(ctx context.Context, blockroot phase0.Root) (*all.SignedExecutionPayloadEnvelope, error) {
+	if bc.public8288.Load() {
+		return bc.publicEnvelope(ctx, blockroot)
+	}
 	provider, isProvider := bc.clientSvc.(eth2client.ExecutionPayloadProvider)
 	if !isProvider {
 		return nil, fmt.Errorf("get execution payload not supported")
@@ -637,4 +665,54 @@ func (bc *BeaconClient) GetHezeInclusionView(ctx context.Context, root phase0.Ro
 		return nil, err
 	}
 	return response.Data, nil
+}
+
+// publicEnvelope selects the RC3 JSON view explicitly. The upstream Gloas
+// SSZ/JSON views do not carry dependency_proof. A 404 is a late reveal.
+func (bc *BeaconClient) publicEnvelope(ctx context.Context, root phase0.Root) (*all.SignedExecutionPayloadEnvelope, error) {
+	req, err := nethttp.NewRequestWithContext(ctx, nethttp.MethodGet, fmt.Sprintf("%s/eth/v1/beacon/execution_payload_envelopes/0x%x", bc.endpoint, root[:]), nil)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range bc.headers {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("Accept", "application/json")
+	res, err := (&nethttp.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == nethttp.StatusNotFound {
+		return nil, nil
+	}
+	if res.StatusCode != nethttp.StatusOK {
+		return nil, fmt.Errorf("RC3 envelope HTTP %d", res.StatusCode)
+	}
+	const maxBytes = 144 << 20
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxBytes {
+		return nil, fmt.Errorf("RC3 response exceeds explorer budget")
+	}
+	var result struct {
+		Version string          `json:"version"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if err = json.Unmarshal(raw, &result); err != nil {
+		return nil, err
+	}
+	if result.Version != "gloas" {
+		return nil, fmt.Errorf("wrong RC3 envelope version %q", result.Version)
+	}
+	payload, err := rc3.DecodeJSON(result.Data)
+	if err != nil {
+		return nil, err
+	}
+	if payload.Message.BeaconBlockRoot != root {
+		return nil, fmt.Errorf("wrong RC3 envelope root")
+	}
+	return payload, nil
 }

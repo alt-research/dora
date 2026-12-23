@@ -67,3 +67,19 @@ func TestNativeSpecSnapshotRetainsPTCAndProfileForStateCache(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicProfileSpecMismatch(t *testing.T) {
+	var public, ordinary ChainSpec
+	public.ConsensusProfile = "eth2030-8288-p0-v6"
+	for _, pair := range [][2]*ChainSpec{{&public, &ordinary}, {&ordinary, &public}, {&public, &public}} {
+		issues, err := pair[0].CheckMismatch(pair[1])
+		require.NoError(t, err)
+		mismatch := false
+		for _, issue := range issues {
+			if issue.Name == "CONSENSUS_PROFILE" && issue.Severity == "error" {
+				mismatch = true
+			}
+		}
+		require.Equal(t, pair[0] != pair[1], mismatch)
+	}
+}

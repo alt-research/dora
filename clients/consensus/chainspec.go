@@ -9,6 +9,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/ethpandaops/dora/clients/consensus/rc3"
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"gopkg.in/Knetic/govaluate.v3"
@@ -364,6 +365,11 @@ type SpecMismatch struct {
 
 func (chain *ChainSpec) CheckMismatch(chain2 *ChainSpec) ([]SpecMismatch, error) {
 	mismatches := []SpecMismatch{}
+	// Only public-01 requires this field on every BN. A generic Gloas
+	// decoder would otherwise silently discard the proof.
+	if (chain.ConsensusProfile == rc3.Profile) != (chain2.ConsensusProfile == rc3.Profile) {
+		mismatches = append(mismatches, SpecMismatch{Name: "CONSENSUS_PROFILE", Severity: "error"})
+	}
 
 	genericSpecValues := map[string]any{}
 	specData, err := json.Marshal(chain)

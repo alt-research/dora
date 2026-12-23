@@ -1,0 +1,52 @@
+{
+  "hash": "0x090a8111b6b4fca0c2c7453bda16915d5c3eae29eac18cb310d535068697757a",
+  "blockHash": "0xcd26f6f5a91fd5c7066045f5a131e78b21239df9957f039066fb55ea468a0448",
+  "blockNumber": "0x2d57",
+  "blockTimestamp": "0x6b2b2eff",
+  "transactionIndex": "0x0",
+  "from": "0xe0d9a684ceff889e2a9e3b394ee3e65541ecaf04",
+  "to": null,
+  "value": "0x0",
+  "gas": "0x17a16",
+  "gasPrice": "0x2",
+  "input": "0x",
+  "type": "0x6",
+  "v": "0x0",
+  "r": "0x0",
+  "s": "0x0",
+  "yParity": "0x0",
+  "chainId": "0x7e7702",
+  "maxPriorityFeePerGas": "0x1",
+  "sender": "0xe0d9a684ceff889e2a9e3b394ee3e65541ecaf04",
+  "nonceKeys": [],
+  "nonceSeq": "0x1600",
+  "frames": [
+    {
+      "mode": "0x5",
+      "flags": "0x0",
+      "target": null,
+      "limits": {
+        "execution": "0xbb8",
+        "state": "0x0"
+      },
+      "value": "0x0",
+      "data": "0x00000000000000000000000000000000000081a3242098d77bec1629a51140bb99d78dd58f761b1149c56a3a17a8b0117bffd377cdc41d9a5d260000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "mode": "0x1",
+      "flags": "0x3",
+      "target": null,
+      "limits": {
+        "execution": "0xc350",
+        "state": "0x0"
+      },
+      "value": "0x0",
+      "data": "0x"
+    }
+  ],
+  "signatures": [],
+  "fees": {
+    "maxFee": "0x3b9aca00",
+    "maxPriorityFeePerGas": "0x1"
+  }
+}

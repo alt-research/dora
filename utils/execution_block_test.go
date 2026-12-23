@@ -264,6 +264,13 @@ func TestEnvelopeSSZSize(t *testing.T) {
 	if pruned, _ := EnvelopeSSZSize(ds, env, bal); pruned != size {
 		t.Fatalf("pruned envelope size %d, want %d", pruned, size)
 	}
+	for _, proof := range [][]byte{{}, {4, 5, 6}} {
+		p.DependencyProof = proof
+		want := size + 4 + uint64(len(proof))
+		if n, e := EnvelopeSSZSize(ds, env, bal); e != nil || n != want {
+			t.Fatalf("public Gloas size %d, want %d, err %v", n, want, e)
+		}
+	}
 	if p.BlockAccessList != nil {
 		t.Fatal("EnvelopeSSZSize mutated the envelope")
 	}

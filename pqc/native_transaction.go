@@ -25,6 +25,10 @@ type NativeFrame struct {
 }
 
 func decodeNativeTransaction(raw []byte) (*Transaction, error) {
+	return decodeFrameEnvelope(raw, false)
+}
+
+func decodeFrameEnvelope(raw []byte, public bool) (*Transaction, error) {
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("empty transaction")
 	}
@@ -40,7 +44,7 @@ func decodeNativeTransaction(raw []byte) (*Transaction, error) {
 	if err := rlp.DecodeBytes(raw[1:], &fields); err != nil {
 		return fail(err)
 	}
-	if len(fields) != 6 && len(fields) != 7 {
+	if len(fields) != 7 && (public || len(fields) != 6) {
 		return fail(fmt.Errorf("unsupported native Frame envelope"))
 	}
 	// Both retained native snapshots are understood. The current genesis uses
@@ -54,6 +58,9 @@ func decodeNativeTransaction(raw []byte) (*Transaction, error) {
 		var keys []*big.Int
 		if err := rlp.DecodeBytes(fields[1], &keys); err != nil || len(keys) > 16 {
 			return fail(fmt.Errorf("invalid keyed nonce list"))
+		}
+		if public && len(keys) > 0 {
+			return fail(fmt.Errorf("RC3 requires reserved empty nonce keys"))
 		}
 		for i, key := range keys {
 			if key == nil || key.Sign() <= 0 || key.BitLen() > 256 || i > 0 && keys[i-1].Cmp(key) >= 0 {
@@ -91,6 +98,7 @@ func decodeNativeTransaction(raw []byte) (*Transaction, error) {
 	canonical := append([]rlp.RawValue(nil), frameWires...)
 	var digests []byte
 	assertSeen := false
+	var prefix publicPrefix
 	for i, wire := range frameWires {
 		var frame NativeFrame
 		if err := rlp.DecodeBytes(wire, &frame); err != nil {
@@ -105,6 +113,12 @@ func decodeNativeTransaction(raw []byte) (*Transaction, error) {
 		}
 		if frame.Mode == 1 && bytes.Equal(frame.Target, common.HexToAddress("0x8272D9679689Ea2f307140CdF9002D27dC00Ffff").Bytes()) {
 			tx.RecentRootCount++
+		}
+		if public {
+			if err := prefix.frame(tx, i, frame, canonical, &digests); err != nil {
+				return fail(err)
+			}
+			continue
 		}
 		if frame.Mode == 5 {
 			n := len(frame.Data) / 96
@@ -167,7 +181,17 @@ func decodeNativeTransaction(raw []byte) (*Transaction, error) {
 	if err != nil {
 		return fail(err)
 	}
-	signing := crypto.Keccak256Hash([]byte{6}, encoded)
+	var h40 [40]byte
+	var signing common.Hash
+	if public {
+		h40, err = publicSigningHash(encoded)
+		if err != nil {
+			return fail(err)
+		}
+		signing = common.BytesToHash(h40[:32])
+	} else {
+		signing = crypto.Keccak256Hash([]byte{6}, encoded)
+	}
 	tx.SignatureHash = signing.Hex()
 	preimage, err := rlp.EncodeToBytes([]any{signing, crypto.Keccak256(digests)})
 	if err != nil {
@@ -177,6 +201,9 @@ func decodeNativeTransaction(raw []byte) (*Transaction, error) {
 	for _, d := range tx.Declarations {
 		if d.UsesSignatureHash {
 			d.Message = tx.SignatureHash
+			if public && len(d.EncodedMessage) == 82 {
+				d.Message = hexData(h40[:])
+			}
 		} else {
 			d.Message = d.EncodedMessage
 		}
@@ -185,6 +212,9 @@ func decodeNativeTransaction(raw []byte) (*Transaction, error) {
 }
 
 func decodeProfileTransaction(profile string, raw []byte) (*Transaction, error) {
+	if profile == PublicProfile {
+		return decodeFrameEnvelope(raw, true)
+	}
 	if !IsNativeProfile(profile) {
 		return decodeTransaction(raw)
 	}

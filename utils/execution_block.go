@@ -13,6 +13,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/ethereum/go-ethereum/trie"
+	"github.com/ethpandaops/dora/clients/consensus/rc3"
 	"github.com/ethpandaops/go-eth2-client/spec"
 	"github.com/ethpandaops/go-eth2-client/spec/all"
 	"github.com/ethpandaops/go-eth2-client/spec/bellatrix"
@@ -227,10 +228,9 @@ func ExecutionRequestsList(requests *all.ExecutionRequests) [][]byte {
 	return list
 }
 
-// EnvelopeSSZSize returns the SSZ size of the signed execution payload envelope as
-// gossiped. If the stored envelope had its BAL pruned, the separately preserved bal is
-// substituted so the size reflects the original envelope.
-func EnvelopeSSZSize(ds *dynssz.DynSsz, env *all.SignedExecutionPayloadEnvelope, bal []byte) (uint64, error) {
+// EnvelopeWithBAL restores the separately stored BAL for both size and download
+// without mutating the cached envelope.
+func EnvelopeWithBAL(env *all.SignedExecutionPayloadEnvelope, bal []byte) *all.SignedExecutionPayloadEnvelope {
 	if env.Message != nil && env.Message.Payload != nil && len(env.Message.Payload.BlockAccessList) == 0 && len(bal) > 0 {
 		msg, payload := *env.Message, *env.Message.Payload
 		payload.BlockAccessList = bal
@@ -239,6 +239,11 @@ func EnvelopeSSZSize(ds *dynssz.DynSsz, env *all.SignedExecutionPayloadEnvelope,
 		envCopy.Message = &msg
 		env = &envCopy
 	}
-	size, err := ds.SizeSSZ(env)
+	return env
+}
+
+// EnvelopeSSZSize returns the size of the complete signed envelope as gossiped.
+func EnvelopeSSZSize(ds *dynssz.DynSsz, env *all.SignedExecutionPayloadEnvelope, bal []byte) (uint64, error) {
+	size, err := rc3.SizeSSZ(ds, EnvelopeWithBAL(env, bal))
 	return uint64(size), err
 }

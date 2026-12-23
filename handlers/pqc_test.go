@@ -161,3 +161,16 @@ func TestPQTransactionSelectionUsesExactSparseUIDAndCanonicalReceiptMapping(t *t
 		t.Fatal("missing oracle silently corrected orphan metadata")
 	}
 }
+
+func TestRC3SummaryGatesCounters(t *testing.T) {
+	page := &models.PQCPageData{}
+	b := &pqc.Block{Profile: pqc.PublicProfile, PayloadAvailable: true, PayloadCanonical: "canonical", Aggregation: &pqc.Aggregation{Status: "aggregate", ClaimCount: 16, ProofBytes: 200}}
+	addPQCounts(page, b)
+	b.Commitments = &pqc.Commitments{Status: "match", PublicSummary: "mismatch"}
+	addPQCounts(page, b)
+	b.Commitments.PublicSummary = "unavailable"
+	addPQCounts(page, b)
+	if page.UnavailableBlocks != 2 || page.AggregateBlocks != 1 || page.ProofBytes != 200 || page.Claims != 16 {
+		t.Fatalf("unexpected counters %+v", page)
+	}
+}

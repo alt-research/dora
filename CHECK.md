@@ -1,3 +1,9 @@
+## Public-01 RC3 explorer
+
+- [x] Preserve historical network behavior and independent fork selection.
+- [x] Implement RC3 explorer coverage and test against pinned and live data.
+- [x] Record reproducible checks and remaining operational boundaries.
+
 ## Cloud RC2 and actual native overview
 
 - [x] Render the actual native/legacy overview and keep unindexed native settlement data null; preserve legacy payment rendering and actual epoch preset.

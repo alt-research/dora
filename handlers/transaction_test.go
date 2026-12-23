@@ -1042,3 +1042,19 @@ func TestClaimsProfileMarksMode4AssertionRollbackWithoutTreatingProofAsAssert(t 
 	require.False(t, page.FrameBodyReverted)
 	require.False(t, page.Frames[3].RolledBack)
 }
+
+func TestRC3FrameLabelsAndMethodSelectors(t *testing.T) {
+	page := &models.TransactionPageData{}
+	tx := &txtypes.FrameTx{Sender: frameTestSender}
+	for _, mode := range []txtypes.FrameMode{3, 5, 1, 4} {
+		tx.Frames = append(tx.Frames, &txtypes.Frame{Mode: mode, Value: uint256.NewInt(0), Data: []byte{0x24, 0x20, 0x01, 0x02}})
+	}
+	buildFramesFromEnvelope(page, tx)
+	applyFrameDisplayProfile(page, "eth2030-8288-p0-v6")
+	require.Len(t, page.Frames, 4)
+	require.Equal(t, "Proof", page.Frames[0].ModeName)
+	require.Equal(t, "Dependency", page.Frames[1].ModeName)
+	require.Empty(t, page.Frames[0].MethodID)
+	require.Empty(t, page.Frames[1].MethodID)
+	require.Equal(t, "Assert", page.Frames[3].ModeName)
+}

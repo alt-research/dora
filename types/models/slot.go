@@ -92,6 +92,7 @@ type SlotPageBlockData struct {
 	Signature                   []byte                  `json:"signature" ssz-size:"96"`
 	RandaoReveal                []byte                  `json:"randaoreveal" ssz-size:"96"`
 	Graffiti                    []byte                  `json:"graffiti"`
+	Public8288                  bool                    `json:"public8288,omitempty"`
 	PQ                          *SlotPagePQData         `json:"pq,omitempty" ssz-type:"optional"`
 	HasEth1Data                 bool                    `json:"has_eth1_data"`
 	Eth1dataDepositroot         []byte                  `json:"eth1data_depositroot" ssz-size:"32"`

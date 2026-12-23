@@ -64,3 +64,46 @@ func TestPQCanonicalPayloadStateDoesNotConfuseBeaconFinalityWithELInclusion(t *t
 		t.Fatal("wrong-root envelope presented as evidence")
 	}
 }
+
+func TestPublic8288BLSAndEnvelopeBinding(t *testing.T) {
+	root := phase0.Root{5}
+	bid := &all.SignedExecutionPayloadBid{Signature: phase0.BLSSignature{44}, Message: &all.ExecutionPayloadBid{Slot: 32, BlockHash: phase0.Hash32{3}, BuilderIndex: 14}}
+	beacon := &all.SignedBeaconBlock{Version: spec.DataVersionGloas, Message: &all.BeaconBlock{Slot: 32, Body: &all.BeaconBlockBody{SignedExecutionPayloadBid: bid}}}
+	p := &all.ExecutionPayload{Version: spec.DataVersionGloas, BlockHash: bid.Message.BlockHash, SlotNumber: 32, DependencyProof: []byte{}}
+	env := &all.SignedExecutionPayloadEnvelope{Version: spec.DataVersionGloas, Signature: phase0.BLSSignature{55}, Message: &all.ExecutionPayloadEnvelope{BeaconBlockRoot: root, BuilderIndex: 14, Payload: p}}
+	env.Message.ExecutionRequests = &all.ExecutionRequests{Version: spec.DataVersionGloas}
+	requestsRoot, err := env.Message.ExecutionRequests.HashTreeRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bid.Message.ExecutionRequestsRoot = requestsRoot
+	b := &CombinedBlockResponse{Root: root, Block: beacon, Payload: env}
+	out := PQBlockFromResponse(b, pqc.PublicProfile)
+	if out.Error != "" || out.Consensus != nil || !out.PayloadAvailable || out.EnvelopeSignature.Family != "BLS" || out.BuilderBid.Signature.Family != "BLS" {
+		t.Fatalf("BLS identity lost: %+v", out)
+	}
+	for name, mutate := range map[string]func(){
+		"root":                func() { env.Message.BeaconBlockRoot[0]++ },
+		"parent":              func() { env.Message.ParentBeaconBlockRoot[0]++ },
+		"builder":             func() { env.Message.BuilderIndex++ },
+		"execution hash":      func() { p.BlockHash[0]++ },
+		"payload slot":        func() { p.SlotNumber++ },
+		"bid slot":            func() { bid.Message.Slot++ },
+		"fork":                func() { env.Version = spec.DataVersionPQ },
+		"proof missing":       func() { p.DependencyProof = nil },
+		"parent bid":          func() { bid.Message.ParentBlockRoot[0]++ },
+		"execution parent":    func() { p.ParentHash[0]++ },
+		"randomness":          func() { p.PrevRandao[0]++ },
+		"gas":                 func() { p.GasLimit++ },
+		"requests missing":    func() { env.Message.ExecutionRequests = nil },
+		"wrong requests fork": func() { env.Message.ExecutionRequests = &all.ExecutionRequests{Version: spec.DataVersionPQ} },
+		"requests root":       func() { bid.Message.ExecutionRequestsRoot[0]++ },
+	} {
+		oldEnv, oldMsg, oldPayload, oldBid := *env, *env.Message, *p, *bid.Message
+		mutate()
+		if got := PQBlockFromResponse(b, pqc.PublicProfile); got.Error == "" || got.PayloadAvailable || got.Aggregation != nil {
+			t.Fatalf("%s accepted an unbound payload %+v", name, got)
+		}
+		*env, *env.Message, *p, *bid.Message = oldEnv, oldMsg, oldPayload, oldBid
+	}
+}
