@@ -11,6 +11,7 @@ import (
 
 	"github.com/ethpandaops/dora/blockdb"
 	bdbtypes "github.com/ethpandaops/dora/blockdb/types"
+	"github.com/ethpandaops/dora/clients/consensus/rc3"
 	"github.com/ethpandaops/dora/pqc"
 	"github.com/ethpandaops/dora/services"
 	"github.com/ethpandaops/dora/utils"
@@ -99,11 +100,16 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 		return handleBlockBodyRlpDownload(ctx, w, blockData)
 
 	case "payload-ssz":
+		if downloadProfile() == pqc.PublicProfile {
+			if err := services.ValidatePublicEnvelope(blockData); err != nil {
+				return err
+			}
+		}
 		if blockData.Payload == nil {
 			return fmt.Errorf("block has no execution payload envelope")
 		}
 		dynSsz := services.GlobalBeaconService.GetBeaconIndexer().GetDynSSZ()
-		ssz, err := dynSsz.MarshalSSZ(blockData.Payload)
+		ssz, err := rc3.EncodeSSZ(dynSsz, utils.EnvelopeWithBAL(blockData.Payload, blockData.BlockAccessList))
 		if err != nil {
 			return fmt.Errorf("error serializing payload envelope: %v", err)
 		}
@@ -113,10 +119,15 @@ func handleSlotDownload(ctx context.Context, w http.ResponseWriter, blockSlot in
 		return nil
 
 	case "payload-json":
+		if downloadProfile() == pqc.PublicProfile {
+			if err := services.ValidatePublicEnvelope(blockData); err != nil {
+				return err
+			}
+		}
 		if blockData.Payload == nil {
 			return fmt.Errorf("block has no execution payload envelope")
 		}
-		jsonRes, err := blockData.Payload.MarshalJSON()
+		jsonRes, err := rc3.EncodeJSON(utils.EnvelopeWithBAL(blockData.Payload, blockData.BlockAccessList))
 		if err != nil {
 			return fmt.Errorf("error serializing payload envelope: %v", err)
 		}

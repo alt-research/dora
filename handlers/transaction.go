@@ -647,9 +647,12 @@ func buildTransactionPageDataFromEL(ctx context.Context, pageData *models.Transa
 	applyEthTxFields(ctx, pageData, ethTx)
 	applyFrameDisplayProfile(pageData, services.GlobalBeaconService.GetChainState().GetSpecs().ConsensusProfile)
 
-	// Generate RLP and JSON
-	if rlpData, err := ethTx.MarshalBinary(); err == nil {
-		pageData.TxRLP = "0x" + hex.EncodeToString(rlpData)
+	// The generic encoder adds an upstream signature list. Only the actual
+	// retained envelope may supply RC3 Frame bytes for copying.
+	if pageData.FrameConsensusProfile != pqc.PublicProfile || ethTx.Type() != txtypes.FrameTxType {
+		if rlpData, err := ethTx.MarshalBinary(); err == nil {
+			pageData.TxRLP = "0x" + hex.EncodeToString(rlpData)
+		}
 	}
 	generateTxJSON(pageData, ethTx)
 
@@ -894,7 +897,7 @@ func buildTransactionPageDataFromBlockdb(ctx context.Context, pageData *models.T
 		}
 		rlpData := execTxs[txIndex]
 
-		ethTx, err := txtypes.DecodeTx(rlpData)
+		ethTx, err := pqc.DecodeDisplayTransaction(downloadProfile(), rlpData)
 		if err != nil {
 			continue
 		}
@@ -905,6 +908,7 @@ func buildTransactionPageDataFromBlockdb(ctx context.Context, pageData *models.T
 		// Match found - reconstruct the page from the envelope.
 		pageData.ViewMode = models.TxViewModePartial
 		applyEthTxFields(ctx, pageData, ethTx)
+		applyFrameDisplayProfile(pageData, downloadProfile())
 		pageData.TxRLP = "0x" + hex.EncodeToString(rlpData)
 		generateTxJSON(pageData, ethTx)
 
@@ -1646,7 +1650,12 @@ func loadFullTransactionData(ctx context.Context, pageData *models.TransactionPa
 	pageData.TxRLP = "0x" + hex.EncodeToString(rlpData)
 
 	// Parse the transaction to get input data and JSON representation
-	ethTx, err := txtypes.DecodeTx(rlpData)
+	profile := downloadProfile()
+	ethTx, err := pqc.DecodeDisplayTransaction(profile, rlpData)
+	if profile == pqc.PublicProfile && (err != nil || ethTx.Hash() != common.BytesToHash(tx.TxHash)) {
+		pageData.TxRLP = ""
+		return
+	}
 	if err != nil {
 		// The frozen private six-field wire is deliberately different from
 		// the public Frame codec. Keep its exact RLP above, and obtain display
@@ -2835,11 +2844,16 @@ func applyFrameDisplayProfile(pageData *models.TransactionPageData, profile stri
 	}
 	for _, frame := range pageData.Frames {
 		if frame.Mode == 3 {
+			if profile == pqc.PublicProfile {
+				frame.MethodID = nil
+				frame.MethodName = ""
+				frame.MethodSignature = ""
+			}
 			frame.ModeName = "Proof"
 			frame.Species = "Dependency proof"
 			frame.SpeciesInfo = "Authenticates dependencies made available to later frames through HASCLAIM."
 		}
-		if pqc.IsNativeProfile(profile) {
+		if pqc.HasDependencyFrames(profile) {
 			if frame.Mode == 4 {
 				frame.ModeName = "Assert"
 				frame.Species = "Postcondition"

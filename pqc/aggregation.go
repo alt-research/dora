@@ -58,6 +58,12 @@ type Transaction struct {
 }
 
 type Aggregation struct {
+	Guest string `json:"guest,omitempty"`
+
+	DependencyCount         uint64 `json:"dependency_count,omitempty"`
+	AggregateReferenceBytes uint64 `json:"aggregate_reference_bytes,omitempty"`
+	ProofDeltaBytes         int64  `json:"proof_delta_bytes,omitempty"`
+
 	Native                 bool           `json:"native"`
 	Profile                string         `json:"profile"`
 	Supported              bool           `json:"supported"`
@@ -83,6 +89,12 @@ type pair struct{ message, key common.Hash }
 // Analyze reports wire facts and a derived statement, never cryptographic
 // validity. Empty inline blocks and unavailable required proofs remain distinct.
 func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
+	return AnalyzeForTransaction(profile, wires, proof, "")
+}
+
+// AnalyzeForTransaction keeps one requested transaction beyond the page limit
+// without truncating the block-wide dependency union.
+func AnalyzeForTransaction(profile string, wires [][]byte, proof []byte, requested string) *Aggregation {
 	a := &Aggregation{Native: IsNativeProfile(profile), Profile: profile, Supported: IsSupportedProfile(profile), Status: "unsupported", ProofBytes: uint64(len(proof)), TransactionCount: uint64(len(wires)), Claims: []*Claim{}, Transactions: []*Transaction{}}
 	if !a.Supported {
 		return a
@@ -94,10 +106,11 @@ func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
 	}
 	a.ProofHash = crypto.Keccak256Hash(proof).Hex()
 	missing := map[pair]bool{}
+	publicRows := map[string]*Declaration{}
 	allDeclarations := []*Declaration{}
 	totalWire := uint64(0)
 	wireBudget := uint64(maxWireBytes)
-	if IsNativeProfile(profile) {
+	if HasDependencyFrames(profile) {
 		wireBudget = 64 << 20
 	}
 	for index, raw := range wires {
@@ -109,6 +122,9 @@ func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
 		tx, err := decodeProfileTransaction(profile, raw)
 		if err != nil {
 			a.Error = "A transaction could not be decoded for this private profile"
+			if profile == PublicProfile {
+				a.Error = fmt.Sprintf("Transaction %d: %v", index, err)
+			}
 		}
 		if tx == nil {
 			continue
@@ -125,6 +141,16 @@ func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
 				break
 			}
 			a.DeclaredSignatureBytes = sum
+			if profile == PublicProfile {
+				if d.Witness == "aggregate" {
+					publicRows[publicRow(d)] = d
+					a.DependencyCount++
+					d.AggregateCoverage = true
+				} else {
+					a.InlineCount++
+				}
+				continue
+			}
 			p := pair{common.HexToHash(d.Message), common.HexToHash(d.Key)}
 			if d.Witness == "aggregate" {
 				missing[p] = true
@@ -137,6 +163,9 @@ func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
 		if len(a.Transactions) < maxRows {
 			a.Transactions = append(a.Transactions, tx)
 		} else {
+			if requested != "" && tx.Hash == requested && len(a.Transactions) == maxRows {
+				a.Transactions = append(a.Transactions, tx)
+			}
 			a.RowsLimited = true
 		}
 	}
@@ -176,6 +205,26 @@ func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
 		}
 	}
 	a.ClaimCount = uint64(len(ordered))
+	if profile == PublicProfile {
+		keys := make([]string, 0, len(publicRows))
+		for row := range publicRows {
+			keys = append(keys, row)
+		}
+		sort.Strings(keys)
+		for _, row := range keys {
+			statement = append(statement, row...)
+			d := publicRows[row]
+			if len(a.Claims) < maxRows {
+				a.Claims = append(a.Claims, &Claim{Key: d.Key, Message: d.Message})
+			} else {
+				a.RowsLimited = true
+			}
+		}
+		a.ClaimCount = uint64(len(keys))
+		a.Guest = PublicGuest
+		a.AggregateReferenceBytes = a.ClaimCount * signatureWidth
+		a.ProofDeltaBytes = int64(a.AggregateReferenceBytes) - int64(a.ProofBytes)
+	}
 	a.DependenciesHash = crypto.Keccak256Hash(statement).Hex()
 	for _, d := range allDeclarations {
 		d.AggregateCoverage = missing[pair{common.HexToHash(d.Message), common.HexToHash(d.Key)}]
@@ -189,6 +238,9 @@ func Analyze(profile string, wires [][]byte, proof []byte) *Aggregation {
 	case len(proof) > 0:
 		a.Status = "inconsistent"
 		a.Error = "Nonempty proof has no stripped signature dependencies"
+		if profile == PublicProfile {
+			a.Error = "Unexpected proof without Mode 5 declarations"
+		}
 	case a.InlineCount > 0:
 		a.Status = "inline"
 	default:

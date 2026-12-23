@@ -574,6 +574,7 @@ func getSlotPageBlockData(ctx context.Context, blockData *services.CombinedBlock
 		SlashingsCount:         uint64(len(proposerSlashings)) + uint64(len(attesterSlashings)),
 	}
 
+	pageData.Public8288 = specs.ConsensusProfile == pqc.PublicProfile
 	if blockData.Block.Version == spec.DataVersionPQ {
 		signature, leaf := pqc.BlockSignature(specs.ConsensusProfile, blockData.Block)
 		vrfProof := make([]byte, 0, pq.VRFProofLength*32)
@@ -1228,8 +1229,12 @@ func getSlotPageTransactions(ctx context.Context, pageData *models.SlotPageBlock
 
 	sysContracts := services.GlobalBeaconService.GetSystemContractAddresses()
 
+	profile := ""
+	if pageData.Public8288 {
+		profile = pqc.PublicProfile
+	}
 	for idx, txBytes := range transactions {
-		tx, err := txtypes.DecodeTx(txBytes)
+		tx, err := pqc.DecodeDisplayTransaction(profile, txBytes)
 		if err != nil {
 			logrus.Warnf("error decoding transaction 0x%x.%v: %v\n", pageData.BlockRoot, idx, err)
 			continue
@@ -1337,6 +1342,9 @@ func getSlotPageTransactions(ctx context.Context, pageData *models.SlotPageBlock
 				txData.Reverted = elTx.RevertID > 0
 				if elTx.RevertID > 0 {
 					revertIDMap[elTx.RevertID] = append(revertIDMap[elTx.RevertID], txData)
+				}
+				if pageData.Public8288 && txData.IsMultiTarget {
+					txData.GasLimit = elTx.GasLimit
 				}
 				txData.GasUsed = elTx.GasUsed
 				txData.EffGasPrice = elTx.EffGasPrice

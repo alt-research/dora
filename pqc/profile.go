@@ -19,9 +19,12 @@ func IsNativeProfile(profile string) bool {
 	return profile == NativeProfile || profile == NativeBaseProfile
 }
 func IsSupportedProfile(profile string) bool {
-	return profile == PrivateProfile || IsNativeProfile(profile)
+	return profile == PublicProfile || profile == PrivateProfile || IsNativeProfile(profile)
 }
 func SDKForProfile(profile string) string {
+	if profile == PublicProfile {
+		return PublicVerifierRevision
+	}
 	if IsNativeProfile(profile) {
 		return NativeSDKRevision
 	}

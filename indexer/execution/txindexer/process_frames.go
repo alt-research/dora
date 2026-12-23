@@ -157,6 +157,7 @@ func (ctx *txProcessingContext) resolveFrames(
 		txFrames = txFrames[:txtypes.MaxFrames]
 	}
 
+	profile := ctx.frameProfile()
 	frames := make([]*pendingFrame, 0, len(txFrames))
 
 	for i, frame := range txFrames {
@@ -177,7 +178,8 @@ func (ctx *txProcessingContext) resolveFrames(
 			pending.value = frame.Value.ToBig()
 		}
 
-		if len(frame.Data) >= 4 && !(uint8(frame.Mode) == 5 && pqc.IsNativeProfile(ctx.frameProfile())) {
+		claim := (uint8(frame.Mode) == 5 && pqc.HasDependencyFrames(profile)) || (uint8(frame.Mode) == 3 && profile == pqc.PublicProfile)
+		if len(frame.Data) >= 4 && !claim {
 			pending.methodID = frame.Data[:4]
 		}
 

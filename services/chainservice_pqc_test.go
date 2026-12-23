@@ -64,3 +64,24 @@ func TestPQCanonicalPayloadStateDoesNotConfuseBeaconFinalityWithELInclusion(t *t
 		t.Fatal("wrong-root envelope presented as evidence")
 	}
 }
+
+func TestPublic8288BLSAndEnvelopeBinding(t *testing.T) {
+	root := phase0.Root{5}
+	bid := &all.SignedExecutionPayloadBid{Signature: phase0.BLSSignature{44}, Message: &all.ExecutionPayloadBid{Slot: 32, BlockHash: phase0.Hash32{3}, BuilderIndex: 14}}
+	beacon := &all.SignedBeaconBlock{Version: spec.DataVersionGloas, Message: &all.BeaconBlock{Slot: 32, Body: &all.BeaconBlockBody{SignedExecutionPayloadBid: bid}}}
+	p := &all.ExecutionPayload{Version: spec.DataVersionGloas, BlockHash: bid.Message.BlockHash, SlotNumber: 32, DependencyProof: []byte{}}
+	env := &all.SignedExecutionPayloadEnvelope{Version: spec.DataVersionGloas, Signature: phase0.BLSSignature{55}, Message: &all.ExecutionPayloadEnvelope{BeaconBlockRoot: root, BuilderIndex: 14, Payload: p}}
+	b := &CombinedBlockResponse{Root: root, Block: beacon, Payload: env}
+	out := PQBlockFromResponse(b, pqc.PublicProfile)
+	if out.Error != "" || out.Consensus != nil || !out.PayloadAvailable || out.EnvelopeSignature.Family != "BLS" || out.BuilderBid.Signature.Family != "BLS" {
+		t.Fatalf("BLS identity lost: %+v", out)
+	}
+	for _, mutate := range []func(){func() { env.Message.BeaconBlockRoot[0]++ }, func() { env.Message.ParentBeaconBlockRoot[0]++ }, func() { env.Message.BuilderIndex++ }, func() { p.BlockHash[0]++ }, func() { p.SlotNumber++ }, func() { bid.Message.Slot++ }, func() { env.Version = spec.DataVersionPQ }, func() { p.DependencyProof = nil }} {
+		oldEnv, oldMsg, oldPayload, oldBid := *env, *env.Message, *p, *bid.Message
+		mutate()
+		if got := PQBlockFromResponse(b, pqc.PublicProfile); got.Error == "" || got.PayloadAvailable || got.Aggregation != nil {
+			t.Fatalf("unbound payload %+v", got)
+		}
+		*env, *env.Message, *p, *bid.Message = oldEnv, oldMsg, oldPayload, oldBid
+	}
+}

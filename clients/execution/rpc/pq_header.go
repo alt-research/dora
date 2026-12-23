@@ -66,3 +66,16 @@ func (ec *ExecutionClient) GetPQTransactionInclusion(ctx context.Context, hash c
 	}
 	return canonical, nil
 }
+
+// GetPublicAggregation reads only the summary. Proof bytes already come
+// from the beacon envelope. Pre-upgrade nodes may lack the method.
+func (ec *ExecutionClient) GetPublicAggregation(ctx context.Context, hash common.Hash) (json.RawMessage, error) {
+	if ec.rpcClient == nil {
+		return nil, fmt.Errorf("execution RPC is not initialized")
+	}
+	var raw json.RawMessage
+	if err := ec.rpcClient.CallContext(ctx, &raw, "eth_getBlockAggregation8288", hash, false); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}

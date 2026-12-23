@@ -3,6 +3,7 @@ package beacon
 import (
 	"errors"
 	"fmt"
+	"github.com/ethpandaops/dora/clients/consensus/rc3"
 
 	"github.com/ethpandaops/dora/utils"
 	"github.com/ethpandaops/go-eth2-client/spec"
@@ -11,6 +12,9 @@ import (
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	dynssz "github.com/pk910/dynamic-ssz"
 )
+
+// Public Gloas has an extra payload field but no new CL fork number.
+const publicEnvelopeFlag uint64 = 0x10000000
 
 var jsonVersionFlag uint64 = 0x40000000
 var compressionFlag uint64 = 0x20000000
@@ -94,9 +98,12 @@ func MarshalVersionedSignedExecutionPayloadEnvelopeSSZ(dynSsz *dynssz.DynSsz, pa
 			version = uint64(spec.DataVersionPQ)
 		}
 
-		ssz, err = dynSsz.MarshalSSZ(payload)
+		ssz, err = rc3.EncodeSSZ(dynSsz, payload)
 	}
 
+	if rc3.Extended(payload) {
+		version |= publicEnvelopeFlag
+	}
 	if compress {
 		ssz = compressBytes(ssz)
 		version |= compressionFlag
@@ -117,6 +124,15 @@ func UnmarshalVersionedSignedExecutionPayloadEnvelopeSSZ(dynSsz *dynssz.DynSsz, 
 		}
 	}
 
+	if version&publicEnvelopeFlag != 0 {
+		if version&^(publicEnvelopeFlag|jsonVersionFlag) != uint64(spec.DataVersionGloas) {
+			return nil, errors.New("invalid RC3 storage version")
+		}
+		if version&jsonVersionFlag != 0 {
+			return rc3.DecodeJSON(ssz)
+		}
+		return rc3.DecodeSSZ(dynSsz, ssz)
+	}
 	if (version & jsonVersionFlag) != 0 {
 		// JSON encoding
 		return unmarshalVersionedSignedExecutionPayloadEnvelopeJson(version, ssz)
@@ -134,7 +150,7 @@ func UnmarshalVersionedSignedExecutionPayloadEnvelopeSSZ(dynSsz *dynssz.DynSsz, 
 // marshalVersionedSignedExecutionPayloadEnvelopeJson marshals a versioned signed execution payload envelope using JSON encoding.
 func marshalVersionedSignedExecutionPayloadEnvelopeJson(payload *all.SignedExecutionPayloadEnvelope) (version uint64, jsonRes []byte, err error) {
 	version = uint64(payload.Version)
-	jsonRes, err = payload.MarshalJSON()
+	jsonRes, err = rc3.EncodeJSON(payload)
 
 	version |= jsonVersionFlag
 

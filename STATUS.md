@@ -1,3 +1,9 @@
+# Public-01 RC3 explorer (2026-12-23)
+
+[Deployment notes and evidence](docs/PUBLIC8288_RC3.md) cover the BLS Lighthouse adapter, Mode 3 and Mode 5 views, the upstream arrival API and the separate v6 proof. Go tests passed in all 27 packages with tests, with race coverage in 13 packages. Vet, the explorer build, 11 Python display regressions and six GAR checks passed. Webpack completed with 58 warnings. The UI package has no JavaScript test suite. Rendered Go template tests cover both public and historical pages.
+
+Public RPC replay covers three finalized samples and 48 transaction IDs. The signed envelope and proof were tested with controlled inputs. No live client deployment or validator operation was performed.
+
 # Cloud RC2 published and deployed
 
 The public annotated source tag `pq8288-devnet-20261209-rc2` resolves to85ab9f5c.

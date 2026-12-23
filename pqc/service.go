@@ -45,6 +45,10 @@ func ReadServiceStatus(ctx context.Context, endpoint, tokenFile, worker string, 
 	if len(profiles) > 0 {
 		profile = profiles[0]
 	}
+	if profile == PublicProfile {
+		out.Error = "RC3 coordinator telemetry requires a separate operator source"
+		return out
+	}
 	if len(profiles) > 1 || !IsSupportedProfile(profile) {
 		out.Error = "Unsupported aggregation status profile"
 		return out

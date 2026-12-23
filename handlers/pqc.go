@@ -23,7 +23,7 @@ import (
 const pqPageSize = 100
 
 func getPQBlock(root phase0.Root) (*pqc.Block, error) {
-	res, err := services.GlobalFrontendCache.ProcessCachedPage(fmt.Sprintf("pqblock:v2:%x", root[:]), true, &models.PQBlockResponse{}, func(call *services.FrontendCacheProcessingPage) any {
+	res, err := services.GlobalFrontendCache.ProcessCachedPage(fmt.Sprintf("pqblock:v3:%x", root[:]), true, &models.PQBlockResponse{}, func(call *services.FrontendCacheProcessingPage) any {
 		call.CacheTimeout = 15 * time.Second
 		block := services.GlobalBeaconService.AnalyzePQBlock(call.CallCtx, root)
 		if block.Error == "" && block.Consensus != nil && block.Consensus.SignatureBytes == 1556 && pqc.IsNativeProfile(block.Profile) {
@@ -57,7 +57,7 @@ func PQC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid before cursor", http.StatusBadRequest)
 		return
 	}
-	key := fmt.Sprintf("pqoverview:%d", before)
+	key := fmt.Sprintf("pqoverview:v3:%d", before)
 	res, err := services.GlobalFrontendCache.ProcessCachedPage(key, true, &models.PQCPageData{}, func(call *services.FrontendCacheProcessingPage) any {
 		call.CacheTimeout = 15 * time.Second
 		return buildPQCPage(call.CallCtx, before)
@@ -178,6 +178,10 @@ func addPQCounts(data *models.PQCPageData, b *pqc.Block) {
 		return
 	}
 	a := b.Aggregation
+	if b.Profile == pqc.PublicProfile && (b.Commitments == nil || b.Commitments.Status != "match" || b.Commitments.PublicSummary == "mismatch") {
+		data.UnavailableBlocks++
+		return
+	}
 	switch a.Status {
 	case "aggregate":
 		data.AggregateBlocks++
@@ -234,7 +238,7 @@ func SlotPQDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	specs := services.GlobalBeaconService.GetChainState().GetSpecs()
 	if specs == nil || !pqc.IsSupportedProfile(specs.ConsensusProfile) {
-		http.Error(w, "Unsupported private profile", http.StatusNotFound)
+		http.Error(w, "Unsupported explorer profile", http.StatusNotFound)
 		return
 	}
 	b, e := services.GlobalBeaconService.GetSlotDetailsByBlockroot(r.Context(), root)
@@ -242,7 +246,7 @@ func SlotPQDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Payload unavailable", http.StatusNotFound)
 		return
 	}
-	if b.Payload.Message.BeaconBlockRoot != root {
+	if b.Payload.Message.BeaconBlockRoot != root || (specs.ConsensusProfile == pqc.PublicProfile && services.ValidatePublicEnvelope(b) != nil) {
 		http.Error(w, "Envelope beacon-root binding mismatch", http.StatusConflict)
 		return
 	}
@@ -250,6 +254,13 @@ func SlotPQDownload(w http.ResponseWriter, r *http.Request) {
 	var raw []byte
 	name := "dependency-proof"
 	if mux.Vars(r)["kind"] == "proof" {
+		if specs.ConsensusProfile == pqc.PublicProfile {
+			evidence, err := getPQBlock(root)
+			if err != nil || evidence == nil || evidence.Commitments == nil || evidence.Commitments.Status != "match" || evidence.Commitments.PublicSummary == "mismatch" || evidence.Commitments.ProofHash != crypto.Keccak256Hash(payload.DependencyProof).Hex() {
+				http.Error(w, "Unbound public proof", http.StatusConflict)
+				return
+			}
+		}
 		raw = payload.DependencyProof
 		if len(raw) == 0 || len(raw) > pqc.MaxProofBytes {
 			http.Error(w, "Dependency proof unavailable", http.StatusNotFound)
@@ -278,7 +289,8 @@ func attachTransactionPQ(ctx context.Context, page *models.TransactionPageData) 
 	if specs == nil || !pqc.IsSupportedProfile(specs.ConsensusProfile) || len(page.BlockRoot) != 32 {
 		return
 	}
-	b := services.GlobalBeaconService.AnalyzePQBlock(ctx, phase0.Root(page.BlockRoot))
+	expected := fmt.Sprintf("0x%x", page.TxHash)
+	b := services.GlobalBeaconService.AnalyzePQTransaction(ctx, phase0.Root(page.BlockRoot), expected)
 	if b.Aggregation == nil {
 		return
 	}
@@ -287,7 +299,6 @@ func attachTransactionPQ(ctx context.Context, page *models.TransactionPageData) 
 	if b.Commitments != nil {
 		page.PQCommitmentStatus = b.Commitments.Status
 	}
-	expected := fmt.Sprintf("0x%x", page.TxHash)
 	for _, tx := range b.Aggregation.Transactions {
 		if tx.Hash == expected && len(tx.Declarations) > 0 {
 			page.PQ = tx

@@ -80,3 +80,35 @@ func TestActualMultiwalletPrivateFramePreservesNestedBudgets(t *testing.T) {
 	require.Equal(t, uint64(0x22c6d2), ctx.txResults[0].transaction.GasUsed)
 	require.Less(t, ctx.txResults[0].transaction.GasUsed, ctx.txResults[0].transaction.GasLimit)
 }
+
+func TestRC3Public01IndexReceipt(t *testing.T) {
+	const sample = "../../../pqc/testdata/rc3/public-01-11607-"
+	raw, err := os.ReadFile(sample + "transaction.json")
+	require.NoError(t, err)
+	tx, _, err := decodeBlockTransaction(raw)
+	require.NoError(t, err)
+	require.Equal(t, common.HexToHash("0x090a8111b6b4fca0c2c7453bda16915d5c3eae29eac18cb310d535068697757a"), tx.Hash())
+	frame, ok := tx.Inner().(*txtypes.FrameTx)
+	require.True(t, ok)
+	require.Equal(t, uint64(0x1600), frame.NonceSeq)
+	require.Len(t, frame.Frames, 2)
+	require.Equal(t, txtypes.FrameMode(5), frame.Frames[0].Mode)
+	require.Len(t, frame.Frames[0].Data, 90)
+	gas, present, err := exerpc.PrivateFrameGasLimit(raw)
+	require.NoError(t, err)
+	require.True(t, present)
+	require.Equal(t, uint64(0x17a16), gas)
+	rawReceipt, err := os.ReadFile(sample + "receipt.json")
+	require.NoError(t, err)
+	receipt, err := exerpc.DecodeReportedReceipt(rawReceipt)
+	require.NoError(t, err)
+	require.Equal(t, tx.Hash(), receipt.TxHash)
+	require.Len(t, receipt.FrameExtra().Frames, 2)
+	require.Equal(t, uint64(3000), receipt.FrameExtra().Frames[0].ExecutionGas)
+	ctx := newTxTestContext()
+	ctx.blockData.ReportedGasLimits = map[common.Hash]uint64{tx.Hash(): gas}
+	_, err = ctx.processTransaction(tx, receipt, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, gas, ctx.txResults[0].transaction.GasLimit)
+	require.Equal(t, uint64(0xc090), ctx.txResults[0].transaction.GasUsed)
+}

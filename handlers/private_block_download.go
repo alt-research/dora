@@ -21,6 +21,11 @@ func downloadProfile() string {
 // Private exports bind the actual full header, bid, opaque transaction trie and
 // withdrawals. A stock header's unsupported hash is never marked as matching.
 func resolvePrivateBlockDownload(ctx context.Context, data *services.CombinedBlockResponse) (*pqc.BlockExport, error) {
+	if downloadProfile() == pqc.PublicProfile {
+		if err := services.ValidatePublicEnvelope(data); err != nil {
+			return nil, err
+		}
+	}
 	payload, err := resolveExecutionPayload(data)
 	if err != nil {
 		return nil, err
