@@ -1,3 +1,7 @@
+## Public-01 GAR RC3 published
+
+[The tag workflow](https://github.com/alt-research/dora/actions/runs/51281987609) successfully pushed all three tags and pulled `sha256:367acce1382d3ff1cca17488522b5659110cf360e7bbb5b0dcebfe72c82cd652`. The Linux amd64 CLI smoke test and revision and profile checks passed. The tagged checkout passed 27 Go test packages, the UI build with 58 warnings and the pinned proof replay. The live Lighthouse comparison remains pending deployment. See the [operator instructions](https://github.com/alt-research/eth2030/blob/4afc6e5e479e177238c057abf496c277163a0ce5/docs/operations/public01-dora-upgrade.en.md).
+
 ## Public-01 GAR RC3 candidate
 
 The release branch starts at the merged PR #14 revision `e537af0e`. No explorer code or client pins changed. The workflow uses the checked-out codec for its image metadata. All seven workflow checks passed locally. Registry verification is recorded separately after publication.

@@ -1,5 +1,11 @@
 # Public-01 RC3 explorer
 
+## Deploy the published image
+
+Follow the [English Docker upgrade procedure for the running devnet](https://github.com/alt-research/eth2030/blob/4afc6e5e479e177238c057abf496c277163a0ce5/docs/operations/public01-dora-upgrade.en.md). The [GAR workflow](https://github.com/alt-research/dora/actions/runs/51281987609) published and pulled back the Linux amd64 image for `pq8288-devnet-20261223-rc3` at commit `3df9cf763fb87b50deac8fc72d4cf180b337e654`.
+
+Use the private Dora image path with digest `sha256:367acce1382d3ff1cca17488522b5659110cf360e7bbb5b0dcebfe72c82cd652`. The candidate binds to `127.0.0.1:18081` and uses independent storage. The source-build instructions below remain available for development and troubleshooting.
+
 ## Scope
 
 This build starts from `alt-research/dora:eth2030` at `e949b505`. It includes the GAR workflow through `b02e18aa`, the upstream slot-arrival API from [#944](https://github.com/ethpandaops/dora/pull/944) and updated Hoodi names through upstream `7e32356a`. Head vote accounting was already present. This is a selective update. Upstream Hegota's other proof encoding, client dependency changes and FOCIL removal are excluded to preserve the existing profiles. The client gitlinks remain `79989d25` and `10a1cbd1`.

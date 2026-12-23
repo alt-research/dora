@@ -2,7 +2,7 @@
 
 - [x] Keep the merged explorer sources and both client gitlinks.
 - [x] Test public v6 and legacy image profile selection.
-- [ ] Confirm registry publication and pull by digest.
+- [x] Confirm registry publication and pull by digest.
 
 ## Public-01 RC3 explorer
 
