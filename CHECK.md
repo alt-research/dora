@@ -148,3 +148,9 @@ frozen roots remain unchanged. Prover tuning is outside this work.
 - [x] Observe and durably retain full native PTC signed messages, their block root, slot, validator and observer; preserve legacy embedded aggregates.
 - [x] Show native same-slot committee positions and original XMSS authentication separately; absence of retained observations is unavailable, not zero participation or a non-voter claim.
 - [ ] Cover API/slot/PQC display and persistence, then verify actual signed bytes on both clients and after restart.
+
+## Public-01 Frame transaction IDs
+
+- [x] Match the RC3 hash rule only on the public profile and preserve ordinary transaction checks.
+- [x] Replay public-01 RPC samples and test mismatch and incomplete data handling.
+- [x] Validate the indexer, RPC and PQC packages and build Dora.

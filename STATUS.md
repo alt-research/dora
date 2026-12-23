@@ -574,3 +574,9 @@ failed audit and rerun all real native material downloads. No expected root or
 runtime codec/prover change is involved. Real native PTC516 observations from
 both nodes already pass genuine SDK verification and all three mutation controls;
 all8 actual committee positions vote payload-present.
+
+## Public-01 Frame ID verification (2026-12-23)
+
+The execution indexer now checks type 6 transactions on `eth2030-8288-p0-v6` with the seven-field P0 wire and the existing profile transaction ID function. It retains the reported hash for receipt joins and distinguishes incomplete RPC data from a derived ID mismatch. Other profiles and ordinary transactions keep the generic re-encoding check.
+
+Replayed the full transaction lists from public-01 blocks 17773 and 17781. The generic check disagreed on 32 of 32 transactions. All 32 P0 IDs matched. The earlier 11607 receipt sample, seven pinned vectors, changed hash, target, incomplete field and ordinary contract creation tests passed. The UI and explorer built, all 27 Go test packages passed with and without the race detector. Deployment and live log confirmation are pending.

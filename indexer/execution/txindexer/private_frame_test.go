@@ -7,6 +7,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	exerpc "github.com/ethpandaops/dora/clients/execution/rpc"
+	"github.com/ethpandaops/dora/pqc"
 	"github.com/ethpandaops/spamoor/txtypes"
 	"github.com/stretchr/testify/require"
 )
@@ -14,7 +15,7 @@ import (
 func TestActualPrivatePQFrameKeepsIdentitySenderAndReceiptFrames(t *testing.T) {
 	raw, err := os.ReadFile("testdata/eth2030-private-frame-rpc.json")
 	require.NoError(t, err)
-	tx, _, err := decodeBlockTransaction(raw)
+	tx, _, err := decodeBlockTransaction(pqc.PrivateProfile, raw)
 	require.NoError(t, err)
 	require.Equal(t, common.HexToHash("0xf6bcb9967b8966cf85b839f56354fcedfda493234fa397508d38ae1a6874e3ff"), tx.Hash())
 	sender, err := tx.From(tx.ChainId())
@@ -41,7 +42,7 @@ func TestActualPrivatePQFrameKeepsIdentitySenderAndReceiptFrames(t *testing.T) {
 
 func TestLegacyNativeAAReportedIdentityAndSenderSurvive(t *testing.T) {
 	raw := json.RawMessage(`{"type":"0x5","hash":"0x1111111111111111111111111111111111111111111111111111111111111111","from":"0x2222222222222222222222222222222222222222","nonce":"0x7","gas":"0x5208","gasPrice":"0x1","value":"0x0","input":"0x","to":null}`)
-	tx, _, err := decodeBlockTransaction(raw)
+	tx, _, err := decodeBlockTransaction(pqc.NativeProfile, raw)
 	require.NoError(t, err)
 	require.Equal(t, uint8(5), tx.Type())
 	require.Equal(t, common.HexToHash("0x1111111111111111111111111111111111111111111111111111111111111111"), tx.Hash())
@@ -53,7 +54,7 @@ func TestLegacyNativeAAReportedIdentityAndSenderSurvive(t *testing.T) {
 func TestActualMultiwalletPrivateFramePreservesNestedBudgets(t *testing.T) {
 	raw, err := os.ReadFile("testdata/eth2030-multiwallet-frame-rpc.json")
 	require.NoError(t, err)
-	tx, _, err := decodeBlockTransaction(raw)
+	tx, _, err := decodeBlockTransaction(pqc.PrivateProfile, raw)
 	require.NoError(t, err)
 	frame, ok := tx.Inner().(*txtypes.FrameTx)
 	require.True(t, ok)
@@ -85,8 +86,9 @@ func TestRC3Public01IndexReceipt(t *testing.T) {
 	const sample = "../../../pqc/testdata/rc3/public-01-11607-"
 	raw, err := os.ReadFile(sample + "transaction.json")
 	require.NoError(t, err)
-	tx, _, err := decodeBlockTransaction(raw)
+	tx, mismatch, err := decodeBlockTransaction(pqc.PublicProfile, raw)
 	require.NoError(t, err)
+	require.Zero(t, mismatch)
 	require.Equal(t, common.HexToHash("0x090a8111b6b4fca0c2c7453bda16915d5c3eae29eac18cb310d535068697757a"), tx.Hash())
 	frame, ok := tx.Inner().(*txtypes.FrameTx)
 	require.True(t, ok)
