@@ -2220,8 +2220,26 @@ definitions:
       min_time:
         type: integer
     type: object
+  pqc.SignatureSummary:
+    properties:
+      bytes:
+        type: integer
+      empty:
+        type: boolean
+      family:
+        type: string
+      hash:
+        type: string
+      leaf:
+        type: integer
+    type: object
   services.SlotInclusionListEntry:
     properties:
+      authentication:
+        allOf:
+        - $ref: '#/definitions/pqc.SignatureSummary'
+        description: Authentication describes retained bytes; it does not assert independent
+          verification.
       dependent_root:
         type: string
       first_seen:

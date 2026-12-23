@@ -6180,9 +6180,37 @@ const docTemplate = `{
                 }
             }
         },
+        "pqc.SignatureSummary": {
+            "type": "object",
+            "properties": {
+                "bytes": {
+                    "type": "integer"
+                },
+                "empty": {
+                    "type": "boolean"
+                },
+                "family": {
+                    "type": "string"
+                },
+                "hash": {
+                    "type": "string"
+                },
+                "leaf": {
+                    "type": "integer"
+                }
+            }
+        },
         "services.SlotInclusionListEntry": {
             "type": "object",
             "properties": {
+                "authentication": {
+                    "description": "Authentication describes retained bytes; it does not assert independent verification.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/pqc.SignatureSummary"
+                        }
+                    ]
+                },
                 "dependent_root": {
                     "type": "string"
                 },
