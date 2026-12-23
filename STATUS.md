@@ -1,3 +1,7 @@
+## Public-01 GAR RC3.1 published
+
+[Run 51302381231](https://github.com/alt-research/dora/actions/runs/51302381231) built and smoke-tested `1a2aaec97e41c96982326a8e1ad427c7e0f6c0ac`. The three pushes and the pull by digest matched `sha256:ca879cc3843b976492685861e0ec4a519522d75c94e830a32c55012197ffb62e`. Revision and public v6 profile label checks passed. Use the [RC3.1 deployment guide](https://github.com/alt-research/eth2030/blob/9ea030b28fdaaefa2c89749ce24d3d3deebeaad2/docs/operations/public01-dora-upgrade.en.md). No live service was restarted or replaced.
+
 ## Public-01 GAR RC3 published
 
 [The tag workflow](https://github.com/alt-research/dora/actions/runs/51281987609) successfully pushed all three tags and pulled `sha256:367acce1382d3ff1cca17488522b5659110cf360e7bbb5b0dcebfe72c82cd652`. The Linux amd64 CLI smoke test and revision and profile checks passed. The tagged checkout passed 27 Go test packages, the UI build with 58 warnings and the pinned proof replay. The live Lighthouse comparison remains pending deployment. See the [operator instructions](https://github.com/alt-research/eth2030/blob/4afc6e5e479e177238c057abf496c277163a0ce5/docs/operations/public01-dora-upgrade.en.md).

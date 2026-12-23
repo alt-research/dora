@@ -11,7 +11,9 @@ of older tags whose Docker ignore files have not been updated.
 
 ## Public-01 RC3
 
-Use the annotated source tag `pq8288-devnet-20261223-rc3`. The image targets Linux amd64.
+Use the annotated source tag [`pq8288-devnet-20261223-rc3.1`](https://github.com/alt-research/dora/tree/pq8288-devnet-20261223-rc3.1) for the Frame ID fix.
+The [release receipt and upgrade guide](../docs/PUBLIC8288_RC3.md#deploy-the-published-image) pin the Linux amd64 image by digest.
+The previous RC3 tag and digest remain available for rollback.
 The workflow derives the profile label from the checked-out source and checks
 `org.eth2030.pq.profile=eth2030-8288-p0-v6` before publication and after pulling by digest.
 Legacy RC2 dispatches retain their native profile. The image label describes the

@@ -1,3 +1,8 @@
+## Public-01 GAR RC3.1
+
+- [x] Confirm both fixes in the tagged tree and check the three push receipts against the pulled digest.
+- [x] Update the operator links for independent staging, P0 transaction indexing and Lane 1 checks.
+
 ## Public-01 GAR RC3
 
 - [x] Keep the merged explorer sources and both client gitlinks.

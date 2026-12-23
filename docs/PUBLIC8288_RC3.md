@@ -2,9 +2,11 @@
 
 ## Deploy the published image
 
-Follow the [English Docker upgrade procedure for the running devnet](https://github.com/alt-research/eth2030/blob/4afc6e5e479e177238c057abf496c277163a0ce5/docs/operations/public01-dora-upgrade.en.md). The [GAR workflow](https://github.com/alt-research/dora/actions/runs/51281987609) published and pulled back the Linux amd64 image for `pq8288-devnet-20261223-rc3` at commit `3df9cf763fb87b50deac8fc72d4cf180b337e654`.
+Follow the [English Docker upgrade procedure for the running devnet](https://github.com/alt-research/eth2030/blob/9ea030b28fdaaefa2c89749ce24d3d3deebeaad2/docs/operations/public01-dora-upgrade.en.md). The [GAR workflow](https://github.com/alt-research/dora/actions/runs/51302381231) published and pulled back the Linux amd64 image for `pq8288-devnet-20261223-rc3.1` at commit `1a2aaec97e41c96982326a8e1ad427c7e0f6c0ac`.
 
-Use the private Dora image path with digest `sha256:367acce1382d3ff1cca17488522b5659110cf360e7bbb5b0dcebfe72c82cd652`. The candidate binds to `127.0.0.1:18081` and uses independent storage. The source-build instructions below remain available for development and troubleshooting.
+Use the private Dora image path with digest `sha256:ca879cc3843b976492685861e0ec4a519522d75c94e830a32c55012197ffb62e`. The candidate binds to `127.0.0.1:18082` and uses independent storage. The source-build instructions below remain available for development and troubleshooting.
+
+RC3.1 includes [#15](https://github.com/alt-research/dora/pull/15) and [#16](https://github.com/alt-research/dora/pull/16). The RPC indexer now checks public Frame IDs using the pinned P0 envelope and retains ordinary transaction mismatch warnings. Keep RC3 on port 18081 available for rollback. Compare two fresh finalized Sender batches with the candidate index before switching the explorer proxy. The [Lane 1 check](https://github.com/alt-research/eth2030/blob/9ea030b28fdaaefa2c89749ce24d3d3deebeaad2/docs/operations/public01-dora-upgrade.en.md#8-verify-gpu-lane-1-independently) uses the public readiness proof without signing or submitting transactions.
 
 ## Scope
 
