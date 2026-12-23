@@ -38,7 +38,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 RUN update-ca-certificates
 COPY --from=go-env /src/bin /app
 ARG SOURCE_REVISION
-ARG PQ_PROFILE=pq8288-87000095-sighash-v1
+ARG PQ_PROFILE=eth2030-8288-p0-v6
 LABEL org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.eth2030.pq.profile="${PQ_PROFILE}"
 EXPOSE 8080
